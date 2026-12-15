@@ -2149,7 +2149,7 @@ dependencies = [
  "log",
  "pathfinder_geometry",
  "pathfinder_simd",
- "walkdir",
+ "walkdir 2.5.0",
  "winapi",
  "yeslogic-fontconfig-sys",
 ]
@@ -3354,7 +3354,7 @@ dependencies = [
  "jni-sys 0.3.1",
  "log",
  "thiserror 1.0.69",
- "walkdir",
+ "walkdir 2.5.0",
  "windows-sys 0.45.0",
 ]
 
@@ -3371,7 +3371,7 @@ dependencies = [
  "log",
  "simd_cesu8",
  "thiserror 2.0.21",
- "walkdir",
+ "walkdir 2.5.0",
  "windows-link",
 ]
 
@@ -3557,7 +3557,7 @@ dependencies = [
  "tokio-util",
  "toml 1.2.1+spec-1.1.0",
  "uuid",
- "walkdir",
+ "walkdir 3.1.1",
  "windows 0.62.2",
  "x509-parser",
  "xz2",
@@ -4066,9 +4066,9 @@ dependencies = [
 
 [[package]]
 name = "notify"
-version = "8.2.2"
+version = "9.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c41a04a5f59df9322cc657286dd2d79f90816119b22c5f847607c850110205ab"
+checksum = "5482d5bd11b91a337521980e5d52fe115bdccfb4c217099daaf0abd69159dc4e"
 dependencies = [
  "bitflags 2.13.2",
  "inotify",
@@ -4079,15 +4079,16 @@ dependencies = [
  "notify-types",
  "objc2-core-foundation",
  "objc2-core-services",
- "walkdir",
+ "walkdir 2.5.0",
  "windows-sys 0.61.2",
+ "xxhash-rust",
 ]
 
 [[package]]
 name = "notify-types"
-version = "2.2.0"
+version = "2.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a437a9308232ce794b1e7fdf540d38ea37efc3c73492640c13b4c8568b8f108"
+checksum = "cbd044e85df3d939d8e32a1c35a3b737c7d0a4eeb7acd737bd207644e00f4e5f"
 dependencies = [
  "bitflags 2.13.2",
 ]
@@ -6879,7 +6880,7 @@ dependencies = [
  "strsim",
  "tauri-utils",
  "tauri-winres",
- "walkdir",
+ "walkdir 2.5.0",
 ]
 
 [[package]]
@@ -6906,7 +6907,7 @@ dependencies = [
  "time",
  "url",
  "uuid",
- "walkdir",
+ "walkdir 2.5.0",
 ]
 
 [[package]]
@@ -6936,7 +6937,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tauri-utils",
- "walkdir",
+ "walkdir 2.5.0",
 ]
 
 [[package]]
@@ -7208,7 +7209,7 @@ dependencies = [
  "url",
  "urlpattern",
  "uuid",
- "walkdir",
+ "walkdir 2.5.0",
 ]
 
 [[package]]
@@ -7845,6 +7846,18 @@ checksum = "29790946404f91d9c5d06f9874efddea1dc06c5efe94541a7d6863108e3a5e4b"
 dependencies = [
  "same-file",
  "winapi-util",
+]
+
+[[package]]
+name = "walkdir"
+version = "3.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d99cfc326f8bdfc7d9b8db9c2f02873a493eb56853f75a568893b4a9eaa843c2"
+dependencies = [
+ "cc",
+ "libc",
+ "same-file",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8810,6 +8823,12 @@ dependencies = [
  "libc",
  "rustix",
 ]
+
+[[package]]
+name = "xxhash-rust"
+version = "0.8.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "xz2"
