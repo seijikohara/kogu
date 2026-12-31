@@ -14,7 +14,7 @@ mod tools;
 
 use std::{fs::File, io::BufWriter, path::Path, sync::Arc, time::Duration};
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, HeadlessAppContext, Pixels, Size,
     Window, base::Root, px, size, test::TestWindowExt as _,
@@ -38,6 +38,8 @@ const TEXT: u8 = 16;
 const LARGE_TEXT: u8 = 22;
 /// Longer than every delay of the window.
 const DELAY: Duration = Duration::from_secs(1);
+/// More than the number of the elements that the keyboard reaches.
+const FOCUS_LIMIT: usize = 40;
 
 /// Changes the window before the picture.
 type Act = fn(&mut Scene<'_>) -> Result<()>;
@@ -66,6 +68,15 @@ impl Scene<'_> {
 
     fn load(&mut self, tool: &str, input: Input) -> Result<()> {
         self.shell(|shell, window, cx| shell.open_tool(tool, Some(input), window, cx))
+    }
+
+    /// Goes from tool to tool, as "Use in…" does.
+    fn connect(&mut self, tools: &[&'static str]) -> Result<()> {
+        for tool in tools {
+            let input = Input::new("").with("name", "example.com");
+            self.shell(|shell, window, cx| shell.connect_tool(tool, input, window, cx))?;
+        }
+        Ok(())
     }
 
     /// Types a text at the focus.
@@ -151,6 +162,57 @@ const SCENES: &[(&str, Act)] = &[
         let loss = "The file data.bin has 3 changes that are not on the disk.";
         scene.shell(|shell, _, _| shell.set_unsaved("letters", Some(loss.to_owned())))?;
         scene.press("cmd-w")
+    }),
+    ("trail-two", |scene| {
+        scene.open("letters", "alt-cmd-e")?;
+        scene.connect(&["lookup"])
+    }),
+    ("trail-back", |scene| {
+        scene.open("letters", "alt-cmd-e")?;
+        scene.connect(&["compare", "lookup", "dice"])?;
+        scene.update(|window, cx| window.click(("step", 1_usize), cx))
+    }),
+    ("trail-full", |scene| {
+        scene.open("letters", "alt-cmd-e")?;
+        scene.connect(&[
+            "compare", "lookup", "letters", "dice", "compare", "lookup", "letters",
+        ])
+    }),
+    // The ring of the keyboard focus is at the second step.
+    ("trail-focus", |scene| {
+        scene.open("dice", "")?;
+        scene.connect(&["letters", "compare"])?;
+        for _ in 0..FOCUS_LIMIT {
+            let mut has_focus = false;
+            scene.update(|window, _| {
+                has_focus = window.find(("step", 1_usize)).focused() == Some(true);
+            })?;
+            if has_focus {
+                return Ok(());
+            }
+            scene.press("shift-tab")?;
+        }
+        bail!("The keyboard does not reach the second step")
+    }),
+    // The last step is in the middle of its movement.
+    ("trail-opening", |scene| {
+        scene.open("dice", "")?;
+        scene.connect(&["letters"])?;
+        scene.cx.update(|cx| cx.set_reduce_motion(false));
+        let shell = scene.shell.clone();
+        scene.cx.update_window(scene.window, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.connect_tool("compare", Input::new(""), window, cx);
+            });
+            window.render_frame(cx);
+        })?;
+        scene.cx.advance_clock(Duration::from_millis(30));
+        Ok(())
+    }),
+    ("settings", |scene| scene.press("cmd-,")),
+    ("keys", |scene| scene.press("cmd-/")),
+    ("about", |scene| {
+        scene.update(|window, cx| window.dispatch_action(Box::new(actions::About), cx))
     }),
     ("palette", |scene| scene.press("cmd-k")),
     ("palette-search", |scene| {
@@ -253,8 +315,10 @@ fn render(
     };
     act(&mut scene)?;
     // A part of the layout needs the size from the previous drawing.
-    for _ in 0..3 {
-        scene.update(|_, _| {})?;
+    if scene.cx.update(|cx| cx.reduce_motion()) {
+        for _ in 0..3 {
+            scene.update(|_, _| {})?;
+        }
     }
     cx.capture_screenshot(window.into())
 }

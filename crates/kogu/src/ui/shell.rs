@@ -75,7 +75,7 @@ impl Shell {
         Settings::update(cx, |values| values.keep_tools(&catalog));
         let sidebar = cx.new(|cx| Sidebar::new(catalog.clone(), cx));
         let start = cx.new(|cx| Start::new(catalog.clone(), window, cx));
-        let trail = cx.new(|_| Trail::new(catalog.clone()));
+        let trail = cx.new(|cx| Trail::new(catalog.clone(), cx));
         let subscriptions = vec![
             cx.observe_window_appearance(window, |_, _, cx| Settings::apply(cx)),
             cx.observe_global::<Settings>(|_, cx| cx.notify()),
@@ -93,8 +93,13 @@ impl Shell {
                 }
             }),
             cx.subscribe_in(&trail, window, |this, _, event, window, cx| {
-                let TrailEvent(step) = event.clone();
-                this.open_tool(step.tool, Some(step.input), window, cx);
+                let (TrailEvent(position), now) = (*event, this.step(cx));
+                let step = this
+                    .trail
+                    .update(cx, |trail, cx| trail.select(position, now, cx));
+                if let Some(step) = step {
+                    this.open_tool(step.tool, Some(step.input), window, cx);
+                }
             }),
         ];
         let shell = cx.weak_entity();
@@ -182,6 +187,8 @@ impl Shell {
         self.selected = Some(info.id);
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.mark(Some(info.id), cx));
+        self.trail
+            .update(cx, |trail, cx| trail.show(self.selected, cx));
         Settings::update(cx, |values| values.remember(info.id));
         window.set_window_title(&format!("{} – {APP_NAME}", info.name));
         self.focus_content(window, cx);
@@ -209,6 +216,15 @@ impl Shell {
         }
     }
 
+    /// Returns the tool in the window with its present values.
+    fn step(&self, cx: &App) -> Option<Step> {
+        let page = self.page()?.read(cx);
+        Some(Step {
+            tool: page.tool().info().id,
+            input: page.input(cx),
+        })
+    }
+
     /// Opens a tool with a value from the present tool, and adds both to the trail.
     pub fn connect_tool(
         &mut self,
@@ -217,12 +233,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(page) = self.page() {
-            let page = page.read(cx);
-            let from = Step {
-                tool: page.tool().info().id,
-                input: page.input(cx),
-            };
+        if let Some(from) = self.step(cx) {
             let to = Step {
                 tool: id,
                 input: input.clone(),
@@ -238,6 +249,7 @@ impl Shell {
         self.selected = None;
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.mark(None, cx));
+        self.trail.update(cx, |trail, cx| trail.show(None, cx));
         window.set_window_title(APP_NAME);
         self.focus_content(window, cx);
         cx.notify();

@@ -15,6 +15,7 @@ mod session;
 mod start;
 mod trash;
 
+mod trail;
 use std::time::Duration;
 
 use gpui_kit::{
