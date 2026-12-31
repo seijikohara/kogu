@@ -1,0 +1,257 @@
+use std::{
+    fs,
+    os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink},
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use kogu_tool::Control;
+use tempfile::TempDir;
+
+use super::*;
+
+fn document(content: &[u8]) -> (TempDir, PathBuf, Document) {
+    let folder = tempfile::tempdir().unwrap();
+    let path = fs::canonicalize(folder.path()).unwrap().join("data.bin");
+    fs::write(&path, content).unwrap();
+    let document = Document::open(&path).unwrap();
+    (folder, path, document)
+}
+
+fn save(document: &mut Document) -> Result<Saved, Problem> {
+    document.save(&Control::default())
+}
+
+fn run(program: &str, arguments: &[&str], path: &Path) -> String {
+    let output = Command::new(program).args(arguments).arg(path).output();
+    let output = output.unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// Returns the names in the folder of a file. A temporary file must not stay there.
+fn names(path: &Path) -> Vec<String> {
+    let entries = fs::read_dir(path.parent().unwrap()).unwrap();
+    let mut names: Vec<_> = entries
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_saved_document_continues_with_the_new_file() {
+    let (_folder, path, mut document) = document(b"0123456789");
+    document.overwrite(0, b"ab").unwrap();
+    document.insert(5, b"XY").unwrap();
+    let saved = save(&mut document).unwrap();
+    assert_eq!((saved.size, saved.other_names), (12, 0));
+    assert_eq!(fs::read(&path).unwrap(), b"ab234XY56789");
+    assert!(!document.is_changed());
+    assert_eq!(document.changes(), []);
+    assert_eq!(names(&path), ["data.bin"]);
+    // The earlier steps stay after the save.
+    document.undo();
+    document.undo();
+    assert!(document.is_changed());
+    save(&mut document).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"0123456789");
+    document.redo();
+    document.remove(0..9).unwrap();
+    save(&mut document).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"9");
+}
+
+#[test]
+fn a_save_keeps_the_information_about_the_file() {
+    let (_folder, path, mut document) = document(b"0123456789");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o754)).unwrap();
+    xattr::set(&path, "com.example.note", b"value").unwrap();
+    run(
+        "/bin/chmod",
+        &["+a", "group:staff allow read,execute"],
+        &path,
+    );
+    let created = fs::metadata(&path).unwrap().created().unwrap();
+    let access = |path| {
+        let list = run("/bin/ls", &["-le"], path);
+        list.lines().skip(1).map(str::to_owned).collect::<Vec<_>>()
+    };
+    let expected = access(&path);
+    assert!(expected[0].contains("allow read,execute"), "{expected:?}");
+    document.overwrite(3, b"abc").unwrap();
+    document.insert(0, b"long").unwrap();
+    save(&mut document).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"long012abc6789");
+    let metadata = fs::metadata(&path).unwrap();
+    assert_eq!(metadata.mode() & 0o7777, 0o754);
+    assert_eq!(metadata.created().unwrap(), created);
+    let value = xattr::get(&path, "com.example.note").unwrap();
+    assert_eq!(value.as_deref(), Some(&b"value"[..]));
+    assert_eq!(access(&path), expected);
+    run("/bin/chmod", &["-N"], &path);
+}
+
+/// The app copies a file on a volume without clones.
+#[test]
+fn a_copy_without_a_clone_has_the_same_information() {
+    let (_folder, path, _) = document(b"0123");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o751)).unwrap();
+    xattr::set(&path, "com.example.note", b"value").unwrap();
+    run("/bin/chmod", &["+a", "group:staff allow execute"], &path);
+    let copy = path.with_file_name("copy.bin");
+    save::copy(&path, &copy).unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), b"0123");
+    assert_eq!(fs::metadata(&copy).unwrap().mode() & 0o777, 0o751);
+    let value = xattr::get(&copy, "com.example.note").unwrap();
+    assert_eq!(value.as_deref(), Some(&b"value"[..]));
+    let list = run("/bin/ls", &["-le"], &copy);
+    assert!(list.contains("group:staff allow execute"), "{list}");
+    assert!(save::copy(&path, &copy).is_err());
+}
+
+#[test]
+fn a_file_with_a_compression_of_the_file_system_can_change() {
+    let (_folder, path, _) = document(&[b'a'; 200_000]);
+    let compressed = path.with_file_name("compressed.bin");
+    let output = Command::new("/usr/bin/ditto")
+        .arg("--hfsCompression")
+        .args([&path, &compressed])
+        .output();
+    assert!(output.unwrap().status.success());
+    let mut document = Document::open(&compressed).unwrap();
+    document.overwrite(100_000, b"bc").unwrap();
+    save(&mut document).unwrap();
+    let mut expected = vec![b'a'; 200_000];
+    expected[100_000..100_002].copy_from_slice(b"bc");
+    assert_eq!(fs::read(&compressed).unwrap(), expected);
+}
+
+#[test]
+fn a_save_changes_the_target_of_a_link() {
+    let (_folder, path, _) = document(b"0123");
+    let link = path.with_file_name("link");
+    symlink(&path, &link).unwrap();
+    let mut document = Document::open(&link).unwrap();
+    assert_eq!(document.path(), path);
+    document.overwrite(0, b"a").unwrap();
+    save(&mut document).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"a123");
+    assert_eq!(fs::read_link(&link).unwrap(), path);
+}
+
+#[test]
+fn a_file_that_another_program_changed_stays() {
+    let (_folder, path, mut document) = document(b"0123");
+    document.overwrite(0, b"a").unwrap();
+    fs::write(&path, b"other").unwrap();
+    let problem = save(&mut document).unwrap_err();
+    assert_eq!(problem.message, "Another program changed data.bin.");
+    assert_eq!(fs::read(&path).unwrap(), b"other");
+    // An editor often replaces the file, and the new file can have the same size.
+    let new = path.with_file_name("new");
+    fs::write(&new, b"9999").unwrap();
+    fs::rename(&new, &path).unwrap();
+    assert!(save(&mut document).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"9999");
+    assert_eq!(names(&path), ["data.bin"]);
+    fs::remove_file(&path).unwrap();
+    assert!(save(&mut document).is_err());
+    assert!(!path.exists() && document.is_changed());
+}
+
+#[test]
+fn a_protected_file_stays() {
+    let (_folder, path, mut document) = document(b"0123");
+    document.overwrite(0, b"a").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+    let problem = save(&mut document).unwrap_err();
+    assert_eq!(
+        problem.message,
+        "The permissions of data.bin do not allow a change."
+    );
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    run("/usr/bin/chflags", &["uchg"], &path);
+    let problem = save(&mut document).unwrap_err();
+    run("/usr/bin/chflags", &["nouchg"], &path);
+    assert_eq!(problem.message, "data.bin is locked.");
+    assert_eq!(fs::read(&path).unwrap(), b"0123");
+    assert_eq!(names(&path), ["data.bin"]);
+    save(&mut document).unwrap();
+}
+
+#[test]
+fn a_file_that_nobody_can_delete_stays() {
+    let (_folder, path, mut document) = document(b"0123");
+    document.overwrite(0, b"a").unwrap();
+    run("/bin/chmod", &["+a", "everyone deny delete"], &path);
+    let result = save(&mut document);
+    let copy = path.with_file_name("copy.bin");
+    let copied = document.save_as(&copy, &Control::default());
+    run("/bin/chmod", &["-N"], &path);
+    assert!(result.is_err());
+    assert_eq!(copied.unwrap().size, 4);
+    assert_eq!(fs::read(&path).unwrap(), b"0123");
+    assert_eq!(fs::read(&copy).unwrap(), b"a123");
+    assert_eq!(names(&path), ["copy.bin", "data.bin"]);
+}
+
+#[test]
+fn a_canceled_save_changes_nothing() {
+    let (_folder, path, mut document) = document(b"0123");
+    document.overwrite(0, b"a").unwrap();
+    let control = Control::default();
+    control.cancel();
+    assert!(document.save(&control).unwrap_err().is_canceled());
+    assert_eq!(fs::read(&path).unwrap(), b"0123");
+    assert_eq!(names(&path), ["data.bin"]);
+    assert!(document.is_changed());
+}
+
+#[test]
+fn a_document_can_have_another_name() {
+    let (_folder, path, mut document) = document(b"0123");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    document.overwrite(0, b"a").unwrap();
+    let copy = path.with_file_name("copy.bin");
+    document.save_as(&copy, &Control::default()).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"0123");
+    assert_eq!(fs::read(&copy).unwrap(), b"a123");
+    assert_eq!(fs::metadata(&copy).unwrap().mode() & 0o777, 0o700);
+    assert_eq!(document.path(), copy);
+    // The next save changes the copy.
+    document.overwrite(1, b"b").unwrap();
+    save(&mut document).unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), b"ab23");
+    // An existing file keeps its permissions.
+    let other = path.with_file_name("other.bin");
+    fs::write(&other, b"longer than the document").unwrap();
+    fs::set_permissions(&other, fs::Permissions::from_mode(0o600)).unwrap();
+    document.save_as(&other, &Control::default()).unwrap();
+    assert_eq!(fs::read(&other).unwrap(), b"ab23");
+    assert_eq!(fs::metadata(&other).unwrap().mode() & 0o777, 0o600);
+    assert_eq!(names(&path), ["copy.bin", "data.bin", "other.bin"]);
+    let missing = path.with_file_name("missing").join("file");
+    assert!(document.save_as(&missing, &Control::default()).is_err());
+}
+
+#[test]
+fn a_deleted_file_can_have_another_name() {
+    let (_folder, path, mut document) = document(b"0123");
+    document.overwrite(0, b"a").unwrap();
+    fs::remove_file(&path).unwrap();
+    let copy = path.with_file_name("copy.bin");
+    document.save_as(&copy, &Control::default()).unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), b"a123");
+}
+
+#[test]
+fn a_save_reports_other_names_of_the_file() {
+    let (_folder, path, mut document) = document(b"0123");
+    let other = path.with_file_name("hard link");
+    fs::hard_link(&path, &other).unwrap();
+    document.overwrite(0, b"a").unwrap();
+    assert_eq!(save(&mut document).unwrap().other_names, 1);
+    assert_eq!(fs::read(&path).unwrap(), b"a123");
+    assert_eq!(fs::read(&other).unwrap(), b"0123");
+}

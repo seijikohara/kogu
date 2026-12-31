@@ -16,8 +16,10 @@ workspace = true
 blake3 = { version = "1.8.9", default-features = false, features = ["pure", "std"] }
 jiff.workspace = true
 kogu_tool.workspace = true
+memchr = "2.8.4"
 rustix = { version = "1.1.7", features = ["fs"] }
+tempfile.workspace = true
+xattr = "1.7.0"
 
 [dev-dependencies]
 kogu_tool = { workspace = true, features = ["testing"] }
-tempfile.workspace = true

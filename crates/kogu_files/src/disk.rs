@@ -84,6 +84,11 @@ impl Stamp {
             nanoseconds: metadata.mtime_nsec(),
         }
     }
+
+    /// Returns the size of the file, in bytes.
+    pub fn size(&self) -> u64 {
+        self.size
+    }
 }
 
 /// Opens a file for reading. The function follows no symbolic link, and it does not wait
