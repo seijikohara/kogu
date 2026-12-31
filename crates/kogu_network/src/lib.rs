@@ -3,6 +3,7 @@
 mod address;
 mod connect;
 mod content;
+mod dns;
 mod http;
 mod json;
 mod runtime;
@@ -21,6 +22,7 @@ pub fn tools() -> Vec<Box<dyn Tool>> {
         Box::new(http::Http),
         Box::new(websocket::WebSocket),
         Box::new(webhook::Webhook),
+        Box::new(dns::Dns),
     ]
 }
 

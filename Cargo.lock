@@ -5244,6 +5244,7 @@ dependencies = [
  "kogu_ui",
  "regex",
  "tempfile",
+ "unicode-width",
 ]
 
 [[package]]
