@@ -116,6 +116,7 @@ impl Form {
     ) -> Option<AnyElement> {
         match control {
             Control::Text(control) => Some(self.render_text(field, control, cx)),
+            Control::Line(control) => Some(self.render_line(field, control, cx)),
             Control::Stateless => None,
         }
     }

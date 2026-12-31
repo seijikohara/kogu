@@ -13,8 +13,10 @@ mod files;
 mod form;
 mod frame;
 mod inputs;
+mod line;
 mod options;
 mod problem;
+mod suggest;
 mod text;
 
 pub use form::{Form, FormEvent};

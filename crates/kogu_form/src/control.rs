@@ -5,11 +5,12 @@ use std::{mem, ops::Range};
 use gpui_kit::{App, Context, Window};
 use kogu_tool::{Field, Input, Kind};
 
-use crate::{Form, text::TextControl};
+use crate::{Form, line::LineControl, text::TextControl};
 
 /// The state that a field keeps between two drawings.
 pub(crate) enum Control {
     Text(TextControl),
+    Line(LineControl),
     /// The value alone describes the field.
     Stateless,
 }
@@ -28,6 +29,7 @@ impl Control {
     pub fn focus(&self, place: Option<Range<usize>>, window: &mut Window, cx: &mut App) {
         match self {
             Self::Text(control) => control.focus(place, window, cx),
+            Self::Line(control) => control.focus(place, window, cx),
             Self::Stateless => {}
         }
     }
@@ -44,6 +46,7 @@ impl Form {
             Kind::Text { language } | Kind::Content { language } => {
                 Control::Text(self.create_text(field, language, window, cx))
             }
+            Kind::Line | Kind::Secret => Control::Line(self.create_line(field, window, cx)),
             _ => Control::Stateless,
         }
     }
@@ -60,6 +63,7 @@ impl Form {
     ) {
         match control {
             Control::Text(control) => self.renew_text(control, shown, field, before, window, cx),
+            Control::Line(control) => self.renew_line(control, shown, field, before, window, cx),
             Control::Stateless => {}
         }
     }
