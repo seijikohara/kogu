@@ -32,6 +32,8 @@ static INFO: Info = Info {
 const ROW_LIMIT: usize = 100_000;
 /// The longest list that the start page reads, in bytes.
 const RECOGNIZED_LENGTH: usize = 64 * 1024;
+/// The digits of an address with all of its zeros.
+const COMPLETE_DIGITS: usize = 12;
 
 /// Finds the manufacturer of a network device.
 #[derive(Debug)]
@@ -73,8 +75,9 @@ impl Tool for MacAddress {
         let mut confidence = Confidence::Certain;
         for item in list::items(text) {
             addresses.push(Mac::parse(item.text).ok()?);
-            // A hash can have 12 digits, and a list of numbers can have 6 short groups.
-            if !matches!(item.text.len(), 14 | 17) {
+            // A hash can have 12 digits, and numbers can form 6 groups with short parts.
+            let digits = item.text.bytes().filter(u8::is_ascii_hexdigit).count();
+            if digits != COMPLETE_DIGITS || item.text.len() == COMPLETE_DIGITS {
                 confidence = Confidence::Possible;
             }
         }

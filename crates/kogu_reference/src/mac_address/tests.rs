@@ -146,7 +146,13 @@ fn the_start_page_knows_addresses() {
     assert_eq!(list, certain("List of 2 MAC addresses"));
     // A short hash or a number has the same form.
     assert_eq!(recognized("000393abcd01").unwrap().0, Confidence::Possible);
-    assert_eq!(recognized("1:2:3:4:5:6").unwrap().0, Confidence::Possible);
+    for text in [
+        "1:2:3:4:5:6",
+        "0:0:5e:0:53:11",
+        "0:0:5e:0:53:1\n0:0:5e:0:53:11",
+    ] {
+        assert_eq!(recognized(text).unwrap().0, Confidence::Possible, "{text}");
+    }
     for text in [
         "12:30:45",
         "2001:db8::1",
