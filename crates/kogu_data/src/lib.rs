@@ -13,6 +13,8 @@ mod modes;
 mod output;
 mod query;
 mod recognize;
+mod schema;
+mod shape;
 mod stack;
 mod toml;
 mod tool;

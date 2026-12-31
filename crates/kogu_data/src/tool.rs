@@ -23,6 +23,18 @@ use crate::{
 pub const SOURCE: &str = "source";
 /// The field with the second content.
 pub const OTHER: &str = "other";
+/// The field with the schema.
+pub const SCHEMA: &str = "schema";
+/// The field with the task of the mode for schemas.
+pub const TASK: &str = "task";
+/// The task that checks a text against a schema.
+pub const CHECK: &str = "check";
+
+const TASKS: &[Choice] = &[
+    Choice::new("create", "Create a schema"),
+    Choice::new(CHECK, "Check against a schema"),
+];
+
 /// The field with the format of the content.
 const FORMAT: &str = "format";
 
@@ -48,6 +60,8 @@ pub const QUERY_MODE: &str = "query";
 pub const COMPARE_MODE: &str = "compare";
 /// The mode that converts a text to another format.
 pub const CONVERT_MODE: &str = "convert";
+/// The mode that creates a schema and checks a text against a schema.
+pub const SCHEMA_MODE: &str = "schema";
 
 /// The field with the language of the query. The mode for types has another field for the
 /// language of the program.
@@ -58,6 +72,7 @@ const MODES: &[Choice] = &[
     Choice::new(QUERY_MODE, "Query"),
     Choice::new(COMPARE_MODE, "Compare"),
     Choice::new(CONVERT_MODE, "Convert"),
+    Choice::new(SCHEMA_MODE, "Schema"),
 ];
 
 /// Formats, queries, compares, and converts structured data.
@@ -96,6 +111,16 @@ impl Tool for StructuredData {
                 format,
                 Field::choice("to", "Convert to", TARGETS).preselect("yaml"),
             ],
+            SCHEMA_MODE => {
+                let mut fields = vec![source, format, Field::choice(TASK, "Task", TASKS)];
+                if input.choice(TASK) == CHECK {
+                    let schema = Field::content(SCHEMA, "Schema", Language::Json)
+                        .hint("Paste a JSON Schema as JSON or YAML, or drop a file")
+                        .help("Kogu does not load a schema from another file or address.");
+                    fields.push(schema);
+                }
+                fields
+            }
             _ => vec![
                 source,
                 format,
@@ -181,6 +206,11 @@ fn run_mode(input: &Input, source: &Source, control: &Control) -> Result<Report,
             let to = Format::from_choice(input.choice("to")).unwrap_or(Format::Json);
             modes::convert::run(source, to, control)
         }
+        SCHEMA_MODE if input.choice(TASK) == CHECK => {
+            let schema = load(input, SCHEMA, None)?;
+            modes::schema::check(source, &schema, SCHEMA, control)
+        }
+        SCHEMA_MODE => modes::schema::create(source, control),
         _ => {
             let style = Style::from_choice(input.choice("style"));
             modes::format::run(source, style, input.is_on("sorts_keys"), control)

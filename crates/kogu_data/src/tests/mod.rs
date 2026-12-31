@@ -5,6 +5,7 @@ mod convert;
 mod format;
 mod query;
 mod recognize;
+mod schema;
 
 use kogu_tool::{Input, Part, Problem, Report, Tone, testing};
 

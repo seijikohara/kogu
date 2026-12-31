@@ -4,6 +4,7 @@ pub mod compare;
 pub mod convert;
 pub mod format;
 pub mod query;
+pub mod schema;
 
 use kogu_tool::{Language, Note, Part, Report, Text, Tone, format as texts};
 

@@ -16,6 +16,7 @@ granit-parser = "3.1"
 jaq-core = "3.2"
 jaq-json = { version = "2.0", default-features = false, features = ["std"] }
 jaq-std = "3.0"
+jsonschema = { version = "0.68", default-features = false }
 kogu_tool.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 serde_json_path = "0.7"

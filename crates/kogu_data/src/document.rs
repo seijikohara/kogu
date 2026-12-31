@@ -159,6 +159,9 @@ impl Values {
     }
 }
 
+/// The sentence about the values of XML.
+pub const NO_TYPES: &str = "XML has no types, so all values are texts.";
+
 /// Returns a sentence about the keys that occur again.
 pub fn duplicates_text(duplicates: &[Duplicate], source: &str) -> Option<String> {
     let first = duplicates.first()?;

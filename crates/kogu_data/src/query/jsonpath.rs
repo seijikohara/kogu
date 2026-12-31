@@ -3,11 +3,14 @@
 use std::collections::HashMap;
 
 use kogu_tool::{Control, Problem};
-use serde_json::{Map, Number, Value};
+use serde_json::Value;
 use serde_json_path::{JsonPath, PathElement};
 
 use super::problem;
-use crate::value::{Kind, Node, Path, Step};
+use crate::{
+    json,
+    value::{Kind, Node, Path, Step},
+};
 
 /// The highest number of parentheses inside each other in a query. The parser of the library
 /// tries several forms for each level.
@@ -35,7 +38,7 @@ pub fn select<'a>(
     let path = parse(query)?;
     // The library has its own type for a value. The addresses of its values lead back to the
     // nodes, which have all digits of the numbers.
-    let value = to_value(root, control)?;
+    let value = json::to_value(root, control)?;
     let mut nodes = HashMap::new();
     connect(&value, root, &mut nodes);
     control.check()?;
@@ -115,30 +118,6 @@ fn address(value: &Value) -> usize {
     std::ptr::from_ref(value) as usize
 }
 
-fn to_value(node: &Node, control: &Control) -> Result<Value, Problem> {
-    Ok(match &node.kind {
-        Kind::Null => Value::Null,
-        Kind::Bool(value) => Value::Bool(*value),
-        // The value decides only the comparisons in a filter.
-        Kind::Number(number) => number.parse::<Number>().map_or(Value::Null, Value::Number),
-        Kind::NotFinite(number) => Value::from(number.name()),
-        Kind::Text(text) | Kind::Date(text) => Value::from(text.as_str()),
-        Kind::List(items) => {
-            control.check()?;
-            let items: Result<_, _> = items.iter().map(|item| to_value(item, control)).collect();
-            Value::Array(items?)
-        }
-        Kind::Map(members) => {
-            control.check()?;
-            let mut map = Map::with_capacity(members.len());
-            for member in members {
-                map.insert(member.key.clone(), to_value(&member.value, control)?);
-            }
-            Value::Object(map)
-        }
-    })
-}
-
 /// Assigns each value of the library to its node.
 fn connect<'a>(value: &Value, node: &'a Node, nodes: &mut HashMap<usize, &'a Node>) {
     nodes.insert(address(value), node);
@@ -161,7 +140,6 @@ fn connect<'a>(value: &Value, node: &'a Node, nodes: &mut HashMap<usize, &'a Nod
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
 
     /// The bookstore of RFC 9535, section 1.5, without the texts that no test needs.
     const STORE: &str = r#"{"store":{"book":[

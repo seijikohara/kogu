@@ -4,7 +4,7 @@ use kogu_tool::{Control, Note, Problem, Report, format as texts};
 
 use super::{add_text, with_notes};
 use crate::{
-    document::{Source, Values, caution, plain, read},
+    document::{NO_TYPES, Source, Values, caution, plain, read},
     format::Format,
     json,
     output::{Output, Style},
@@ -75,7 +75,7 @@ fn source_notes(from: Format, values: &Values, to: Format, notes: &mut Vec<Note>
         if values.nodes.iter().any(has_attributes) {
             notes.push(plain("The keys of the attributes start with @."));
         }
-        notes.push(plain("XML has no types, so all values are texts."));
+        notes.push(plain(NO_TYPES));
     }
     let count = |is_counted: &dyn Fn(&Kind) -> bool| -> usize {
         values
