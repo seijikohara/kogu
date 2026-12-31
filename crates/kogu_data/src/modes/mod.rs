@@ -1,5 +1,6 @@
 //! The modes of the tool.
 
+pub mod compare;
 pub mod convert;
 pub mod format;
 pub mod query;

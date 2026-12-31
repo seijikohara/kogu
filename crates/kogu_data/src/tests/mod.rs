@@ -1,5 +1,6 @@
 //! Tests that run the tool as the window does.
 
+mod compare;
 mod convert;
 mod format;
 mod query;

@@ -73,6 +73,18 @@ fn a_file_has_the_format_of_its_name() {
     assert_eq!(StructuredData.recognize(Clip::Paths(&paths)), None);
 }
 
+#[test]
+fn two_files_open_a_comparison() {
+    let paths = ["/missing/a.yml", "/missing/b.json"].map(PathBuf::from);
+    let recognition = StructuredData.recognize(Clip::Paths(&paths)).unwrap();
+    assert_eq!(recognition.description, "YAML file and JSON file");
+    assert_eq!(recognition.input.mode(), "compare");
+    assert_eq!(recognition.input.paths("source"), &paths[..1]);
+    assert_eq!(recognition.input.paths("other"), &paths[1..]);
+    let paths = ["/missing/a.yml", "/missing/b.png"].map(PathBuf::from);
+    assert_eq!(StructuredData.recognize(Clip::Paths(&paths)), None);
+}
+
 /// The time has a large reserve, because the test has no optimization.
 #[test]
 fn a_long_text_needs_little_time() {

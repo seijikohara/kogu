@@ -21,6 +21,8 @@ use crate::{
 
 /// The field with the content.
 pub const SOURCE: &str = "source";
+/// The field with the second content.
+pub const OTHER: &str = "other";
 /// The field with the format of the content.
 const FORMAT: &str = "format";
 
@@ -42,6 +44,8 @@ static INFO: Info = Info {
 
 /// The mode that finds values.
 pub const QUERY_MODE: &str = "query";
+/// The mode that compares two texts.
+pub const COMPARE_MODE: &str = "compare";
 /// The mode that converts a text to another format.
 pub const CONVERT_MODE: &str = "convert";
 
@@ -52,6 +56,7 @@ pub const QUERY_LANGUAGE: &str = "query_language";
 const MODES: &[Choice] = &[
     Choice::new(FORMAT_MODE, "Format"),
     Choice::new(QUERY_MODE, "Query"),
+    Choice::new(COMPARE_MODE, "Compare"),
     Choice::new(CONVERT_MODE, "Convert"),
 ];
 
@@ -76,6 +81,16 @@ impl Tool for StructuredData {
         let format = Field::choice(FORMAT, "Format", FORMATS);
         match input.mode() {
             QUERY_MODE => query_fields(input, source, format),
+            COMPARE_MODE => vec![
+                Field {
+                    label: "Left",
+                    ..source
+                },
+                format,
+                Field::content(OTHER, "Right", Language::Plain)
+                    .hint("Paste the other content. It can have another format")
+                    .help("The tool finds the format of the right content."),
+            ],
             CONVERT_MODE => vec![
                 source,
                 format,
@@ -151,6 +166,16 @@ fn run_mode(input: &Input, source: &Source, control: &Control) -> Result<Report,
                     .hint("Use a shorter query."));
             }
             modes::query::run(source, query, language, control)
+        }
+        COMPARE_MODE => {
+            // The format of the form is for the left content. It helps only if the right one
+            // has no sign of a format.
+            let format = Format::from_choice(input.choice(FORMAT));
+            let other = load(input, OTHER, None).or_else(|problem| match format {
+                Some(_) => load(input, OTHER, format),
+                None => Err(problem),
+            })?;
+            modes::compare::run(source, &other, OTHER, control)
         }
         CONVERT_MODE => {
             let to = Format::from_choice(input.choice("to")).unwrap_or(Format::Json);

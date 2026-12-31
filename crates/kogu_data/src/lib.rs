@@ -4,6 +4,7 @@
 //! number and the place in the source. The formatters of YAML, XML, and TOML do not use the
 //! model, because it has no comments and no notations.
 
+mod compare;
 mod document;
 mod examples;
 mod format;

@@ -9,7 +9,7 @@ use crate::{
     json,
     stack::with_large_stack,
     toml,
-    tool::{FORMAT_MODE, SOURCE},
+    tool::{COMPARE_MODE, FORMAT_MODE, OTHER, SOURCE},
     value::{Kind, Node, measure},
     xml, yaml,
 };
@@ -32,6 +32,14 @@ pub fn recognize(clip: Clip<'_>) -> Option<Recognition> {
 }
 
 fn file(paths: &[PathBuf]) -> Option<Recognition> {
+    if let [left, right] = paths {
+        let formats = [Format::from_path(left)?, Format::from_path(right)?];
+        let input = Input::new(COMPARE_MODE)
+            .with(SOURCE, vec![left.clone()])
+            .with(OTHER, vec![right.clone()]);
+        let description = format!("{} file and {} file", formats[0].name(), formats[1].name());
+        return Some(Recognition::new(Confidence::Likely, description, input));
+    }
     let [path] = paths else {
         return None;
     };

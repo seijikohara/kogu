@@ -4,7 +4,7 @@ use kogu_tool::Input;
 
 use crate::{
     query::QUERY,
-    tool::{CONVERT_MODE, FORMAT_MODE, QUERY_MODE, SOURCE},
+    tool::{COMPARE_MODE, CONVERT_MODE, FORMAT_MODE, OTHER, QUERY_MODE, SOURCE},
 };
 
 /// An order in one line. The numbers have more digits than a program usually keeps.
@@ -28,6 +28,19 @@ path = \"/items\"
 public = true
 ";
 
+/// The settings of the same service after a change, in another format.
+const OTHER_SERVICE: &str = "name: shop
+released: 2026-12-31
+server:
+  ports: [8080, 9443]
+  host: shop.example.com
+routes:
+  - path: /orders
+    timeout: 1.5
+    public: true
+  - path: /items
+";
+
 /// Returns the example of a mode.
 pub fn example(mode: &'static str) -> Option<Input> {
     let input = Input::new(mode);
@@ -38,6 +51,7 @@ pub fn example(mode: &'static str) -> Option<Input> {
                 .with(SOURCE, ORDER)
                 .with(QUERY, "$.items[?@.price > 4].name"),
         ),
+        COMPARE_MODE => Some(input.with(SOURCE, SERVICE).with(OTHER, OTHER_SERVICE)),
         CONVERT_MODE => Some(input.with(SOURCE, SERVICE).with_choice("to", "yaml")),
         _ => None,
     }
