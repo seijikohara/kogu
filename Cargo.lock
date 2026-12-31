@@ -2438,6 +2438,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "fast_image_resize"
+version = "6.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f056f6b866ac980e0ebf973c6579170fa03285cb79d448435bd4d8fa2a74b511"
+dependencies = [
+ "bytemuck",
+ "cfg-if",
+ "document-features",
+ "image",
+ "num-traits",
+ "thiserror 2.0.27",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5095,6 +5109,8 @@ dependencies = [
  "lzma-rust2",
  "memchr",
  "notify",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
  "plist",
  "rustix",
  "ruzstd",
@@ -5123,12 +5139,14 @@ name = "kogu_images"
 version = "0.1.0"
 dependencies = [
  "encoding_rs",
+ "fast_image_resize",
  "image",
  "kamadak-exif",
  "kogu_macos",
  "kogu_tool",
  "moxcms",
  "oxideav-webp",
+ "png",
  "qrcode",
  "rqrr",
  "tempfile",

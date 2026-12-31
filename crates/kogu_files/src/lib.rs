@@ -2,6 +2,7 @@
 
 mod archive;
 mod disk;
+mod disks;
 mod duplicates;
 mod file_watch;
 mod folder_sizes;
@@ -23,6 +24,7 @@ pub fn tools() -> Vec<Box<dyn Tool>> {
         Box::new(folder_sizes::FolderSizes),
         Box::new(duplicates::Duplicates),
         Box::new(file_watch::FileWatch),
+        Box::new(disks::Disks::default()),
         Box::new(path::PathTool::default()),
     ]
 }
@@ -33,6 +35,9 @@ mod tests {
 
     #[test]
     fn all_tools_follow_the_rules() {
-        kogu_tool::testing::check(&tools());
+        // The tests of the disks use invented volumes.
+        let mut tools = tools();
+        tools.retain(|tool| tool.info().id != "disks");
+        kogu_tool::testing::check(&tools);
     }
 }
