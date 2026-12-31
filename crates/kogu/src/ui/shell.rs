@@ -29,10 +29,10 @@ use super::{
 };
 use crate::{
     actions::{
-        ClearForm, CloseWindow, CopyResult, FillFromClipboard, FindTool, FocusSidebar, LargerText,
-        LoadExample, MatchSystem, Minimize, NextMode, PreviousMode, Quit, ResetTextSize, RunTool,
-        ShowStart, SmallerText, StopTool, ToggleFavorite, ToggleSidebar, ToggleWrap, UseDark,
-        UseLight, WINDOW_CONTEXT, Zoom,
+        About, ClearForm, CloseWindow, CopyResult, FillFromClipboard, FindTool, FocusSidebar,
+        LargerText, LoadExample, MatchSystem, Minimize, NextMode, PreviousMode, Quit,
+        ResetTextSize, RunTool, ShowKeys, ShowSettings, ShowStart, SmallerText, StopTool,
+        ToggleFavorite, ToggleSidebar, ToggleWrap, UseDark, UseLight, WINDOW_CONTEXT, Zoom,
     },
     catalog::Catalog,
     settings::{Appearance, Settings, Values},
@@ -369,6 +369,9 @@ impl Shell {
         element
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.close(window, cx)))
             .on_action(cx.listener(|this, _: &CloseWindow, window, cx| this.close(window, cx)))
+            .on_action(|_: &About, window, cx| dialogs::about::open(window, cx))
+            .on_action(|_: &ShowSettings, window, cx| dialogs::settings::open(window, cx))
+            .on_action(|_: &ShowKeys, window, cx| dialogs::keys::open(window, cx))
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &Zoom, window, _| window.zoom_window())
             .on_action(cx.listener(|this, _: &FindTool, window, cx| {

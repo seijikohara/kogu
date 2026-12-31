@@ -5,6 +5,7 @@ mod sessions;
 #[path = "../../examples/shell/tools.rs"]
 mod tools;
 
+mod dialogs;
 mod list;
 mod page;
 mod palette;
@@ -14,8 +15,8 @@ mod runner;
 mod session;
 mod start;
 mod trash;
-
 mod trail;
+
 use std::time::Duration;
 
 use gpui_kit::{

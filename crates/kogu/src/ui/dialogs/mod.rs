@@ -1,4 +1,8 @@
-//! Dialogs that ask for a decision.
+//! Dialogs that ask for a decision or show information.
+
+pub mod about;
+pub mod keys;
+pub mod settings;
 
 use std::rc::Rc;
 
