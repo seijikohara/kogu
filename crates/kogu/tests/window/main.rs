@@ -15,8 +15,8 @@ mod real;
 mod runner;
 mod session;
 mod start;
-mod trash;
 mod trail;
+mod trash;
 
 use std::time::Duration;
 

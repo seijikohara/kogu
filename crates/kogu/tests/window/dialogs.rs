@@ -57,7 +57,7 @@ fn the_keyboard_operates_the_settings(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_list_contains_every_key_of_the_window(cx: &mut TestAppContext) {
+fn the_list_contains_keys_of_every_section(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.press("cmd-/");
     let labels: Vec<String> = desk.start(|window, _| {
