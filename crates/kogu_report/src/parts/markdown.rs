@@ -161,12 +161,15 @@ impl MarkdownPlugin for ImageText {
 
 /// Returns the changes to the standard style of the texts.
 ///
-/// The library measures the columns of a table with a fixed space, but draws a space that
-/// grows with the text. The columns are then too narrow for a large text. An explicit space
-/// is part of the measurement.
+/// - The library measures the columns of a table with a fixed space, but draws a space that
+///   grows with the text. The columns are then too narrow for a large text. An explicit
+///   space is part of the measurement.
+/// - The usual text size of the code is a number of pixels, so it does not follow the
+///   settings.
 fn text_style() -> TextViewStyle {
     TextViewStyle {
         table_cell: StyleRefinement::default().px_3(),
+        code_block: StyleRefinement::default().text_size(BODY),
         ..TextViewStyle::default()
     }
 }
