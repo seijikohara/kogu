@@ -4,12 +4,14 @@ mod batch;
 mod camera;
 mod convert;
 mod motion;
+mod preview;
 mod resize;
 mod single;
 mod target;
 #[cfg(test)]
 mod tests;
 mod write;
+mod xmp;
 
 use std::{
     fs::{self, File},

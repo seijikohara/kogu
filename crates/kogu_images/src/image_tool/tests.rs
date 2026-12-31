@@ -461,3 +461,188 @@ fn recognizes_images() {
     assert_eq!(clip.description, "PNG image");
     assert_eq!(Image.recognize(Clip::Text("a.png")), None);
 }
+
+/// Adds a segment after the first two bytes of a JPEG.
+fn with_segment(jpeg: &[u8], marker: u8, content: &[u8]) -> Vec<u8> {
+    let length = (content.len() as u16 + 2).to_be_bytes();
+    [&jpeg[..2], &[0xff, marker], &length, content, &jpeg[2..]].concat()
+}
+
+const COPYRIGHT: &str = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><r tiff:Orientation=\"6\" \
+                         dc:rights=\"2026 Example\"/></x:xmpmeta>";
+
+/// Returns the photo with XMP data. The XMP specification, part 3, defines the start of
+/// the segment.
+fn photo_with_xmp(xmp: &str) -> Vec<u8> {
+    let content = [b"http://ns.adobe.com/xap/1.0/\0", xmp.as_bytes()].concat();
+    with_segment(JPEG, 0xe1, &content)
+}
+
+#[test]
+fn xmp_data_stays_if_the_format_allows_it() {
+    let files = Files::new(&[("photo.jpg", &photo_with_xmp(COPYRIGHT))]);
+    let lost = "The new file does not contain the XMP data of the original. The data can \
+                contain the author and the copyright.";
+    let upright = COPYRIGHT.replace("Orientation=\"6\"", "Orientation=\"1\"");
+    for to in ["png", "webp"] {
+        let report = run(files.input(to).with("removes_metadata", false));
+        assert_eq!(report.fact("Metadata"), Some("Kept"), "{to}");
+        assert!(!cautions(&report).contains(&lost), "{to}");
+        let content = &download(&report).content;
+        let start = content.windows(10).position(|part| part == b"<x:xmpmeta");
+        let start = start.unwrap();
+        assert_eq!(
+            &content[start..start + upright.len()],
+            upright.as_bytes(),
+            "{to}"
+        );
+    }
+    for to in ["keep", "avif", "tiff"] {
+        let report = run(files.input(to).with("removes_metadata", false));
+        assert!(
+            cautions(&report).contains(&lost),
+            "{to}: {:?}",
+            cautions(&report)
+        );
+        let expected = if to == "tiff" {
+            "Removed"
+        } else {
+            "Partly kept"
+        };
+        assert_eq!(report.fact("Metadata"), Some(expected), "{to}");
+    }
+    let report = run(files.input("png"));
+    assert_eq!(report.fact("Metadata"), Some("Removed"));
+    assert!(!cautions(&report).contains(&lost));
+    let content = &download(&report).content;
+    assert!(!content.windows(10).any(|part| part == b"<x:xmpmeta"));
+}
+
+#[test]
+fn iptc_data_does_not_disappear_without_a_caution() {
+    let iptc = b"Photoshop 3.0\08BIM\x04\x04\0\0\0\0\0\x08\x1c\x02\x74\0\x032026";
+    let plain = written(&sample(8, 8), ImageFormat::Jpeg);
+    let files = Files::new(&[("a.jpg", &with_segment(&plain, 0xed, iptc))]);
+    let report = run(files.input("png").with("removes_metadata", false));
+    assert_eq!(
+        cautions(&report),
+        [
+            "The new file does not contain the IPTC data of the original. The data can contain \
+          the author and the copyright."
+        ]
+    );
+    assert_eq!(report.fact("Metadata"), Some("Removed"));
+    assert_eq!(run(files.input("png")).fact("Metadata"), Some("Removed"));
+}
+
+#[test]
+fn the_location_in_xmp_data_has_a_note() {
+    let xmp = "<x:xmpmeta><r exif:GPSLatitude=\"35,30.0N\"/></x:xmpmeta>";
+    let content = [b"http://ns.adobe.com/xap/1.0/\0", xmp.as_bytes()].concat();
+    let plain = written(&sample(8, 8), ImageFormat::Jpeg);
+    let files = Files::new(&[("a.jpg", &with_segment(&plain, 0xe1, &content))]);
+    let report = run(files.input("png").with("removes_metadata", false));
+    assert_eq!(
+        cautions(&report),
+        ["The new file contains the location of the camera."]
+    );
+    let report = run(files.input("png"));
+    let note = "The original contains the location of the camera. The new file does not.";
+    assert_eq!(cautions(&report), [note]);
+}
+
+#[test]
+fn a_file_with_cmyk_colors_keeps_its_format() {
+    const PROFILE: &str = "/System/Library/ColorSync/Profiles/Generic CMYK Profile.icc";
+    let files = Files::new(&[("a.png", &written(&sample(32, 32), ImageFormat::Png))]);
+    for (format, name) in [("jpeg", "JPEG"), ("tiff", "TIFF")] {
+        let path = files.folder.path().join(format!("cmyk.{format}"));
+        let output = std::process::Command::new("/usr/bin/sips")
+            .args(["--matchTo", PROFILE, "-s", "format", format])
+            .arg(&files.paths[0])
+            .arg("--out")
+            .arg(&path)
+            .output();
+        assert!(output.unwrap().status.success());
+        let report = run(Input::new("").with("source", vec![path]));
+        assert_eq!(report.fact("Format"), Some(name));
+        assert_eq!(report.fact("Original colors"), Some("CMYK"));
+        let note = "The original has CMYK colors. The new image has RGB colors.";
+        assert_eq!(cautions(&report), [note]);
+        let image = decoded(&download(&report).content);
+        assert!(is_near(image[(16, 16)], [127, 127, 90, 255], 24), "{name}");
+    }
+}
+
+#[test]
+fn a_large_animation_is_a_problem_before_the_work() {
+    let frames = (0..60_u8).map(|index| {
+        let image = RgbaImage::from_pixel(4, 4, Rgba([index * 4, 0, 0, 255]));
+        (image.into(), Duration::from_millis(100))
+    });
+    let motion = motion::Motion {
+        frames: frames.collect(),
+        plays: None,
+    };
+    let gif = motion::write_gif(&motion, &Control::default());
+    let gif = gif.unwrap_or_else(|_| panic!("the encoder failed"));
+    let files = Files::new(&[("move.gif", &gif)]);
+    for to in ["gif", "webp"] {
+        let problem = testing::run(&Image, files.input(to).with("width", 1500)).unwrap_err();
+        assert_eq!(
+            problem.message,
+            "The new animation has 60 images with 1,500 × 1,500 pixels. Kogu allows \
+             100,000,000 pixels in all images."
+        );
+    }
+    // The new file has only one image.
+    let report = run(files.input("jpeg").with("width", 1500));
+    assert_eq!(report.fact("Dimensions"), Some("1,500 × 1,500"));
+}
+
+#[test]
+fn an_unreadable_profile_is_not_converted() {
+    // The profile has only the signature of its color space.
+    let mut profile = vec![0; 200];
+    profile[16..20].copy_from_slice(b"RGB ");
+    let mut png = Vec::new();
+    let mut encoder = image::codecs::png::PngEncoder::new(&mut png);
+    image::ImageEncoder::set_icc_profile(&mut encoder, profile).unwrap();
+    sample(16, 16).write_with_encoder(encoder).unwrap();
+    let files = Files::new(&[("a.png", &png)]);
+    let report = run(files.input("bmp"));
+    assert_eq!(report.fact("Color profile"), Some("None"));
+    let note = "Kogu cannot use the color profile of the original. The colors can differ.";
+    assert_eq!(cautions(&report), [note]);
+    let mut facts = report.parts.iter().filter_map(|part| match part {
+        Part::Facts(facts) => Some(&facts.facts),
+        _ => None,
+    });
+    let mut facts = facts.next().unwrap().iter();
+    let fact = facts.find(|fact| fact.name == "Color profile");
+    assert!(!fact.unwrap().note.contains("Converted"));
+}
+
+#[test]
+fn names_in_the_archive_differ_on_each_disk() {
+    let png = written(&sample(8, 8), ImageFormat::Png);
+    // The letter is one character in the first name, and two characters in the second one.
+    let files = Files::new(&[
+        ("1/\u{304c}.png", &png),
+        ("2/\u{304b}\u{3099}.png", &png),
+        ("3/\u{c9}A.png", &png),
+        ("4/e\u{301}a.png", &png),
+    ]);
+    let report = run(files.input("png"));
+    let archive = zip::ZipArchive::new(Cursor::new(&download(&report).content)).unwrap();
+    let names = archive.file_names().map(|name| name.unwrap().into_owned());
+    assert_eq!(
+        names.collect::<Vec<_>>(),
+        [
+            "\u{304c}.png",
+            "\u{304c} 2.png",
+            "\u{c9}A.png",
+            "\u{e9}a 2.png"
+        ]
+    );
+}

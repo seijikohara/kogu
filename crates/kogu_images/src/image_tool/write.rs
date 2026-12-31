@@ -72,6 +72,7 @@ pub struct Job<'a> {
     pub image: DynamicImage,
     pub profile: Option<&'a [u8]>,
     pub exif: Option<&'a [u8]>,
+    pub xmp: Option<&'a str>,
     pub quality: u8,
     /// Whether an icon contains only the size of the image.
     pub has_one_size: bool,
@@ -89,6 +90,7 @@ pub fn write(job: Job<'_>, target: Target, control: &Control) -> Result<Vec<u8>,
             let extras = Extras {
                 profile: job.profile,
                 exif: job.exif,
+                xmp: job.xmp,
             };
             return Ok(png_file::write(&job.image, extras)?);
         }
@@ -103,7 +105,7 @@ pub fn write(job: Job<'_>, target: Target, control: &Control) -> Result<Vec<u8>,
             }
         }
         Target::WebP => {
-            let metadata = webp_metadata(job.profile, job.exif);
+            let metadata = webp_metadata(job.profile, job.exif, job.xmp);
             let (width, height) = (job.image.width(), job.image.height());
             let image = if job.image.color().has_alpha() {
                 WebpImage::from_rgba8(width, height, job.image.into_rgba8().into_raw())?
@@ -176,10 +178,11 @@ pub fn webp_options(quality: u8) -> EncodeOptions {
     }
 }
 
-pub fn webp_metadata(profile: Option<&[u8]>, exif: Option<&[u8]>) -> Metadata {
+pub fn webp_metadata(profile: Option<&[u8]>, exif: Option<&[u8]>, xmp: Option<&str>) -> Metadata {
     Metadata::new()
         .with_icc(profile.map(<[u8]>::to_vec))
         .with_exif(exif.map(<[u8]>::to_vec))
+        .with_xmp(xmp.map(|xmp| xmp.as_bytes().to_vec()))
 }
 
 fn write_icon(job: Job<'_>) -> Result<Vec<u8>, Failure> {

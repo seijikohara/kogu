@@ -1,6 +1,6 @@
 //! The conversion of one image.
 
-use std::sync::Arc;
+use std::{cell::Cell, sync::Arc};
 
 use image::{DynamicImage, ImageFormat, metadata::Orientation};
 use kogu_tool::{Control, Problem, Tone, format};
@@ -11,6 +11,7 @@ use super::{
     resize::Wish,
     target::Target,
     write::{self, Failure, Job},
+    xmp::{Texts, Xmp},
 };
 use crate::{
     color,
@@ -20,6 +21,8 @@ use crate::{
 
 /// The longest side of a preview for a format that the window does not draw.
 const PREVIEW_SIDE: u32 = 2_048;
+/// The pixels in all images of a new animation. All of them are in the memory at once.
+const MOTION_LIMIT: u64 = PIXELS_LIMIT;
 
 /// What the user wants.
 #[derive(Clone, Copy)]
@@ -32,13 +35,34 @@ pub struct Options {
     pub removes_metadata: bool,
 }
 
-/// What happened to the Exif data.
+/// What happened to the Exif, XMP, and IPTC data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Metadata {
     /// The file had none.
     Missing,
     Removed,
+    /// The new file contains one kind of the data, but not all of them.
+    PartlyKept,
     Kept,
+}
+
+/// Where the location of the camera is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Location {
+    Missing,
+    /// Only the original contains the location.
+    Removed,
+    Kept,
+}
+
+/// What happened to the ICC profile. The first two values have its name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Profile {
+    Kept(String),
+    /// The colors are sRGB now.
+    Converted(String),
+    /// Kogu cannot convert the colors, so they did not change.
+    Unusable,
 }
 
 /// A new file, and what the tool knows about the original.
@@ -54,10 +78,10 @@ pub struct Converted {
     /// The type of the colors in the original, such as `RGB, 8 bits`.
     pub old_color: String,
     pub orientation: Orientation,
-    /// The name of the ICC profile, and whether the new file contains it.
-    pub profile: Option<(String, bool)>,
+    pub profile: Option<Profile>,
     pub camera: Option<Camera>,
     pub metadata: Metadata,
+    pub location: Location,
     /// The number of images in the animation of the new file.
     pub frames: usize,
     pub notes: Vec<(Tone, String)>,
@@ -77,10 +101,18 @@ pub fn convert(
 ) -> Result<Converted, Problem> {
     let loaded = picture::load(name, content)?;
     control.check()?;
-    let mut notes = Vec::new();
+    let mut notes: Vec<_> = loaded
+        .cautions
+        .iter()
+        .map(|text| (Tone::Caution, (*text).to_owned()))
+        .collect();
     let kept = Target::from_source(loaded.known, &loaded.format);
     let mut image = loaded.image;
-    let old_color = color_text(&image);
+    let old_color = if loaded.is_cmyk {
+        "CMYK".to_owned()
+    } else {
+        color_text(&image)
+    };
     image = write::without_empty_alpha(image);
     let target = options.target.or(kept).unwrap_or_else(|| {
         let target = if image.color().has_alpha() {
@@ -103,23 +135,57 @@ pub fn convert(
         notes.push((Tone::Caution, text.to_owned()));
     }
 
+    let changes_image = size != old_size || loaded.orientation != Orientation::NoTransforms;
     let camera = Camera::read(content);
+    let texts = Texts::read(content, loaded.known);
     let exif = camera.as_ref().filter(|_| !options.removes_metadata);
     let exif = exif.and_then(|camera| {
         // The Exif data of a TIFF is the complete file with its pixels.
         let is_separate = loaded.known != Some(ImageFormat::Tiff) && target.keeps_metadata();
-        let data = is_separate.then(|| camera.for_upright_file()).flatten();
+        let data = is_separate.then(|| camera.for_upright_file(changes_image));
+        let data = data.flatten();
         if data.is_none() {
             let text = "The new file cannot contain the information of the camera.";
             notes.push((Tone::Caution, text.to_owned()));
         }
         data
     });
+    let xmp = texts.xmp.as_ref();
+    let xmp = xmp.filter(|_| !options.removes_metadata && target.keeps_xmp());
+    let xmp = xmp.and_then(|xmp| xmp.for_upright_file(changes_image));
+    if !options.removes_metadata {
+        notes.extend(lost_texts(&texts, xmp.is_some()).map(|text| (Tone::Caution, text)));
+    }
+    // The value is true for the data that the new file contains.
+    let kinds = [
+        camera.is_some().then_some(exif.is_some()),
+        texts.xmp.is_some().then_some(xmp.is_some()),
+        texts.has_iptc.then_some(false),
+    ];
+    let kinds: Vec<_> = kinds.into_iter().flatten().collect();
+    let metadata = match (kinds.contains(&true), kinds.contains(&false)) {
+        (false, false) => Metadata::Missing,
+        (false, true) => Metadata::Removed,
+        (true, true) => Metadata::PartlyKept,
+        (true, false) => Metadata::Kept,
+    };
+    let is_in_camera = camera
+        .as_ref()
+        .is_some_and(|camera| camera.location().is_some());
+    let is_in_xmp = texts.xmp.as_ref().is_some_and(Xmp::has_location);
+    let location = if is_in_camera && exif.is_some() || is_in_xmp && xmp.is_some() {
+        Location::Kept
+    } else if is_in_camera || is_in_xmp {
+        Location::Removed
+    } else {
+        Location::Missing
+    };
 
     let count = kogu_macos::image_count(content);
     let mut moving = None;
     if count > 1 && loaded.known != Some(ImageFormat::Ico) {
-        if target.can_move() {
+        if target.can_move() && motion::is_readable(loaded.known) {
+            check_motion(count, size)?;
             let read = motion::read(
                 content,
                 loaded.known,
@@ -128,6 +194,10 @@ pub fn convert(
                 control,
             );
             moving = read?;
+            if let Some(motion) = &moving {
+                // macOS can count the images of a damaged file in another way.
+                check_motion(motion.frames.len(), size)?;
+            }
         }
         if moving.is_none() {
             let images = format::count(count, "image");
@@ -144,8 +214,12 @@ pub fn convert(
     let loses_gray = target == Target::WebP || image.color().has_alpha() && target != Target::Png;
     let keeps_profile = target.keeps_profile() && !(is_gray && loses_gray);
     let new_profile = profile.filter(|_| keeps_profile);
+    let is_unusable = Cell::new(false);
     let with_standard_colors = |image: DynamicImage| match profile {
-        Some(profile) if !keeps_profile => color::to_srgb(&image, profile).unwrap_or(image),
+        Some(profile) if !keeps_profile => color::to_srgb(&image, profile).unwrap_or_else(|| {
+            is_unusable.set(true);
+            image
+        }),
         _ => image,
     };
 
@@ -163,7 +237,7 @@ pub fn convert(
         if target == Target::Gif {
             motion::write_gif(&motion, control)
         } else {
-            let metadata = write::webp_metadata(new_profile, exif.as_deref());
+            let metadata = write::webp_metadata(new_profile, exif.as_deref(), xmp.as_deref());
             motion::write_webp(motion, options.quality, metadata)
         }
     } else {
@@ -182,6 +256,7 @@ pub fn convert(
             image,
             profile: new_profile,
             exif: exif.as_deref(),
+            xmp: xmp.as_deref(),
             quality: options.quality,
             has_one_size: options.wish != Wish::default(),
         };
@@ -192,6 +267,10 @@ pub fn convert(
     if target == Target::Gif && loaded.known != Some(ImageFormat::Gif) {
         notes.push((Tone::Plain, "A GIF has 256 colors or fewer.".to_owned()));
     }
+    if is_unusable.get() {
+        let text = "Kogu cannot use the color profile of the original. The colors can differ.";
+        notes.push((Tone::Caution, text.to_owned()));
+    }
     Ok(Converted {
         preview: preview(target, &file),
         content: file.into(),
@@ -201,16 +280,50 @@ pub fn convert(
         old_format: loaded.format,
         old_color,
         orientation: loaded.orientation,
-        profile: profile_name.map(|name| (name, keeps_profile)),
-        metadata: match (&camera, &exif) {
-            (None, _) => Metadata::Missing,
-            (_, None) => Metadata::Removed,
-            _ => Metadata::Kept,
-        },
+        profile: profile_name.map(|name| {
+            if keeps_profile {
+                Profile::Kept(name)
+            } else if is_unusable.get() {
+                Profile::Unusable
+            } else {
+                Profile::Converted(name)
+            }
+        }),
+        metadata,
+        location,
         camera,
         frames,
         notes,
     })
+}
+
+/// Explains which texts of the original the new file does not contain.
+fn lost_texts(texts: &Texts, keeps_xmp: bool) -> Option<String> {
+    let names = match (texts.xmp.is_some() && !keeps_xmp, texts.has_iptc) {
+        (false, false) => return None,
+        (true, false) => "XMP",
+        (false, true) => "IPTC",
+        (true, true) => "XMP and IPTC",
+    };
+    Some(format!(
+        "The new file does not contain the {names} data of the original. The data can contain \
+         the author and the copyright."
+    ))
+}
+
+/// Returns a problem if all images of a new animation together are too large.
+fn check_motion(count: usize, (width, height): (u32, u32)) -> Result<(), Problem> {
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels.saturating_mul(count as u64) <= MOTION_LIMIT {
+        return Ok(());
+    }
+    Err(Problem::new(format!(
+        "The new animation has {} with {} pixels. Kogu allows {} pixels in all images.",
+        format::count(count, "image"),
+        dimensions(width, height),
+        format::number(MOTION_LIMIT)
+    ))
+    .hint("Enter a smaller width or height, or select a format without animations."))
 }
 
 /// Returns a problem if the format cannot contain an image of the size.

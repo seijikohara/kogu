@@ -3,16 +3,19 @@
 use std::{borrow::Cow, collections::HashMap};
 
 use image::{ColorType, DynamicImage, RgbaImage};
-use png::{BitDepth, Compression, Encoder, EncodingError, Filter, Info};
+use png::{BitDepth, Compression, Encoder, EncodingError, Filter, Info, text_metadata::ITXtChunk};
 
 /// The number of colors that a palette can contain.
 const PALETTE_LIMIT: usize = 256;
+/// The name of the text with the XMP data. The XMP specification defines it.
+const XMP_NAME: &str = "XML:com.adobe.xmp";
 
 /// The information next to the pixels.
 #[derive(Clone, Copy, Default)]
 pub struct Extras<'a> {
     pub profile: Option<&'a [u8]>,
     pub exif: Option<&'a [u8]>,
+    pub xmp: Option<&'a str>,
 }
 
 /// Writes an image. The colors have 8 or 16 bits.
@@ -24,6 +27,11 @@ pub fn write(image: &DynamicImage, extras: Extras<'_>) -> Result<Vec<u8>, Encodi
     let mut info = Info::with_size(image.width(), image.height());
     info.icc_profile = extras.profile.map(Cow::Borrowed);
     info.exif_metadata = extras.exif.map(Cow::Borrowed);
+    info.utf8_text = extras
+        .xmp
+        .map(|xmp| ITXtChunk::new(XMP_NAME, xmp))
+        .into_iter()
+        .collect();
     let palette = match image {
         DynamicImage::ImageRgb8(_) | DynamicImage::ImageRgba8(_) => Palette::new(&image.to_rgba8()),
         _ => None,
@@ -193,6 +201,7 @@ mod tests {
         let extras = Extras {
             profile: Some(&profile),
             exif: Some(b"MM\0*\0\0\0\x08\0\0"),
+            xmp: Some("<x:xmpmeta/>"),
         };
         let file = write(&DynamicImage::new_rgb8(1, 1), extras).unwrap();
         let mut decoder = image::codecs::png::PngDecoder::new(std::io::Cursor::new(file)).unwrap();
@@ -202,5 +211,6 @@ mod tests {
             decoder.exif_metadata().unwrap().unwrap(),
             extras.exif.unwrap()
         );
+        assert_eq!(decoder.xmp_metadata().unwrap().unwrap(), b"<x:xmpmeta/>");
     }
 }

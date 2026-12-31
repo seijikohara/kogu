@@ -7,10 +7,11 @@ use std::{
 };
 
 use kogu_tool::{Cell, Column, Control, Download, Problem, Progress, Report, Table, Tone, format};
+use unicode_normalization::UnicodeNormalization as _;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use super::{
-    convert::{self, Converted, Options},
+    convert::{self, Converted, Location, Options},
     read,
     single::change,
 };
@@ -66,8 +67,7 @@ pub fn run(paths: &[PathBuf], options: &Options, control: &Control) -> Result<Re
                 summary.converted += 1;
                 summary.old_bytes += old_bytes;
                 summary.new_bytes += converted.content.len();
-                let has_location = |camera: &super::camera::Camera| camera.location().is_some();
-                if converted.camera.as_ref().is_some_and(has_location) {
+                if converted.location != Location::Missing {
                     summary.with_location += 1;
                 }
                 rows.push(row(name, old_bytes, &converted));
@@ -140,13 +140,22 @@ fn row(name: String, old_bytes: usize, converted: &Converted) -> Vec<Cell> {
     ]
 }
 
-/// Returns a name that no other file in the archive has. macOS and Windows ignore the case.
+/// Returns the form of a name that all names of the same file have. macOS ignores the case,
+/// and it ignores whether an accent is a character of its own.
+fn comparable(name: &str) -> String {
+    let name: String = name.nfd().collect();
+    // Some letters have several small forms, but only one capital form.
+    name.to_uppercase().to_lowercase().nfd().collect()
+}
+
+/// Returns a name that no other file in the archive has.
 fn unique_name(path: &Path, converted: &Converted, names: &mut HashSet<String>) -> String {
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let stem: String = stem.nfc().collect();
     let extension = converted.target.extension();
     let mut name = format!("{stem}.{extension}");
     let mut number = 2;
-    while !names.insert(name.to_lowercase()) {
+    while !names.insert(comparable(&name)) {
         name = format!("{stem} {number}.{extension}");
         number += 1;
     }

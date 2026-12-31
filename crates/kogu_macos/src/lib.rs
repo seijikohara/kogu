@@ -15,7 +15,7 @@ mod window_frame;
 
 pub use clipboard::copy_secret;
 pub use defaults::{read_text, write_text};
-pub use ending::{Ending, ending};
+pub use ending::{Ending, ending, jpeg_channels};
 pub use files::{TrashFailure, file_from_url, is_package, move_to_trash, reveal_in_finder};
 pub use image_file::{ImageFailure, ImagePixels, color_profile, image_count, read_image};
 pub use instance::show_earlier_instance;

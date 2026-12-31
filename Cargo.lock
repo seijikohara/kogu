@@ -5451,12 +5451,14 @@ dependencies = [
  "kamadak-exif",
  "kogu_macos",
  "kogu_tool",
+ "memchr",
  "moxcms",
  "oxideav-webp",
  "png",
  "qrcode",
  "rqrr",
  "tempfile",
+ "unicode-normalization",
  "zip",
 ]
 

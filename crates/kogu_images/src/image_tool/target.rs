@@ -105,6 +105,11 @@ impl Target {
         matches!(self, Self::Png | Self::Jpeg | Self::WebP | Self::Avif)
     }
 
+    /// Returns whether the encoder writes XMP data. No encoder writes IPTC data.
+    pub const fn keeps_xmp(self) -> bool {
+        matches!(self, Self::Png | Self::WebP)
+    }
+
     /// Returns whether the encoder writes animations.
     pub const fn can_move(self) -> bool {
         matches!(self, Self::Gif | Self::WebP)

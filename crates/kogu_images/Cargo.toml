@@ -32,6 +32,7 @@ image = { workspace = true, features = [
 kamadak-exif = "0.6.2"
 kogu_macos.workspace = true
 kogu_tool.workspace = true
+memchr = "2.8.4"
 # The crate `image` uses the same version.
 moxcms = "0.8.2"
 # The crate `image` writes only WebP files without loss.
@@ -40,6 +41,7 @@ oxideav-webp = { version = "0.4.2", default-features = false }
 png = "0.18.1"
 qrcode = { version = "0.15.0", default-features = false }
 rqrr = { version = "0.11.0", default-features = false }
+unicode-normalization = "0.1.26"
 # The images in an archive are already compressed.
 zip = { version = "9.10.1", default-features = false }
 

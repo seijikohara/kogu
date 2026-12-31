@@ -3,10 +3,10 @@
 use std::io::Cursor;
 
 use image::{
-    ColorType, DynamicImage, ImageDecoder as _, ImageError, ImageFormat, ImageReader, Limits, Rgb,
-    RgbImage, RgbaImage, metadata::Orientation,
+    ColorType, DynamicImage, ExtendedColorType, ImageDecoder as _, ImageError, ImageFormat,
+    ImageReader, Limits, Rgb, RgbImage, RgbaImage, metadata::Orientation,
 };
-use kogu_macos::ImageFailure;
+use kogu_macos::{Ending, ImageFailure};
 use kogu_tool::{Problem, format};
 
 use crate::color;
@@ -20,6 +20,14 @@ pub const PIXELS_LIMIT: u64 = 100_000_000;
 const MEMORY_LIMIT: u64 = 2_000_000_000;
 /// The part of a file that contains the first element of a vector image.
 const VECTOR_START: usize = 4_096;
+/// The name of the profile that macOS uses for sRGB.
+const STANDARD_PROFILE: &str = "sRGB IEC61966-2.1";
+/// The number of the primary colors of sRGB in ITU-T H.273.
+const STANDARD_PRIMARIES: u8 = 1;
+/// The number of the channels in a JPEG with CMYK colors.
+const CMYK_CHANNELS: usize = 4;
+/// The mark at the end of a JPEG.
+const END_OF_JPEG: [u8; 2] = [0xff, 0xd9];
 /// The extensions of raw photos that start as a TIFF. The first image in such a file is
 /// only a small preview, so macOS decodes the photo.
 const RAW_EXTENSIONS: &[&str] = &[
@@ -38,6 +46,10 @@ pub struct Loaded {
     pub orientation: Orientation,
     /// The ICC profile. It always belongs to the channels of `image`.
     pub profile: Option<Vec<u8>>,
+    /// Whether the file has CMYK colors. The colors of `image` are RGB.
+    pub is_cmyk: bool,
+    /// What the user must know about the file.
+    pub cautions: Vec<&'static str>,
 }
 
 impl Loaded {
@@ -114,15 +126,22 @@ pub fn load(name: &str, content: &[u8]) -> Result<Loaded, Problem> {
         let mut known = RAW_EXTENSIONS.iter();
         known.any(|raw| raw.eq_ignore_ascii_case(extension))
     });
+    let with_macos =
+        || load_with_macos(name, content).map_err(|failure| macos_problem(name, content, failure));
     if is_raw {
-        return load_with_macos(name, content);
+        return with_macos();
     }
     if let Some(format) = known_format(content) {
         let loaded = load_known(name, content, format);
         // The crate `image` refuses an icon without transparency. macOS reads the usual
         // sizes.
         return loaded.or_else(|problem| match format {
-            ImageFormat::Ico => load_with_macos(name, content).map_err(|_| problem),
+            ImageFormat::Ico => load_with_macos(name, content)
+                .map(|loaded| Loaded {
+                    known: Some(format),
+                    ..loaded
+                })
+                .map_err(|_| problem),
             _ => Err(problem),
         });
     }
@@ -135,7 +154,7 @@ pub fn load(name: &str, content: &[u8]) -> Result<Loaded, Problem> {
         let message = format!("{name} is a vector image without pixels.");
         return Err(Problem::new(message).hint("Export the drawing as a PNG first."));
     }
-    load_with_macos(name, content)
+    with_macos()
 }
 
 fn load_known(name: &str, content: &[u8], format: ImageFormat) -> Result<Loaded, Problem> {
@@ -156,19 +175,78 @@ fn load_known(name: &str, content: &[u8], format: ImageFormat) -> Result<Loaded,
     };
     let (width, height) = reader().into_dimensions().map_err(failure)?;
     check_size(name, width, height)?;
+    if format == ImageFormat::Jpeg {
+        match kogu_macos::ending(content) {
+            Ending::Complete => {}
+            Ending::CutOff => return Err(cut_off()),
+            Ending::WithoutMark => {
+                // The crate `image` fills missing lines with gray, and only macOS reports
+                // them.
+                kogu_macos::read_image(content, PIXELS_LIMIT).map_err(|_| cut_off())?;
+                // Without the mark, the crate also loses the last block.
+                let half = content.last() == Some(&END_OF_JPEG[0]);
+                let data = &content[..content.len() - usize::from(half)];
+                let mut loaded = load_known(name, &[data, &END_OF_JPEG].concat(), format)?;
+                loaded.cautions.push(
+                    "The mark at the end of the file is missing, but the picture is complete.",
+                );
+                return Ok(loaded);
+            }
+        }
+    }
+    let mut cautions = Vec::new();
     let mut decoder = reader().into_decoder().map_err(failure)?;
     // Damaged information next to the pixels does not prevent the conversion.
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    let profile = decoder.icc_profile().ok().flatten();
-    let space = profile.as_deref().and_then(color::space).copied();
+    let mut profile = decoder.icc_profile().ok().flatten();
     let is_gray = !decoder.color_type().has_color();
-    if space.is_some_and(|space| !matches!(&space, b"RGB " | b"GRAY")) {
+    let is_cmyk = matches!(
+        decoder.original_color_type(),
+        ExtendedColorType::Cmyk8 | ExtendedColorType::Cmyk16
+    ) || kogu_macos::jpeg_channels(content) == Some(CMYK_CHANNELS);
+    if is_cmyk {
+        cautions.push("The original has CMYK colors. The new image has RGB colors.");
+    }
+    let has_other_space = profile.as_deref().is_some_and(|profile| {
+        color::space(profile).is_some_and(|space| !matches!(space, b"RGB " | b"GRAY"))
+    });
+    if has_other_space {
         // Only macOS converts CMYK colors with their profile.
-        if let Ok(loaded) = load_with_macos(name, content) {
-            return Ok(loaded);
+        match load_with_macos(name, content) {
+            Ok(loaded) => {
+                return Ok(Loaded {
+                    known: Some(format),
+                    is_cmyk,
+                    cautions,
+                    ..loaded
+                });
+            }
+            Err(ImageFailure::CutOff) => return Err(cut_off()),
+            Err(_) => {}
         }
     }
     let image = DynamicImage::from_decoder(decoder).map_err(failure)?;
+    if format == ImageFormat::Png && profile.is_none() {
+        match png_colors(content, is_gray) {
+            PngColors::Standard => {}
+            PngColors::Profile(described) => profile = Some(described),
+            PngColors::Unknown => cautions.push(
+                "macOS does not know the color space of the original. The colors can differ.",
+            ),
+            PngColors::HighRange => {
+                cautions.push("The original has HDR colors. The new image has sRGB colors.");
+                // Only macOS converts the colors.
+                if let Ok(loaded) = load_with_macos(name, content) {
+                    return Ok(Loaded {
+                        known: Some(format),
+                        cautions,
+                        ..loaded
+                    });
+                }
+            }
+        }
+    }
+    let space = profile.as_deref().and_then(color::space).copied();
     let image = match (image.color(), space.as_ref()) {
         (ColorType::Rgb32F, _) => image.into_rgb16().into(),
         (ColorType::Rgba32F, _) => image.into_rgba16().into(),
@@ -188,24 +266,68 @@ fn load_known(name: &str, content: &[u8], format: ImageFormat) -> Result<Loaded,
             Some(b"GRAY") => is_gray,
             _ => false,
         }),
+        is_cmyk,
+        cautions,
     })
 }
 
-fn load_with_macos(name: &str, content: &[u8]) -> Result<Loaded, Problem> {
-    let pixels =
-        kogu_macos::read_image(content, PIXELS_LIMIT).map_err(|failure| match failure {
-            // The start of the file is correct, so the rest is wrong.
-            ImageFailure::Unknown if format_name(content).is_some() => damaged(name),
-            ImageFailure::Unknown => Problem::new(format!(
-                "{name} is not an image, or macOS does not know its format."
-            ))
-            .hint("Choose a PNG, JPEG, WebP, HEIC, or AVIF file."),
-            ImageFailure::TooLarge { width, height } => too_large(name, width, height),
-            ImageFailure::CutOff => cut_off(),
-            ImageFailure::Damaged => damaged(name),
-        })?;
+/// How a PNG without an ICC profile describes its colors.
+enum PngColors {
+    /// The colors are sRGB, or the file does not describe them.
+    Standard,
+    /// The ICC profile with the same meaning.
+    Profile(Vec<u8>),
+    /// macOS uses sRGB for the colors, although the file has another color space.
+    Unknown,
+    /// 8 bits cannot store the colors.
+    HighRange,
+}
+
+/// Reads the chunks `cICP`, `gAMA`, and `cHRM`. The new file can contain only a profile.
+fn png_colors(content: &[u8], is_gray: bool) -> PngColors {
+    let Ok(reader) = png::Decoder::new(Cursor::new(content)).read_info() else {
+        return PngColors::Standard;
+    };
+    let info = reader.info();
+    let numbers = info.coding_independent_code_points;
+    let has_older_chunks = info.gama_chunk.is_some() || info.chrm_chunk.is_some();
+    if numbers.is_none() && (info.srgb.is_some() || !has_older_chunks) {
+        return PngColors::Standard;
+    }
+    match kogu_macos::color_profile(content) {
+        None if numbers.is_some() => PngColors::HighRange,
+        // The primary colors have no effect on gray.
+        None => PngColors::Standard,
+        Some(_) if is_gray => PngColors::Standard,
+        Some(profile) if color::name(&profile).as_deref() != Some(STANDARD_PROFILE) => {
+            PngColors::Profile(profile)
+        }
+        Some(_) => match numbers {
+            Some(numbers) if numbers.color_primaries != STANDARD_PRIMARIES => PngColors::Unknown,
+            _ => PngColors::Standard,
+        },
+    }
+}
+
+fn macos_problem(name: &str, content: &[u8], failure: ImageFailure) -> Problem {
+    match failure {
+        ImageFailure::Unknown if format_name(content).is_none() => Problem::new(format!(
+            "{name} is not an image, or macOS does not know its format."
+        ))
+        .hint("Choose a PNG, JPEG, WebP, HEIC, or AVIF file."),
+        // The start of the file is correct, so the rest is wrong.
+        ImageFailure::Unknown if kogu_macos::ending(content) == Ending::CutOff => cut_off(),
+        ImageFailure::CutOff => cut_off(),
+        ImageFailure::TooLarge { width, height } => too_large(name, width, height),
+        ImageFailure::Unknown | ImageFailure::Damaged => damaged(name),
+    }
+}
+
+/// Reads an image with macOS. The caller adds what it knows about the format.
+fn load_with_macos(name: &str, content: &[u8]) -> Result<Loaded, ImageFailure> {
+    let pixels = kogu_macos::read_image(content, PIXELS_LIMIT)?;
     let image = RgbaImage::from_raw(pixels.width, pixels.height, pixels.pixels)
-        .ok_or_else(|| damaged(name))?;
+        .ok_or(ImageFailure::Damaged)?;
     let image = DynamicImage::from(image);
     let extension = name.rsplit_once('.').map(|(_, extension)| extension);
     // A raw photo has the first bytes of a TIFF.
@@ -222,6 +344,8 @@ fn load_with_macos(name: &str, content: &[u8]) -> Result<Loaded, Problem> {
         orientation: Orientation::from_exif(pixels.orientation)
             .unwrap_or(Orientation::NoTransforms),
         profile: pixels.color_profile,
+        is_cmyk: false,
+        cautions: Vec::new(),
     })
 }
 
@@ -372,6 +496,120 @@ mod tests {
         assert_eq!(message(&JPEG[..200]), damaged);
         let cut_off = "The file ends too early, so a part of the picture is missing.";
         assert_eq!(message(&HEIC[..1000]), cut_off);
+    }
+
+    #[test]
+    fn an_image_without_its_end_is_a_problem() {
+        let image = RgbImage::from_fn(64, 64, |x, y| {
+            Rgb([(x * 4) as u8, (y * 4) as u8, (x * y) as u8])
+        });
+        let jpeg = written(&image.into(), ImageFormat::Jpeg);
+        let jp2 = include_bytes!("../testdata/picture.jp2");
+        for file in [&jpeg[..], HEIC, AVIF, jp2] {
+            assert!(load("a", file).is_ok_and(|loaded| loaded.cautions.is_empty()));
+            for percent in [60, 99] {
+                let problem = load("a", &file[..file.len() * percent / 100])
+                    .err()
+                    .unwrap();
+                assert_eq!(
+                    problem.message,
+                    "The file ends too early, so a part of the picture is missing."
+                );
+            }
+        }
+        // Only the mark at the end is missing.
+        let complete = load("a", &jpeg).unwrap().image;
+        for length in [1, 2] {
+            let loaded = load("a", &jpeg[..jpeg.len() - length]).unwrap();
+            assert_eq!(loaded.image, complete);
+            assert_eq!(
+                loaded.cautions,
+                ["The mark at the end of the file is missing, but the picture is complete."]
+            );
+        }
+    }
+
+    /// Returns a PNG with one color and with more chunks.
+    fn png(chunks: &[(&[u8; 4], &[u8])], is_deep: bool) -> Vec<u8> {
+        let image = RgbImage::from_pixel(4, 4, Rgb([200, 100, 50]));
+        let image = DynamicImage::from(image);
+        let image = if is_deep {
+            image.into_rgb16().into()
+        } else {
+            image
+        };
+        let mut file = written(&image, ImageFormat::Png);
+        // The first chunk ends at byte 33.
+        let rest = file.split_off(33);
+        for (kind, content) in chunks {
+            let body = [&kind[..], content].concat();
+            file.extend((content.len() as u32).to_be_bytes());
+            file.extend(&body);
+            file.extend(checksum(&body).to_be_bytes());
+        }
+        file.extend(rest);
+        file
+    }
+
+    /// The CRC of a chunk, as the annex D of the PNG specification defines it.
+    fn checksum(bytes: &[u8]) -> u32 {
+        !bytes.iter().fold(u32::MAX, |sum, byte| {
+            (0..8).fold(sum ^ u32::from(*byte), |sum, _| {
+                sum >> 1 ^ (0xedb8_8320 * (sum & 1))
+            })
+        })
+    }
+
+    #[test]
+    fn a_png_can_describe_its_colors_without_a_profile() {
+        // ITU-T H.273 defines the numbers. 12 and 13 mean Display P3.
+        for is_deep in [false, true] {
+            let file = png(&[(b"cICP", &[12, 13, 0, 1])], is_deep);
+            let loaded = load("a.png", &file).unwrap();
+            assert_eq!(loaded.known, Some(ImageFormat::Png));
+            let profile = loaded.profile.as_deref().unwrap();
+            assert_eq!(color::name(profile).as_deref(), Some("Display P3"));
+            assert_eq!(
+                loaded.image.color().bytes_per_pixel(),
+                if is_deep { 6 } else { 3 }
+            );
+            assert_eq!(loaded.image.into_rgb8()[(0, 0)].0, [200, 100, 50]);
+            assert!(loaded.cautions.is_empty());
+        }
+        // The primaries of Display P3 in units of 0.00001.
+        let primaries = [
+            31_270_u32, 32_900, 68_000, 32_000, 26_500, 69_000, 15_000, 6_000,
+        ];
+        let primaries = primaries.map(u32::to_be_bytes).concat();
+        let file = png(
+            &[(b"gAMA", &45_455_u32.to_be_bytes()), (b"cHRM", &primaries)],
+            false,
+        );
+        assert!(load("a.png", &file).unwrap().profile.is_some());
+        // The usual colors need no profile.
+        for chunks in [
+            &[][..],
+            &[(b"cICP", &[1, 13, 0, 1][..])],
+            &[(b"sRGB", &[0])],
+            &[(b"gAMA", &45_455_u32.to_be_bytes())],
+        ] {
+            let loaded = load("a.png", &png(chunks, false)).unwrap();
+            assert!(
+                loaded.profile.is_none() && loaded.cautions.is_empty(),
+                "{chunks:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_png_with_unusual_colors_has_a_caution() {
+        // PQ and HLG do not fit into 8 bits. macOS reads BT.2020 as sRGB.
+        for numbers in [[9, 16, 0, 1], [9, 18, 0, 1], [9, 1, 0, 1]] {
+            let loaded = load("a.png", &png(&[(b"cICP", &numbers)], false)).unwrap();
+            assert_eq!(loaded.known, Some(ImageFormat::Png));
+            assert!(loaded.profile.is_none());
+            assert_eq!(loaded.cautions.len(), 1, "{numbers:?}");
+        }
     }
 
     #[test]

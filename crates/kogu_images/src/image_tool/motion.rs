@@ -30,6 +30,14 @@ pub struct Motion {
     pub plays: Option<NonZeroU32>,
 }
 
+/// Returns whether [`read`] knows the animations of a format.
+pub fn is_readable(format: Option<ImageFormat>) -> bool {
+    matches!(
+        format,
+        Some(ImageFormat::Gif | ImageFormat::WebP | ImageFormat::Png)
+    )
+}
+
 /// Reads all images of an animation. Returns `None` for a damaged animation, for another
 /// format, and for more than `greatest_pixels` pixels in all images.
 ///

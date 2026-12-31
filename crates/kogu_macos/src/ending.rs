@@ -188,6 +188,25 @@ fn jpeg(content: &[u8]) -> Ending {
     }
 }
 
+/// Returns the number of the color channels in a JPEG. An image with CMYK colors has 4.
+pub fn jpeg_channels(content: &[u8]) -> Option<usize> {
+    let mut position = 2;
+    while content.starts_with(&[0xff, 0xd8]) {
+        let marker = next_marker(content, position)?;
+        position = marker + 1;
+        match content[marker] {
+            0x01 | 0xd0..=0xd8 => {}
+            0xd9 | 0xda => return None,
+            // The number is after the depth, the height, and the width.
+            0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => {
+                return number(content, position + 7, 1);
+            }
+            _ => position += number(content, position, 2)?,
+        }
+    }
+    None
+}
+
 /// Returns the position of the byte after `0xff` of the next marker.
 fn next_marker(content: &[u8], start: usize) -> Option<usize> {
     let pairs = content.get(start..)?.windows(2);
@@ -412,6 +431,14 @@ mod tests {
         for end in 2..=data + 14 {
             assert_eq!(ending(&JPEG[..end]), Ending::CutOff, "{end}");
         }
+    }
+
+    #[test]
+    fn a_jpeg_has_a_number_of_channels() {
+        assert_eq!(jpeg_channels(JPEG), Some(3));
+        assert_eq!(jpeg_channels(&progressive(&[])), Some(1));
+        assert_eq!(jpeg_channels(HEIC), None);
+        assert_eq!(jpeg_channels(&JPEG[..9]), None);
     }
 
     /// Returns a progressive JPEG with one channel. Each scan has the first and the last

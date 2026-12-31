@@ -6,7 +6,7 @@ use image::metadata::Orientation;
 use kogu_tool::{Control, Download, Fact, Picture, Problem, Report, Tone, format};
 
 use super::{
-    convert::{self, Converted, Metadata, Options},
+    convert::{self, Converted, Location, Metadata, Options, Profile},
     read,
     target::Target,
     write,
@@ -58,12 +58,13 @@ fn report(path: &Path, old_bytes: usize, options: &Options, converted: Converted
 }
 
 fn location_note(converted: &Converted) -> Option<&'static str> {
-    converted.camera.as_ref()?.location()?;
-    Some(if converted.metadata == Metadata::Kept {
-        "The new file contains the location of the camera."
-    } else {
-        "The original contains the location of the camera. The new file does not."
-    })
+    match converted.location {
+        Location::Missing => None,
+        Location::Kept => Some("The new file contains the location of the camera."),
+        Location::Removed => {
+            Some("The original contains the location of the camera. The new file does not.")
+        }
+    }
 }
 
 fn size_text(converted: &Converted, options: &Options) -> String {
@@ -111,12 +112,12 @@ fn facts(
         facts.push(Fact::new("Animation", images));
     }
     facts.push(Fact::new("Original colors", &converted.old_color));
-    if let Some((name, is_kept)) = &converted.profile {
-        let fact = Fact::new("Color profile", if *is_kept { name } else { "sRGB" });
-        facts.push(if *is_kept {
-            fact
-        } else {
-            fact.note(format!("Converted from {name}"))
+    if let Some(profile) = &converted.profile {
+        let fact = |value| Fact::new("Color profile", value);
+        facts.push(match profile {
+            Profile::Kept(name) => fact(name.as_str()),
+            Profile::Converted(name) => fact("sRGB").note(format!("Converted from {name}")),
+            Profile::Unusable => fact("None").note("The new file has no color profile"),
         });
     }
     if let Some(text) = orientation_text(converted.orientation) {
@@ -127,6 +128,7 @@ fn facts(
         match converted.metadata {
             Metadata::Missing => "None",
             Metadata::Removed => "Removed",
+            Metadata::PartlyKept => "Partly kept",
             Metadata::Kept => "Kept",
         },
     ));
