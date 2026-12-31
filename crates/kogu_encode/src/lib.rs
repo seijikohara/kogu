@@ -2,6 +2,7 @@
 
 mod base64;
 mod codec;
+mod compress;
 mod escape;
 mod kind;
 mod outcome;
@@ -16,6 +17,7 @@ pub fn tools() -> Vec<Box<dyn Tool>> {
         Box::new(base64::Base64),
         Box::new(url_tool::Url),
         Box::new(escape::Escape),
+        Box::new(compress::Compress),
     ]
 }
 
