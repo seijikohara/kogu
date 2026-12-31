@@ -1,7 +1,8 @@
 //! Formatted Markdown texts.
 
 use gpui_kit::{
-    Pixels, Point, TestAppContext, point, px, test::TestEventExt as _, test::TestWindowExt as _,
+    Pixels, Point, TestAppContext, component::Theme, point, px, test::TestEventExt as _,
+    test::TestWindowExt as _,
 };
 use kogu_report::ReportEvent;
 use kogu_tool::{Clipping, Language, Part, Report, Text};
@@ -33,6 +34,22 @@ fn a_document_has_formatted_blocks(cx: &mut TestAppContext) {
     assert!(!desk.has_text("**") && !desk.has_text("# "));
     desk.show(report("Another text"));
     assert!(desk.has_text("Another text") && !desk.has_text("Lantern"));
+}
+
+#[gpui_kit::test]
+fn a_short_cell_is_one_line_with_a_large_text(cx: &mut TestAppContext) {
+    let size = px(22.);
+    let mut desk = Desk::with(
+        report("| Name | Size |\n| --- | --- |\n| Small | 1 |\n"),
+        cx,
+    );
+    desk.act(|_, cx| Theme::update(cx, |theme| theme.font_size = size));
+    let texts = desk.act(|window, _| gpui_kit::base::test_support::texts(window));
+    for cell in ["Name", "Small"] {
+        let text = texts.iter().find(|text| text.text() == cell).unwrap();
+        let height = text.bounds().size.height;
+        assert!(height < size * 2., "{cell}: {height}");
+    }
 }
 
 #[gpui_kit::test]

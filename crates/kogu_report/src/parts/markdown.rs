@@ -8,14 +8,14 @@ use std::sync::Arc;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, ImageSource, InteractiveElement as _, IntoElement,
     KeyDownEvent, ListOffset, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window,
     base::{TestSupportExt as _, TestTextExt as _},
     canvas,
     component::{
         ActiveTheme as _,
         text::{
             MarkdownExtensions, MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView,
-            TextViewState,
+            TextViewState, TextViewStyle,
             markdown_ast::{Image, ImageReference, Node},
         },
         tooltip::Tooltip,
@@ -159,6 +159,18 @@ impl MarkdownPlugin for ImageText {
     }
 }
 
+/// Returns the changes to the standard style of the texts.
+///
+/// The library measures the columns of a table with a fixed space, but draws a space that
+/// grows with the text. The columns are then too narrow for a large text. An explicit space
+/// is part of the measurement.
+fn text_style() -> TextViewStyle {
+    TextViewStyle {
+        table_cell: StyleRefinement::default().px_3(),
+        ..TextViewStyle::default()
+    }
+}
+
 /// Reports if the app can open the target of a link.
 fn is_safe(url: &str) -> bool {
     url.split_once(':')
@@ -194,6 +206,7 @@ impl MarkdownSection {
 
     fn render_text(&self) -> TextView {
         TextView::new(&self.text)
+            .style(text_style())
             .markdown_extensions(self.extensions.clone())
             // No image reaches the renderer. The source is a second protection.
             .image_source(|_| ImageSource::Custom(Arc::new(|_, _| None)))
@@ -213,6 +226,8 @@ impl MarkdownSection {
             })
             .selectable(true)
             .scrollable(true)
+            // The space is inside, so that the scroll bar is at the edge of the section.
+            .px_4()
     }
 }
 
@@ -231,7 +246,6 @@ impl Render for MarkdownSection {
             .aria_label(label)
             .relative()
             .size_full()
-            .px_4()
             .py(PADDING)
             .text_size(BODY)
             .track_focus(&focus)
