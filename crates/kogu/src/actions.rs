@@ -108,6 +108,10 @@ actions!(
         FindPrevious,
         /// Goes to a position in the file.
         GoTo,
+        /// Takes back the last change of the bytes.
+        UndoBytes,
+        /// Repeats the last change of the bytes that the user took back.
+        RedoBytes,
         /// Moves from the numbers to the characters, and then to the next control.
         NextSide,
         /// Moves from the characters to the numbers, and then to the previous control.
@@ -195,8 +199,8 @@ fn bind_hex_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("tab", NextSide, bytes),
         KeyBinding::new("shift-tab", PreviousSide, bytes),
-        KeyBinding::new("cmd-z", input::Undo, bytes),
-        KeyBinding::new("shift-cmd-z", input::Redo, bytes),
+        KeyBinding::new("cmd-z", UndoBytes, bytes),
+        KeyBinding::new("shift-cmd-z", RedoBytes, bytes),
         KeyBinding::new("cmd-x", input::Cut, bytes),
         KeyBinding::new("cmd-c", input::Copy, bytes),
         KeyBinding::new("cmd-v", input::Paste, bytes),

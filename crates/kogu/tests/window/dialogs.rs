@@ -71,6 +71,10 @@ fn the_list_contains_keys_of_every_section(cx: &mut TestAppContext) {
         "Find a tool: ⌘K",
         "Run: ⌘⏎",
         "Next mode: ⌃Tab",
+        "Undo: ⌘Z",
+        "Redo: ⇧⌘Z",
+        "Save as…: ⇧⌘S",
+        "Go to…: ⌘L",
         "Quit Kogu: ⌘Q",
     ] {
         assert!(labels.iter().any(|label| label == expected), "{labels:?}");

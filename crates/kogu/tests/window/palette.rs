@@ -8,13 +8,13 @@ use super::*;
 
 impl Desk<'_> {
     /// Opens the list, and types a text.
-    fn search(&mut self, text: &str) {
+    pub fn search(&mut self, text: &str) {
         self.press("cmd-k");
         self.act(|window, cx| window.input(text, cx));
     }
 
     /// Returns whether the list shows a row with a name.
-    fn lists(&mut self, name: &str) -> bool {
+    pub fn lists(&mut self, name: &str) -> bool {
         self.start(|window, _| {
             let rows = window.find_all_by_role(Role::ListBoxOption);
             rows.iter().any(|row| row.label() == Some(name))

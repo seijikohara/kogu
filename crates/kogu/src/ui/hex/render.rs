@@ -26,8 +26,8 @@ use kogu_ui::{
 
 use super::{HexView, Side, columns::Columns, files::Trouble, search::Bar, segments::segments};
 use crate::actions::{
-    Find, FindNext, FindPrevious, GoTo, HEX_CONTEXT, Save, SaveAs, StopTool, WINDOW_CONTEXT,
-    dispatch,
+    BYTES_CONTEXT, Find, FindNext, FindPrevious, GoTo, HEX_CONTEXT, RedoBytes, Save, SaveAs,
+    StopTool, UndoBytes, WINDOW_CONTEXT, dispatch,
 };
 
 /// The widths of the panel with the values. A 64-bit number has 20 digits.
@@ -51,7 +51,11 @@ pub(crate) fn add_commands<E: InteractiveElement>(element: E, view: &Entity<HexV
     let next = run(|view, window, cx| view.find(true, window, cx));
     let previous = run(|view, window, cx| view.find(false, window, cx));
     let go_to = run(|view, window, cx| view.open_bar(Bar::GoTo, window, cx));
+    let undo = run(|view, _, cx| view.undo(cx));
+    let redo = run(|view, _, cx| view.redo(cx));
     element
+        .on_action(move |_: &UndoBytes, window, cx| undo(window, cx))
+        .on_action(move |_: &RedoBytes, window, cx| redo(window, cx))
         .on_action(move |_: &Save, window, cx| save(window, cx))
         .on_action(move |_: &SaveAs, window, cx| save_as(window, cx))
         .on_action(move |_: &Find, window, cx| find(window, cx))
@@ -101,6 +105,18 @@ impl HexView {
             )
             .child(caption(state, cx).flex_none().px_1())
             .child(div().flex_1())
+            .child(
+                icon_button("hex-undo", IconName::Undo2, "Undo")
+                    .disabled(!self.can_undo())
+                    .tooltip_with_action("Undo", &UndoBytes, Some(BYTES_CONTEXT))
+                    .on_click(dispatch(UndoBytes)),
+            )
+            .child(
+                icon_button("hex-redo", IconName::Redo2, "Redo")
+                    .disabled(!self.can_redo())
+                    .tooltip_with_action("Redo", &RedoBytes, Some(BYTES_CONTEXT))
+                    .on_click(dispatch(RedoBytes)),
+            )
             .child(
                 icon_button("hex-find", IconName::Search, "Find")
                     .tooltip_with_action("Find…", &Find, window)

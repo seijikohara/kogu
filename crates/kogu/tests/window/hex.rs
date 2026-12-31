@@ -82,6 +82,15 @@ impl<'a> Desk<'a> {
         }
     }
 
+    /// Checks that the list of commands does not have a command.
+    fn hides(&mut self, command: &str) {
+        self.search(&command.to_lowercase());
+        assert!(!self.lists(command), "{command}");
+        // The first Escape removes the text of the search.
+        self.press_all(&["escape", "escape"]);
+        assert!(!self.has_dialog());
+    }
+
     fn write_text(&mut self, text: &str) {
         self.act(|window, cx| window.input(text, cx));
     }
@@ -538,4 +547,51 @@ fn a_narrow_window_shows_8_bytes_in_a_row(cx: &mut TestAppContext) {
     assert!(grid.bottom() <= panel.top());
     desk.press("down");
     assert_eq!(desk.selection(), (8, 8));
+}
+
+#[gpui_kit::test]
+fn the_buttons_undo_and_redo_a_change(cx: &mut TestAppContext) {
+    let (mut desk, _folder, _) = Desk::hex(cx, b"abc");
+    let is_enabled = |desk: &mut Desk<'_>, id: &'static str| {
+        desk.start(move |window, _| window.find(id).disabled() != Some(true))
+    };
+    assert!(!is_enabled(&mut desk, "hex-undo") && !is_enabled(&mut desk, "hex-redo"));
+    desk.write_text("ff");
+    assert!(is_enabled(&mut desk, "hex-undo") && !is_enabled(&mut desk, "hex-redo"));
+    desk.click("hex-undo");
+    assert_eq!(desk.bytes(), b"abc");
+    assert!(!is_enabled(&mut desk, "hex-undo") && is_enabled(&mut desk, "hex-redo"));
+    desk.click("hex-redo");
+    assert_eq!(desk.bytes(), b"\xffbc");
+}
+
+#[gpui_kit::test]
+fn the_list_of_commands_operates_the_editor(cx: &mut TestAppContext) {
+    let (mut desk, _folder, path) = Desk::hex(cx, b"abc");
+    // Each command is in the list only while it has an effect.
+    for name in ["Save", "Undo", "Redo"] {
+        desk.hides(name);
+    }
+    desk.write_text("ff");
+    // The field of the search has its own undo.
+    desk.press("cmd-f");
+    desk.write_text("x");
+    desk.search("undo");
+    desk.press("enter");
+    assert_eq!(desk.bytes(), b"abc");
+    desk.search("redo");
+    desk.press("enter");
+    assert_eq!(desk.bytes(), b"\xffbc");
+    desk.search("save");
+    assert!(desk.lists("Save as…"));
+    desk.press("enter");
+    assert_eq!(fs::read(&path).unwrap(), b"\xffbc");
+    desk.search("go to…");
+    desk.press("enter");
+    assert_eq!(desk.view(HexView::bar), Some(Bar::GoTo));
+
+    desk.open("letters");
+    for name in ["Save as…", "Find…", "Find next", "Find previous", "Go to…"] {
+        desk.hides(name);
+    }
 }

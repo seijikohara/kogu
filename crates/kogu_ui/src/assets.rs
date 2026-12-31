@@ -108,6 +108,7 @@ icons![
     QrCode,
     Quote,
     RectangleEllipsis,
+    Redo2,
     RefreshCw,
     Regex,
     Route,

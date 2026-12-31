@@ -6,10 +6,11 @@ use kogu_ui::assets::IconName;
 
 use super::Page;
 use crate::actions::{
-    About, ClearForm, CloseWindow, CopyResult, FillFromClipboard, FindTool, FocusSidebar,
-    LargerText, LoadExample, MatchSystem, NextMode, OpenWebsite, PreviousMode, Quit, ResetTextSize,
-    RunTool, ShowKeys, ShowSettings, ShowStart, SmallerText, StopTool, ToggleFavorite,
-    ToggleSidebar, ToggleWrap, UseDark, UseLight,
+    About, ClearForm, CloseWindow, CopyResult, FillFromClipboard, Find, FindNext, FindPrevious,
+    FindTool, FocusSidebar, GoTo, LargerText, LoadExample, MatchSystem, NextMode, OpenWebsite,
+    PreviousMode, Quit, RedoBytes, ResetTextSize, RunTool, Save, SaveAs, ShowKeys, ShowSettings,
+    ShowStart, SmallerText, StopTool, ToggleFavorite, ToggleSidebar, ToggleWrap, UndoBytes,
+    UseDark, UseLight,
 };
 
 /// A part of the list of the keys.
@@ -17,6 +18,8 @@ use crate::actions::{
 pub enum Section {
     Values,
     Tool,
+    /// The editor for the bytes of a file.
+    Hex,
     Window,
 }
 
@@ -33,6 +36,14 @@ enum Need {
     Text,
     /// A tool that runs now.
     Run,
+    /// A file in the hex editor.
+    Bytes,
+    /// Changed bytes that are not on the disk.
+    Change,
+    /// A change of the bytes that the user can take back.
+    Undo,
+    /// A change that the user took back.
+    Redo,
 }
 
 /// A command that the palette can run.
@@ -63,6 +74,15 @@ impl Command {
                 is_session || report.is_some_and(|report| !report.first_text().is_empty())
             }
             Need::Run => is_session || page.is_slow(cx),
+            Need::Bytes | Need::Change | Need::Undo | Need::Redo => {
+                let hex = page.hex(cx).map(|hex| hex.read(cx));
+                hex.is_some_and(|hex| match self.need {
+                    Need::Change => hex.is_changed(),
+                    Need::Undo => hex.can_undo(),
+                    Need::Redo => hex.can_redo(),
+                    _ => true,
+                })
+            }
         }
     }
 }
@@ -91,6 +111,14 @@ pub const COMMANDS: &[Command] = commands![
     Tool: "Next mode", [], ArrowDown, NextMode, Modes;
     Tool: "Previous mode", [], ArrowUp, PreviousMode, Modes;
     Tool: "Add or remove favorite", ["star"], Star, ToggleFavorite, Tool;
+    Hex: "Save", ["write", "file"], Save, Save, Change;
+    Hex: "Save as…", ["write", "file"], Download, SaveAs, Bytes;
+    Hex: "Undo", ["back"], Undo2, UndoBytes, Undo;
+    Hex: "Redo", ["repeat"], Redo2, RedoBytes, Redo;
+    Hex: "Find…", ["search", "bytes"], Search, Find, Bytes;
+    Hex: "Find next", ["search"], ArrowDown, FindNext, Bytes;
+    Hex: "Find previous", ["search"], ArrowUp, FindPrevious, Bytes;
+    Hex: "Go to…", ["position", "offset"], MapPin, GoTo, Bytes;
     Values: "New value", ["start", "home"], House, ShowStart, Nothing;
     Values: "New value from clipboard", ["paste", "fill"], ClipboardPaste, FillFromClipboard, Nothing;
     Values: "Find a tool", ["search", "palette"], Search, FindTool, Nothing;

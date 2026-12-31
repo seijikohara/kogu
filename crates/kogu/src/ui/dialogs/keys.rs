@@ -11,7 +11,7 @@ use kogu_ui::{elements::caption, theme::BODY};
 
 use super::dialog_width;
 use crate::{
-    actions::WINDOW_CONTEXT,
+    actions::{BYTES_CONTEXT, WINDOW_CONTEXT},
     ui::commands::{COMMANDS, Section},
 };
 
@@ -33,6 +33,7 @@ impl Section {
         match self {
             Self::Values => "Values and tools",
             Self::Tool => "Open tool",
+            Self::Hex => "Hex editor",
             Self::Window => "Window",
         }
     }
@@ -60,7 +61,8 @@ pub fn open(window: &mut Window, cx: &mut App) {
                     .child(
                         column()
                             .child(commands(Section::Values, window, cx))
-                            .child(commands(Section::Tool, window, cx)),
+                            .child(commands(Section::Tool, window, cx))
+                            .child(commands(Section::Hex, window, cx)),
                     )
                     .child(
                         column()
@@ -100,7 +102,8 @@ fn list(title: &'static str, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
 
 /// Returns the keys of a command, such as `⇧⌘V`.
 fn key_text(action: &dyn Action, window: &Window) -> Option<String> {
-    let context = KeyContext::parse(WINDOW_CONTEXT).ok()?;
+    // Some keys work only in the bytes of the hex editor.
+    let context = KeyContext::parse(&format!("{WINDOW_CONTEXT} {BYTES_CONTEXT}")).ok()?;
     let binding = window.highest_precedence_binding_for_action_in_context(action, context)?;
     let keys = binding.keystrokes().iter().map(|key| {
         Kbd::format(&Keystroke {
