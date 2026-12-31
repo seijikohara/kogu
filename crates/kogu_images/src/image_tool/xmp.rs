@@ -243,7 +243,7 @@ mod tests {
             xmp.map_or(0, |xmp| xmp.0.len())
         };
         let alone = xmp(&[map, pixels].concat());
-        assert_eq!(count(&[alone.clone()]), 0);
+        assert_eq!(count(std::slice::from_ref(&alone)), 0);
         assert_eq!(count(&[alone, xmp(rights)]), 1);
         assert_eq!(count(&[xmp(map), xmp("")]), 1);
         // The text also describes something else.
