@@ -13,9 +13,12 @@ workspace = true
 
 [dependencies]
 data-encoding = "2.12.0"
+idna = "1.1.0"
 kogu_tool.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+unicode-script = "0.5.9"
+url = "2.5.9"
 
 [dev-dependencies]
 kogu_tool = { workspace = true, features = ["testing"] }

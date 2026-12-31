@@ -5,12 +5,13 @@ mod codec;
 mod kind;
 mod outcome;
 mod percent;
+mod url_tool;
 
 use kogu_tool::Tool;
 
 /// Returns the tools of the crate in the order of the sidebar.
 pub fn tools() -> Vec<Box<dyn Tool>> {
-    vec![Box::new(base64::Base64)]
+    vec![Box::new(base64::Base64), Box::new(url_tool::Url)]
 }
 
 #[cfg(test)]
