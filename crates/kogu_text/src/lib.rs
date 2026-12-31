@@ -1,10 +1,13 @@
 //! The tools for texts and lists.
 
+mod compare;
+mod outcome;
+
 use kogu_tool::Tool;
 
 /// Returns the tools of the crate in the order of the sidebar.
 pub fn tools() -> Vec<Box<dyn Tool>> {
-    Vec::new()
+    vec![Box::new(compare::Compare)]
 }
 
 #[cfg(test)]

@@ -13,6 +13,10 @@ workspace = true
 
 [dependencies]
 kogu_tool.workspace = true
+similar = { version = "3.3", default-features = false, features = ["std"] }
+unicode-segmentation = "1.14"
 
 [dev-dependencies]
+fastrand = "2.5"
 kogu_tool = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
