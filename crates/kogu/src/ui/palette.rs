@@ -3,22 +3,25 @@
 use std::sync::Arc;
 
 use gpui_kit::{
-    Action, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, WeakEntity, Window,
+    Action, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    WeakEntity, Window,
+    base::TestSupportExt as _,
     component::{
-        ActiveTheme as _, IndexPath, Sizable as _, WindowExt as _,
+        ActiveTheme as _, Icon, IndexPath, Sizable as _, WindowExt as _,
         command::{Command as CommandList, CommandGroup, CommandItem, CommandState},
         dialog::DialogEntrance,
         h_flex,
         kbd::Kbd,
+        v_flex,
     },
     div, px, rems,
 };
-use kogu_tool::{Clipping, Confidence, Input, Tool};
+use kogu_tool::{Clipping, Confidence, Input, Tone, Tool};
 use kogu_ui::{
     assets::IconName,
     elements::{caption, quiet_icon},
-    theme::BODY,
+    theme::{BODY, tone_color, tone_icon},
 };
 
 use super::{
@@ -34,6 +37,8 @@ use crate::{
 const WIDTH: f32 = 600.;
 /// Shows about 11 rows.
 const LIST_HEIGHT: f32 = 27.;
+/// A tool shows each text that it receives, also a hidden one.
+const SECRET_NOTE: &str = "The next tool shows the secret text.";
 
 /// The content of the list.
 #[derive(Clone, Debug)]
@@ -322,6 +327,29 @@ impl Row {
     }
 }
 
+/// Explains what happens to a secret after the selection of a tool.
+fn secret_note(cx: &App) -> impl IntoElement + use<> {
+    let icon = tone_icon(Tone::Caution).map(|icon| {
+        Icon::new(icon)
+            .small()
+            .flex_none()
+            .text_color(tone_color(Tone::Caution, cx))
+    });
+    h_flex()
+        .id("secret-note")
+        .test_support()
+        .role(Role::Note)
+        .aria_label(SECRET_NOTE)
+        .gap_2()
+        .px_4()
+        .py_2p5()
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .text_size(BODY)
+        .children(icon)
+        .child(div().min_w_0().child(SECRET_NOTE))
+}
+
 impl Render for Palette {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.weak_entity();
@@ -339,6 +367,19 @@ impl Render for Palette {
         } else {
             "Use the value in a tool"
         };
+        let is_secret = matches!(
+            self.purpose,
+            Purpose::Use(Clipping::Text {
+                is_secret: true,
+                ..
+            })
+        );
+        // VoiceOver starts at the field of the search, which is below the note.
+        let label = if is_secret {
+            format!("{placeholder}. {SECRET_NOTE}")
+        } else {
+            placeholder.to_owned()
+        };
         let empty = if !is_find && self.recognizer.read(cx).is_asking() {
             "Looking for the tools…"
         } else if !is_find && self.query.is_empty() {
@@ -350,7 +391,8 @@ impl Render for Palette {
         for group in groups {
             list = list.group(group);
         }
-        list.large()
+        let list = list
+            .large()
             .bordered(false)
             .rounded(cx.theme().radius_lg)
             // The dark surface of a dialog hides the background of the selected row.
@@ -358,7 +400,7 @@ impl Render for Palette {
             .max_h(rems(LIST_HEIGHT))
             .filterable(false)
             .placeholder(placeholder)
-            .aria_label(placeholder)
+            .aria_label(label)
             .empty(move |_, _, cx| caption(empty, cx).py(px(24.)))
             .on_query({
                 let this = this.clone();
@@ -370,6 +412,11 @@ impl Render for Palette {
             })
             .on_confirm(move |path, window, cx| {
                 let _ = this.update(cx, |this, cx| this.confirm(path, window, cx));
-            })
+            });
+        v_flex()
+            .rounded(cx.theme().radius_lg)
+            .bg(cx.theme().background)
+            .children(is_secret.then(|| secret_note(cx)))
+            .child(list)
     }
 }

@@ -129,3 +129,34 @@ fn a_value_opens_in_the_tools_that_accept_it(cx: &mut TestAppContext) {
     desk.press("escape");
     assert_eq!(desk.tool(), Some("copies"));
 }
+
+#[gpui_kit::test]
+fn the_list_explains_that_the_next_tool_shows_a_secret(cx: &mut TestAppContext) {
+    const NOTE: &str = "The next tool shows the secret text.";
+    let mut desk = Desk::new(cx);
+    let has_note = |desk: &mut Desk<'_>| {
+        // The label is the text for VoiceOver.
+        let note = desk.start(|window, _| window.try_find("secret-note"));
+        note.is_some_and(|note| note.label() == Some(NOTE))
+    };
+    desk.press("cmd-k");
+    assert!(!has_note(&mut desk));
+    desk.press("escape");
+    desk.uses(Clipping::text("hunter2"));
+    assert!(!has_note(&mut desk));
+    desk.press("escape");
+
+    desk.uses(Clipping::Text {
+        text: "hunter2".to_owned(),
+        is_secret: true,
+    });
+    assert!(has_note(&mut desk));
+    let texts = desk.start(|window, _| gpui_kit::base::test_support::texts(window));
+    assert!(texts.iter().all(|text| !text.text().contains("hunter2")));
+    // The list still works from the keyboard.
+    desk.act(|window, cx| window.input("letter", cx));
+    assert!(has_note(&mut desk));
+    desk.press("enter");
+    assert_eq!(desk.tool(), Some("letters"));
+    assert_eq!(desk.input().text("source"), "hunter2");
+}
