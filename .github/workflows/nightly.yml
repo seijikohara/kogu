@@ -70,9 +70,9 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           cat >notes.md <<NOTES
-          This build contains commit $GITHUB_SHA of the \`develop\` branch.
-          The next commit on \`develop\` replaces the build.
-          The build passed the automated tests. Nobody tested the build by hand.
+          - **Content:** Commit $GITHUB_SHA of the \`develop\` branch
+          - **Replacement:** The next commit on \`develop\` replaces the build.
+          - **Tests:** The build passed the automated tests. Nobody tested the build by hand.
 
           For the installation steps, read the
           [README]($GITHUB_SERVER_URL/$GH_REPO#install).
