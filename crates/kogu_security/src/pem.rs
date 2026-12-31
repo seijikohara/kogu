@@ -45,14 +45,13 @@ pub fn blocks(text: &str) -> Vec<Block<'_>> {
     while let Some(found) = text[position..].find(BEGIN) {
         let begin = position + found;
         let label_start = begin + BEGIN.len();
-        let rest = &text[label_start..];
-        let line = rest.lines().next().unwrap_or_default();
-        let Some(label_length) = line.find(DASHES) else {
+        let line = &text[label_start..];
+        let label = line.find(DASHES).map(|length| &line[..length]);
+        let Some(label) = label.filter(|label| !label.contains('\n')) else {
             position = label_start;
             continue;
         };
-        let label = &line[..label_length];
-        let body_start = label_start + label_length + DASHES.len();
+        let body_start = label_start + label.len() + DASHES.len();
         let body = &text[body_start..];
         // A new block can start before the end of a damaged one.
         let next = body.find(BEGIN).unwrap_or(body.len());
@@ -67,7 +66,8 @@ pub fn blocks(text: &str) -> Vec<Block<'_>> {
             continue;
         };
         let end = body_start + length + END.len();
-        let line = text[end..].lines().next().unwrap_or_default();
+        let line = &body[length + END.len()..next];
+        let line = line.lines().next().unwrap_or_default();
         let (content, has_headers) = content(&body[..length]);
         blocks.push(Block {
             label,
@@ -160,5 +160,17 @@ mod tests {
         assert_eq!(blocks[1].content, Some(vec![0, 1, 2]));
         assert!(super::blocks("-----BEGIN ").is_empty());
         assert!(super::blocks("-----BEGIN A\n-----").is_empty());
+    }
+
+    /// Each step must examine only the text until the next block. Otherwise, a line with many
+    /// blocks needs a time that grows with the square of its length.
+    #[test]
+    fn a_long_line_with_many_blocks_is_fast() {
+        for unit in ["-----BEGIN ", "-----BEGIN A----------END A----- "] {
+            let text = unit.repeat(4_000_000 / unit.len());
+            let start = std::time::Instant::now();
+            assert!(!blocks(&text).is_empty());
+            assert!(start.elapsed().as_secs() < 5, "{unit}");
+        }
     }
 }

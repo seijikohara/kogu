@@ -307,9 +307,12 @@ fn in_blocks(
     let mut found = Entries::default();
     // The first problem has a meaning only if no other block is readable.
     let mut problem = None;
+    let (mut line, mut position) = (1, 0);
     for block in blocks {
         control.check()?;
-        let line = text[..block.place.start].matches('\n').count() + 1;
+        // A count from the start of the text would need too long for a text with many blocks.
+        line += text[position..block.place.start].matches('\n').count();
+        position = block.place.start;
         match in_block(text, block, passphrase, control) {
             Ok(mut entry) => {
                 entry.line = line;

@@ -379,3 +379,20 @@ fn the_start_page_knows_the_files_of_openssh() {
     assert_eq!(recognize("notes.txt", ED25519), None);
     assert_eq!(recognize("empty.pub", ""), None);
 }
+
+#[test]
+fn many_blocks_do_not_stop_the_tool() {
+    // The text has 1 MB. A block has two lines, and another line follows it.
+    let block = "-----BEGIN A-----\n-----END A-----\n\n";
+    let amount = 1_000_000 / block.len();
+    let source = format!("{}{ED25519_PRIVATE}", block.repeat(amount));
+    let start = std::time::Instant::now();
+    let found = entry::find(&source, "", &Control::default()).unwrap();
+    assert!(start.elapsed().as_secs() < 5);
+    assert_eq!(found.damaged.len(), amount);
+    let last = &source[found.damaged[amount - 1].1.clone()];
+    assert_eq!(last, "-----BEGIN A-----\n-----END A-----");
+    assert_eq!(found.damaged[1].0, 4);
+    assert_eq!(found.damaged[amount - 1].0, 3 * (amount - 1) + 1);
+    assert_eq!(found.entries[0].line, 3 * amount + 1);
+}

@@ -1,13 +1,13 @@
 //! Finds the blocks of a PEM text.
 
-use std::ops::Range;
+use std::{fmt, ops::Range};
 
 const BEGIN: &str = "-----BEGIN ";
 const END: &str = "-----END ";
 const DASHES: &str = "-----";
 
 /// A block between a `BEGIN` line and an `END` line.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub struct Block<'a> {
     /// The type of the content, such as `PUBLIC KEY`.
     pub label: &'a str,
@@ -18,6 +18,18 @@ pub struct Block<'a> {
     pub place: Range<usize>,
 }
 
+/// The content can be a private key, so the output contains only its length.
+impl fmt::Debug for Block<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Block")
+            .field("label", &self.label)
+            .field("bytes", &self.body.map(str::len))
+            .field("place", &self.place)
+            .finish()
+    }
+}
+
 /// Returns all blocks. Other text between the blocks has no effect.
 pub fn blocks(text: &str) -> Vec<Block<'_>> {
     let mut blocks = Vec::new();
@@ -25,13 +37,13 @@ pub fn blocks(text: &str) -> Vec<Block<'_>> {
     while let Some(found) = text[position..].find(BEGIN) {
         let begin = position + found;
         let label_start = begin + BEGIN.len();
-        let line = text[label_start..].lines().next().unwrap_or_default();
-        let Some(length) = line.find(DASHES) else {
+        let line = &text[label_start..];
+        let label = line.find(DASHES).map(|length| &line[..length]);
+        let Some(label) = label.filter(|label| !label.contains('\n')) else {
             position = label_start;
             continue;
         };
-        let label = &line[..length];
-        let start = label_start + length + DASHES.len();
+        let start = label_start + label.len() + DASHES.len();
         // A new block can start before the end of a damaged one.
         let rest = &text[start..];
         let rest = &rest[..rest.find(BEGIN).unwrap_or(rest.len())];
@@ -81,6 +93,18 @@ mod tests {
         assert_eq!(super::blocks("-----BEGIN A-----").len(), 1);
         for text in ["", "-----BEGIN ", "-----BEGIN A\n-----", "-----BEGIN 値"] {
             assert!(super::blocks(text).is_empty(), "{text}");
+        }
+    }
+
+    /// Each step must examine only the text until the next block. Otherwise, a line with many
+    /// blocks needs a time that grows with the square of its length.
+    #[test]
+    fn a_long_line_with_many_blocks_is_fast() {
+        for unit in ["-----BEGIN ", "-----BEGIN A----------END A----- "] {
+            let text = unit.repeat(4_000_000 / unit.len());
+            let start = std::time::Instant::now();
+            assert!(!blocks(&text).is_empty());
+            assert!(start.elapsed().as_secs() < 5, "{unit}");
         }
     }
 }
