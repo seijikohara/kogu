@@ -7,6 +7,7 @@ mod bytes;
 mod download;
 mod facts;
 mod files;
+mod marks;
 mod meter;
 mod note;
 mod pending;
@@ -15,6 +16,7 @@ mod rows;
 mod table;
 mod text;
 mod tree;
+mod viewer;
 
 use std::sync::Arc;
 
@@ -109,7 +111,7 @@ pub fn create(
         Part::Text(_) => section::<text::TextSection>,
         Part::Table(_) => section::<table::TableSection>,
         Part::Picture(_) => section::<picture::PictureSection>,
-        Part::Marks(_) => section::<pending::Pending<Marks>>,
+        Part::Marks(_) => section::<marks::MarksSection>,
         Part::Diff(_) => section::<pending::Pending<Diff>>,
         Part::Tree(_) => section::<tree::TreeSection>,
         Part::Bytes(_) => section::<bytes::BytesSection>,

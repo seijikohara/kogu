@@ -6,36 +6,25 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Render, SharedString, Styled as _, Window,
     base::{TestSupportExt as _, TestTextExt as _},
-    canvas,
     component::{
         ActiveTheme as _,
         button::Button,
-        input::{Copy, Editor, EditorState, RopeExt as _, Search},
+        input::{Copy, EditorState, Search},
         v_flex,
     },
     div,
     prelude::FluentBuilder as _,
-    px,
 };
-use kogu_tool::{Language, Text, format};
+use kogu_tool::{Language, Text};
 use kogu_ui::{assets::IconName, elements::icon_button, theme::BODY};
 
 use self::find::Find;
-use super::facts::HIDDEN;
+use super::{facts::HIDDEN, viewer};
 use crate::{
     actions::{copy_button, copy_text, save, save_button, use_button},
     section::{Content as _, Header, Host, PartOf, Section},
     view::text_name,
 };
-
-/// A longer text has no colors, and its search runs in the background. The unit is bytes.
-const LARGE_TEXT: usize = 1_000_000;
-/// A large text with a longer line continues in the next row. The unit is bytes.
-const LONG_LINE: usize = 100_000;
-/// The height of a line as a part of the text size. The editor uses the same value.
-const LINE_HEIGHT: f32 = 1.5;
-/// The padding of the editor and the horizontal scroll bar.
-const EXTRA_HEIGHT: Pixels = px(24.);
 
 pub struct TextSection {
     text: PartOf<Text>,
@@ -86,7 +75,7 @@ impl Section for TextSection {
             return;
         }
         let position = editor.read(cx).scroll_offset();
-        if is_large(&old) || is_large(&self.text) {
+        if viewer::is_large(&old.content) || viewer::is_large(&self.text.content) {
             // The replacement of a large text is slower than a new editor.
             let had_focus = gpui_kit::Focusable::focus_handle(&editor, cx).is_focused(window);
             let editor = self.create_editor(window, cx);
@@ -147,35 +136,22 @@ impl Section for TextSection {
     }
 
     fn content_height(&self, window: &Window, _: &App) -> Pixels {
-        let line_height = BODY.to_pixels(window.rem_size()) * LINE_HEIGHT;
-        line_height.ceil() * self.rows as f32 + EXTRA_HEIGHT
+        viewer::height(self.rows, window)
     }
 
     fn set_wrap(&mut self, is_on: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.is_wrapped = is_on;
-        if let Some(editor) = self.editor.as_ref().filter(|_| can_wrap(&self.text)) {
-            editor.update(cx, |editor, cx| editor.set_soft_wrap(is_on, window, cx));
+        if let Some(editor) = &self.editor {
+            viewer::set_wrap(editor, &self.text.content, is_on, window, cx);
         }
     }
-}
-
-fn is_large(text: &Text) -> bool {
-    text.content.len() > LARGE_TEXT
-}
-
-/// Reports if the lines of a text can continue in the next row.
-///
-/// The editor measures the complete text before the first drawing of continued lines. A large
-/// text thus continues only for a long line, because the editor draws each line completely.
-fn can_wrap(text: &Text) -> bool {
-    !is_large(text) || text.content.lines().any(|line| line.len() > LONG_LINE)
 }
 
 /// Returns the name of the language for the editor. The editor accepts extensions.
 fn highlighter(text: &Text) -> &'static str {
     match text.language {
         Language::Plain => "text",
-        _ if is_large(text) => "text",
+        _ if viewer::is_large(&text.content) => "text",
         language => language.extension(),
     }
 }
@@ -187,20 +163,8 @@ impl TextSection {
         cx: &mut Context<Self>,
     ) -> Entity<EditorState> {
         let text = self.text.clone();
-        let is_large = is_large(&text);
-        let is_wrapped = self.is_wrapped && can_wrap(&text);
-        let editor = cx.new(|cx| {
-            EditorState::new(window, cx)
-                .language(highlighter(&text))
-                .line_number(true)
-                .soft_wrap(is_wrapped)
-                .searchable(!is_large)
-                // The tab key moves the focus, because the user cannot change the text.
-                .indent_with_tab(false)
-                .active_line_only_when_focused(true)
-                .placeholder("The text is empty")
-                .default_value(text.content.clone())
-        });
+        let language = highlighter(&text);
+        let editor = viewer::create(&text.content, language, self.is_wrapped, window, cx);
         if text.is_secret {
             // A copy with the menu has no mark for clipboard managers.
             editor.update(cx, |editor, _| editor.set_context_menu_enabled(false));
@@ -214,21 +178,16 @@ impl TextSection {
     /// Estimates the height before the first drawing of a new text.
     fn measure(&mut self, cx: &App) {
         if let Some(editor) = &self.editor {
-            self.rows = editor.read(cx).text().lines_len().max(1);
+            self.rows = viewer::lines(editor, cx);
         }
     }
 
     fn info(&self, cx: &App) -> SharedString {
         // The size of a hidden password is a part of the secret.
-        let Some(editor) = &self.editor else {
-            return SharedString::default();
-        };
-        let content = &self.text.content;
-        let has_open_line = !content.is_empty() && !content.ends_with('\n');
-        let ends = editor.read(cx).text().lines_len().saturating_sub(1);
-        let lines = ends + usize::from(has_open_line);
-        let size = format::bytes(content.len() as u64);
-        format!("{size}, {}", format::count(lines, "line")).into()
+        self.editor
+            .as_ref()
+            .map(|editor| viewer::info(&self.text.content, editor, cx))
+            .unwrap_or_default()
     }
 
     fn render_eye(&self, name: &str, cx: &Context<Self>) -> Button {
@@ -291,42 +250,19 @@ impl TextSection {
 
     fn render_editor(&self, editor: &Entity<EditorState>, cx: &Context<Self>) -> AnyElement {
         let section = cx.weak_entity();
-        let (state, rows) = (editor.clone(), self.rows);
-        // The number of rows is known only after the layout of the editor.
-        let follow_rows = canvas(
-            move |_, _, cx| {
-                let count = state.read(cx).display_map().wrap_row_count().max(1);
-                if count != rows {
-                    // A change during the drawing would not draw the window again.
-                    cx.defer(move |cx| {
-                        let _ = section.update(cx, |this, cx| {
-                            this.rows = count;
-                            cx.notify();
-                        });
-                    });
-                }
-            },
-            |_, _, _, _| {},
-        );
-        let label = if self.text.title.is_empty() {
-            "Text".into()
-        } else {
-            self.text.title()
-        };
+        let follow_rows = viewer::follow_rows(editor, self.rows, move |rows, cx| {
+            // The update fails only without the section.
+            let _ = section.update(cx, |this, cx| {
+                this.rows = rows;
+                cx.notify();
+            });
+        });
         div()
             .relative()
             .flex_1()
             .min_h_0()
-            .child(
-                Editor::new(editor)
-                    .readonly(true)
-                    .appearance(false)
-                    .bordered(false)
-                    .h_full()
-                    .text_size(BODY)
-                    .aria_label(label),
-            )
-            .child(follow_rows.absolute().size_0())
+            .child(viewer::render(editor, &self.text.title))
+            .child(follow_rows)
             .into_any_element()
     }
 }
@@ -349,7 +285,7 @@ impl Render for TextSection {
             .test_support()
             .size_full()
             .capture_action(cx.listener(Self::copy_selection))
-            .when(is_large(&self.text), |this| {
+            .when(viewer::is_large(&self.text.content), |this| {
                 this.on_action(cx.listener(|this, _: &Search, window, cx| {
                     this.open_find(window, cx);
                 }))

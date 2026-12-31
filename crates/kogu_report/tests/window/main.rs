@@ -4,6 +4,7 @@ mod bytes;
 mod facts;
 mod files;
 mod layout;
+mod marks;
 mod parts;
 mod picture;
 mod table;
@@ -197,9 +198,13 @@ impl<'a> Desk<'a> {
         (item.text().unwrap_or_default(), is_secret)
     }
 
-    /// Clicks the editor of the first text, and returns its state.
+    /// Clicks the editor of the only text, and returns its state.
     fn editor(&mut self) -> Entity<EditorState> {
-        self.act(|window, cx| window.click("text", cx));
+        let editor = self.act(|window, _| {
+            let ids = ["text", "marks"];
+            ids.into_iter().find(|id| window.try_find(*id).is_some())
+        });
+        self.act(|window, cx| window.click(editor.expect("a text is in the window"), cx));
         let input = self.act(|window, cx| window.focused_input(cx));
         let input = input.expect("an input has the focus");
         input.as_editor().expect("the input is an editor").clone()
