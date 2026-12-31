@@ -1,6 +1,7 @@
 //! The tools for addresses and codes of the network.
 
 mod address;
+mod ip_address;
 mod list;
 mod network;
 mod purpose;
@@ -10,7 +11,7 @@ use kogu_tool::Tool;
 
 /// Returns the tools of the crate in the order of the sidebar.
 pub fn tools() -> Vec<Box<dyn Tool>> {
-    vec![Box::new(subnet::Subnet)]
+    vec![Box::new(subnet::Subnet), Box::new(ip_address::IpAddress)]
 }
 
 #[cfg(test)]
