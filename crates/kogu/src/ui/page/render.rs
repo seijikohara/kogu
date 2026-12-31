@@ -12,6 +12,7 @@ use gpui_kit::{
         progress::Progress,
         resizable::{h_resizable, resizable_panel, v_resizable},
         spinner::Spinner,
+        status_bar::StatusBar,
         v_flex,
     },
     div,
@@ -279,23 +280,13 @@ impl Page {
             let total = progress.total.filter(|total| *total > 0)?;
             Some((progress.done as f32 / total as f32 * 100.).min(100.))
         });
-        h_flex()
-            .id("progress")
-            .test_support()
-            .role(Role::Status)
-            .aria_label(text.clone())
-            .absolute()
-            .bottom_0()
-            .left_0()
-            .right_0()
-            .gap_2()
+        let bar = StatusBar::new()
             .px_4()
             .py_2()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().background)
+            .text_size(CAPTION)
+            .text_color(cx.theme().foreground)
             .child(Spinner::new().small())
-            .child(div().min_w_0().truncate().text_size(CAPTION).child(text))
+            .child(div().min_w_0().truncate().child(text.clone()))
             .children(share.map(|share| {
                 Progress::new("share")
                     .flex_1()
@@ -303,7 +294,17 @@ impl Page {
                     // The color of the ruler belongs to the buttons and to the selection.
                     .color(cx.theme().muted_foreground)
                     .accessibility_label("Progress")
-            }))
+            }));
+        div()
+            .id("progress")
+            .test_support()
+            .role(Role::Status)
+            .aria_label(text)
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .child(bar)
             .into_any_element()
     }
 }

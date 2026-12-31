@@ -53,6 +53,10 @@ fn warning_height(cx: &App) -> Pixels {
     WARNING_LINE * scale(cx) + WARNING_EDGES
 }
 
+/// Shows the groups in rows of different types.
+///
+/// The arrow keys of the component `List` replace the selection. The selected files here stay
+/// selected while the user reads the other rows.
 pub struct FilesSection {
     files: PartOf<Files>,
     host: Host,

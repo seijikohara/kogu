@@ -158,6 +158,7 @@ mod tests {
                 let surfaces = [
                     theme.background,
                     theme.sidebar,
+                    theme.status_bar,
                     theme.list_hover,
                     theme.background.blend(theme.list_active),
                 ];

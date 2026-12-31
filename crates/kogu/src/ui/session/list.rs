@@ -177,6 +177,9 @@ impl SessionView {
         copy(self.log.text(), &name, window, cx);
     }
 
+    /// Shows the events, and follows the newest one.
+    ///
+    /// The component `List` has no page keys, and moves from the last row to the first one.
     pub(super) fn render_list(&mut self, cx: &mut Context<Self>) -> AnyElement {
         if self.is_at_end() {
             self.unseen = 0;

@@ -224,6 +224,10 @@ impl Start {
             })
     }
 
+    /// Shows a tool.
+    ///
+    /// The component `List` takes the focus with a click. The focus here stays in the editor, and
+    /// the keys of the editor select a row.
     fn render_row(
         &self,
         position: usize,

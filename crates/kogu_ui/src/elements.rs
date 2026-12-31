@@ -1,8 +1,8 @@
 //! Small elements that all parts of the window share.
 
 use gpui_kit::{
-    App, ClipboardItem, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, SharedString, StatefulInteractiveElement as _, Styled, Window,
+    App, ClipboardItem, Div, ElementId, InteractiveElement, IntoElement, ParentElement as _, Role,
+    SharedString, StatefulInteractiveElement as _, Styled, Window,
     base::{TestSupportExt as _, TestTextExt as _},
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
@@ -11,6 +11,7 @@ use gpui_kit::{
         empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
         h_flex,
         notification::{Notification, NotificationType},
+        radio::{Radio, RadioGroup},
         spinner::Spinner,
     },
     div,
@@ -114,7 +115,7 @@ fn named(id: impl Into<ElementId>, alert: Alert, text: SharedString) -> impl Int
     element.child(alert).test_text(text)
 }
 
-/// Shows that a page reads its content.
+/// Shows that a page reads its content. The component `Spinner` has no text.
 pub fn reading(text: impl Into<SharedString>, cx: &App) -> Div {
     h_flex()
         .size_full()
@@ -144,6 +145,35 @@ pub fn header(title: impl Into<SharedString>, cx: &App) -> Div {
                 .text_size(BODY)
                 .font_semibold()
                 .child(title),
+        )
+}
+
+/// Shows a choice of a few values in a row. `values` has the identifier and the label of each
+/// value.
+///
+/// The component `RadioGroup` has no name for VoiceOver. The group around it adds the name.
+pub fn choice(
+    name: impl Into<SharedString>,
+    id: impl Into<SharedString>,
+    values: impl IntoIterator<Item = (SharedString, SharedString)>,
+    selected: Option<usize>,
+    select: impl Fn(&usize, &mut Window, &mut App) + 'static,
+) -> impl IntoElement + InteractiveElement {
+    let id = id.into();
+    let radios = values
+        .into_iter()
+        .map(|(id, label)| Radio::new(id).label(label).small().text_size(BODY));
+    div()
+        .id(SharedString::from(format!("{id}-choice")))
+        .test_support()
+        .flex_none()
+        .role(Role::Group)
+        .aria_label(name)
+        .child(
+            RadioGroup::horizontal(id)
+                .selected_index(selected)
+                .children(radios)
+                .on_change(select),
         )
 }
 

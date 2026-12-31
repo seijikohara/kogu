@@ -406,6 +406,9 @@ impl HexView {
         .size_full()
     }
 
+    /// Shows the bytes and their characters.
+    ///
+    /// No component edits bytes.
     pub(super) fn render_grid(
         &mut self,
         window: &mut Window,

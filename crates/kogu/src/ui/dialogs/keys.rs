@@ -115,6 +115,10 @@ fn key_text(action: &dyn Action, window: &Window) -> Option<String> {
     Some(keys.collect::<Vec<_>>().join(" "))
 }
 
+/// Shows a command and its keys.
+///
+/// The component `DescriptionList` has no roles, so VoiceOver would not connect the keys to the
+/// command.
 fn row(label: &'static str, keys: String) -> AnyElement {
     h_flex()
         .id(label)

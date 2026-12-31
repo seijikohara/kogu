@@ -18,6 +18,9 @@ const MINIMUM_BAR_WIDTH: f32 = 80.;
 /// A wider bar gives no more information.
 const MAXIMUM_BAR_WIDTH: f32 = 320.;
 
+/// Shows a measured value.
+///
+/// The component `Progress` tells VoiceOver that a job runs. The role here is a meter.
 pub struct MeterSection {
     meter: PartOf<Meter>,
 }

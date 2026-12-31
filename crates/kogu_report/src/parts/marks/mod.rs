@@ -54,6 +54,10 @@ struct Hovered {
     position: Point<Pixels>,
 }
 
+/// Shows the text in the editor component, with colors, a legend, and a label at the pointer.
+///
+/// No component has a legend. The label describes a part of the text, but `Tooltip` needs an
+/// element.
 pub struct MarksSection {
     marks: PartOf<Marks>,
     host: Host,

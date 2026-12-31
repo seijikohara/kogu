@@ -320,6 +320,8 @@ impl Form {
     }
 
     /// Shows the file in the place of a text.
+    ///
+    /// The component `Attachment` has no role and no name for VoiceOver.
     pub(crate) fn render_file(
         &self,
         field: &Field,

@@ -59,6 +59,9 @@ impl Selection {
     }
 }
 
+/// Shows the bytes in rows.
+///
+/// No component shows bytes, or selects a range of them with the pointer and the keys.
 pub struct BytesSection {
     bytes: PartOf<Bytes>,
     host: Host,
