@@ -226,8 +226,9 @@ The release workflow then tests the commit, builds the app, and creates the tag 
 ## Protected branches and tags
 
 [Rulesets](https://github.com/seijikohara/kogu/rules) protect the branches and the release tags.
-The rules apply to everyone, including administrators.
-One GitHub App has an exception for `main` and for the tags.
+
+- **Administrators:** The rules apply to everyone, including administrators.
+- **Exception:** One GitHub App has an exception for `main` and for the tags.
 
 | Ruleset | Target | Rules |
 | --- | --- | --- |
