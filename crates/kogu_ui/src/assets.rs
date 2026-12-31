@@ -119,6 +119,7 @@ icons![
     ShieldCheck,
     Signpost,
     Sparkles,
+    SquareTerminal,
     Star,
     StarOff,
     Sun,
@@ -131,6 +132,7 @@ icons![
     TriangleAlert,
     Type,
     Undo2,
+    UserKey,
     Webhook,
     X,
 ];
