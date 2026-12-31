@@ -1,12 +1,13 @@
 //! Compares two texts by their values.
 
-use kogu_tool::{Cell, Column, Control, Problem, Report, Table, Tone, format as texts};
+use kogu_tool::{Cell, Column, Control, Note, Problem, Report, Table, Tone, format as texts};
 
-use super::with_notes;
+use super::{subject, with_notes};
 use crate::{
-    compare::{Change, MAX_DIFFERENCES, compare},
+    compare::{Change, Differences, MAX_DIFFERENCES, compare},
     document::{Source, caution, plain, read},
     format::Format,
+    xml,
 };
 
 /// Compares two texts. The formats can be different.
@@ -21,14 +22,21 @@ pub fn run(
     other: &'static str,
     control: &Control,
 ) -> Result<Report, Problem> {
-    let left_values = read(left, control)?;
-    let right_values = read(right, control).map_err(|problem| {
+    let in_other = |problem: Problem| {
         if problem.is_canceled() {
             problem
         } else {
             problem.in_field(other)
         }
-    })?;
+    };
+    if left.format == Format::Xml && right.format == Format::Xml {
+        let left_tree = xml::read(&left.text, control)?;
+        let right_tree = xml::read(&right.text, control).map_err(in_other)?;
+        let differences = xml::compare(&left_tree, &right_tree, control)?;
+        return Ok(report(differences, Vec::new(), left.format, right.format));
+    }
+    let left_values = read(left, control)?;
+    let right_values = read(right, control).map_err(in_other)?;
     let mut notes = Vec::new();
     for (side, source, values) in [
         ("left", left, &left_values),
@@ -37,6 +45,9 @@ pub fn run(
         for mut note in values.notes(&source.text, false) {
             note.text = format!("On the {side}: {}", note.text);
             notes.push(note);
+        }
+        for text in ignored(&values.lost) {
+            notes.push(caution(format!("On the {side}: {text}")));
         }
     }
     let is_xml = [left, right].map(|source| source.format == Format::Xml);
@@ -48,10 +59,34 @@ pub fn run(
     }
     let (left_root, right_root) = (left_values.into_root(), right_values.into_root());
     let differences = compare(&left_root, &right_root, ignores_types, control)?;
+    Ok(report(differences, notes, left.format, right.format))
+}
+
+/// Returns sentences about the parts of XML that the values do not contain.
+fn ignored(lost: &xml::Lost) -> Vec<String> {
+    let mut texts = Vec::new();
+    if lost.unordered > 0 {
+        let subject = subject(lost.unordered, "element", "has", "have");
+        texts.push(format!(
+            "{subject} elements with different names in a mixed order. The comparison ignores the \
+             order."
+        ));
+    }
+    if lost.mixed > 0 {
+        let subject = subject(lost.mixed, "element", "has", "have");
+        texts.push(format!(
+            "{subject} a text between other elements. The comparison ignores the place of the text."
+        ));
+    }
+    texts
+}
+
+/// Creates the report with a conclusion and a table.
+fn report(differences: Differences, mut notes: Vec<Note>, left: Format, right: Format) -> Report {
     let total: usize = differences.counts.iter().sum();
     if total == 0 {
-        let report = Report::new().note(Tone::Good, same(left.format, right.format));
-        return Ok(with_notes(notes, report));
+        let report = Report::new().note(Tone::Good, same(left, right));
+        return with_notes(notes, report);
     }
     if total > differences.items.len() {
         let limit = texts::number(MAX_DIFFERENCES as u64);
@@ -97,7 +132,7 @@ pub fn run(
     let mut report = with_notes(notes, Report::new().with(table));
     // The conclusion is the first sentence, before all cautions.
     report.parts.insert(0, caution(conclusion).into());
-    Ok(report)
+    report
 }
 
 fn same(left: Format, right: Format) -> String {

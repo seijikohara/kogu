@@ -42,3 +42,9 @@ fn with_notes(notes: Vec<Note>, body: Report) -> Report {
         parts: parts.collect(),
     }
 }
+
+/// Returns the subject of a sentence, such as `1 tag has` or `2 tags have`.
+fn subject(count: usize, noun: &str, one: &str, many: &str) -> String {
+    let verb = if count == 1 { one } else { many };
+    format!("{} {verb}", texts::count(count, noun))
+}

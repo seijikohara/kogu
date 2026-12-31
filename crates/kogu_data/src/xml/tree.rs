@@ -154,6 +154,17 @@ pub fn decode(text: &str) -> Cow<'_, str> {
     Cow::Owned(result + rest)
 }
 
+/// Returns the value of an attribute. A line break or a tab is a space, and a character with a
+/// number stays, <https://www.w3.org/TR/xml/#AVNormalize>.
+pub fn decode_attribute(value: &str) -> Cow<'_, str> {
+    if value.contains(['\n', '\r', '\t']) {
+        let value = normalize_lines(value).replace(['\n', '\t'], " ");
+        Cow::Owned(decode(&value).into_owned())
+    } else {
+        decode(value)
+    }
+}
+
 fn resolve(name: &str) -> Option<char> {
     if let Some(number) = name.strip_prefix('#') {
         let code = match number.strip_prefix('x') {

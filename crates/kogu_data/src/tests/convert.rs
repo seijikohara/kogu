@@ -42,6 +42,55 @@ fn the_digits_and_the_types_stay() {
     assert_eq!(report.first_text(), "a: 2026-12-31\nb: .inf\n");
 }
 
+/// Psych of Ruby 2.6 reads YAML 1.1, and returns the number 45000 for `12:30:00`.
+#[test]
+fn a_time_of_toml_stays_a_time_for_each_reader() {
+    let report = convert(
+        "a = 12:30:00\nb = 12:30:00.5\nc = 2026-12-31T12:30:00Z",
+        "yaml",
+    );
+    let expected = "a: \"12:30:00\"\nb: \"12:30:00.5\"\nc: 2026-12-31T12:30:00Z\n";
+    assert_eq!(report.first_text(), expected);
+}
+
+/// Psych of Ruby 2.6 returns 420 for `0644`, -420 for `-0644`, 7 for `07`, and 0 for `00`.
+#[test]
+fn a_note_names_a_number_that_older_readers_read_as_octal() {
+    for (source, to, words) in [
+        (
+            "mode: 0644",
+            "json",
+            "1 number starts with a zero, such as 0644.",
+        ),
+        ("mode: 0644", "xml", "1 number starts with a zero"),
+        (
+            "- -0644\n- 010\n- 1",
+            "json",
+            "2 numbers start with a zero, such as -0644.",
+        ),
+        ("0644: a", "toml", "1 number starts with a zero"),
+    ] {
+        let report = convert(source, to);
+        let note = notes(&report)
+            .into_iter()
+            .find(|(_, text)| text.contains(words));
+        let (tone, text) = note.unwrap_or_else(|| panic!("{source} has no note: {words}"));
+        assert_eq!(tone, Tone::Caution);
+        assert!(text.contains("octal"), "{text}");
+    }
+    for source in [
+        "a: 07",
+        "a: 00",
+        "a: 0899",
+        "a: '0644'",
+        "a: 0o644",
+        "a: 0.10",
+        "a: 10",
+    ] {
+        assert!(!tells(&convert(source, "json"), "octal"), "{source}");
+    }
+}
+
 #[test]
 fn a_note_tells_what_the_result_lost() {
     let report = convert("a: 1 # x\nb: &c !d 2\ne: *c", "json");

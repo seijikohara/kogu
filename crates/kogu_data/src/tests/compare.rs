@@ -87,3 +87,120 @@ fn a_repeated_key_has_a_sentence_with_its_side() {
             .starts_with("On the right: The key a occurs again")
     );
 }
+
+const SAME: &str = "Both contents have the same values.";
+
+/// The order of the elements and the place of a text are a part of XML. The places are XPath,
+/// and `xmllint --xpath` finds the same nodes.
+#[test]
+fn xml_has_an_order() {
+    for (left, right, expected) in [
+        (
+            "<r><b/><c/><b/></r>",
+            "<r><b/><b/><c/></r>",
+            vec!["/r/c[1] <c/>  Removed", "/r/c[1]  <c/> Added"],
+        ),
+        (
+            "<p>a<b/>c</p>",
+            "<p>a c<b/></p>",
+            vec![
+                "/p/text()[1] \"a\" \"a c\" Changed",
+                "/p/text()[2] \"c\"  Removed",
+            ],
+        ),
+        (
+            "<p x=\"1\"> </p>",
+            "<p x=\"1\"/>",
+            vec!["/p/text()[1] \" \"  Removed"],
+        ),
+        (
+            "<a><b x='1' y='2'/></a>",
+            "<a><b y='3' z=''/></a>",
+            vec![
+                "/a/b[1]/@x \"1\"  Removed",
+                "/a/b[1]/@y \"2\" \"3\" Changed",
+                "/a/b[1]/@z  \"\" Added",
+            ],
+        ),
+        (
+            "<r><a/><b>1</b><c/></r>",
+            "<r><b>2</b><c/></r>",
+            vec![
+                "/r/a[1] <a/>  Removed",
+                "/r/b[1]/text()[1] \"1\" \"2\" Changed",
+            ],
+        ),
+        ("<a/>", "<b/>", vec!["/a <a/> <b/> Changed"]),
+        (
+            "<p><b/> <i/></p>",
+            "<p><b/><i/></p>",
+            vec!["/p/text()[1] \" \"  Removed"],
+        ),
+        (
+            "<p xml:space='preserve'><q>\n<b/></q></p>",
+            "<p xml:space='preserve'><q><b/></q></p>",
+            vec!["/p/q[1]/text()[1] \"\\n\"  Removed"],
+        ),
+        (
+            "<p>a<!-- x -->b<c/>d</p>",
+            "<p>ab<c/>e</p>",
+            vec!["/p/text()[3] \"d\" \"e\" Changed"],
+        ),
+        (
+            "<a>1</a>",
+            "<a>1.0</a>",
+            vec!["/a/text()[1] \"1\" \"1.0\" Changed"],
+        ),
+    ] {
+        let report = compare(left, right);
+        assert_eq!(rows(&report), expected, "{left} {right}");
+        assert_eq!(notes(&report)[0].0, Tone::Caution);
+    }
+}
+
+#[test]
+fn xml_without_a_difference_is_the_same() {
+    for (left, right) in [
+        ("<a x='1' y='2'/>", "<a y=\"2\" x=\"1\"></a>"),
+        (
+            "<a><b/><c>x</c></a>",
+            "<a>\n  <b/>\r\n  <!-- d -->\n  <c>x</c>\n</a>",
+        ),
+        ("<a>x &amp; y</a>", "<a><![CDATA[x & ]]>y</a>"),
+        ("<a>b<!-- c -->d</a>", "<?xml version='1.0'?><a>bd</a>"),
+        ("<a b='1&#10;2'/>", "<a b='1&#xA;2'/>"),
+    ] {
+        assert_eq!(notes(&compare(left, right)), [(Tone::Good, SAME)], "{left}");
+    }
+    let report = compare("<a b='1&#10;2'/>", "<a b='1\n2'/>");
+    assert_eq!(rows(&report), ["/a/@b \"1\\n2\" \"1 2\" Changed"]);
+}
+
+#[test]
+fn a_comparison_with_another_format_tells_what_it_ignores() {
+    let order = "On the left: 1 element has elements with different names in a mixed order. The \
+                 comparison ignores the order.";
+    let mixed = "On the right: 1 element has a text between other elements. The comparison \
+                 ignores the place of the text.";
+    let report = compare("<r><b/><c/><b/></r>", r#"{"r":{"b":["",""],"c":""}}"#);
+    assert!(
+        notes(&report).contains(&(Tone::Caution, order)),
+        "{report:?}"
+    );
+    let report = compare(r##"{"p":{"b":"","#text":"a c"}}"##, "<p>a<b/>c</p>");
+    assert!(
+        notes(&report).contains(&(Tone::Caution, mixed)),
+        "{report:?}"
+    );
+    let report = compare("<r><b/><b/><c/></r>", r#"{"r":{"b":["",""],"c":""}}"#);
+    let notes = notes(&report);
+    assert!(notes.iter().all(|(tone, _)| *tone != Tone::Caution));
+}
+
+/// Many differences and a long list must not need more than linear time.
+#[test]
+fn a_long_xml_text_ends() {
+    let list = |name: &str| format!("<r>{}</r>", format!("<{name}>1</{name}>").repeat(20_000));
+    let report = compare(&list("a"), &list("b"));
+    assert_eq!(notes(&report)[0].1, "20,000 differences: 20,000 changed.");
+}

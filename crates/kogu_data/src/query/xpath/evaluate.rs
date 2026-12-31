@@ -1,8 +1,8 @@
 //! Runs an expression on the nodes of an XML text.
 
-use std::collections::HashSet;
+use std::{cell::Cell, collections::HashSet, iter};
 
-use kogu_tool::{Control, Problem};
+use kogu_tool::{Control, Problem, format as texts};
 
 use super::{
     super::problem,
@@ -10,7 +10,14 @@ use super::{
     parse::{Axis, Expression, Operator, Start, Step, Test},
     value::{NodeId, Value, from_number, to_number},
 };
-use crate::xml::{Attribute, Tree, XmlKind, decode, normalize_lines};
+use crate::xml::{Attribute, Tree, XmlKind, decode_attribute, normalize_lines};
+
+/// The highest number of nodes that a query can look at. A step looks at a node again for each
+/// context, so a short query can otherwise need the square of the number of nodes. A text
+/// with 1 MB has up to 250,000 nodes, and a usual query looks at each of them a few times.
+const MAX_VISITS: usize = 20_000_000;
+/// The number of nodes between two checks for a cancellation.
+const CHECK_INTERVAL: usize = 1_000;
 
 /// The node, its position, and the number of nodes in the current step.
 #[derive(Clone, Copy, Debug)]
@@ -28,12 +35,47 @@ pub struct Context {
 pub struct Evaluator<'a> {
     tree: &'a Tree<'a>,
     control: &'a Control,
+    /// The number of nodes that the query looked at.
+    visits: Cell<usize>,
 }
 
 impl<'a> Evaluator<'a> {
     /// Creates an evaluator for a tree.
     pub const fn new(tree: &'a Tree<'a>, control: &'a Control) -> Self {
-        Self { tree, control }
+        Self {
+            tree,
+            control,
+            visits: Cell::new(0),
+        }
+    }
+
+    /// Counts the nodes that the query looks at.
+    ///
+    /// # Errors
+    ///
+    /// Returns a problem after the highest number of nodes, or if the user canceled the tool.
+    fn look_at(&self, nodes: usize) -> Result<(), Problem> {
+        let before = self.visits.get();
+        self.add_visits(nodes);
+        let visits = self.visits.get();
+        if visits / CHECK_INTERVAL > before / CHECK_INTERVAL {
+            self.control.check()?;
+        }
+        if visits > MAX_VISITS {
+            let limit = texts::number(MAX_VISITS as u64);
+            return Err(problem(format!(
+                "The query looks at too many nodes. The limit is {limit}."
+            ))
+            .hint(
+                "Start with a longer path, or add a condition to an earlier step, such as \
+                 /shop/item[@id = '1'].",
+            ));
+        }
+        Ok(())
+    }
+
+    fn add_visits(&self, nodes: usize) {
+        self.visits.set(self.visits.get().saturating_add(nodes));
     }
 
     /// Returns the value of an expression.
@@ -134,7 +176,7 @@ impl<'a> Evaluator<'a> {
             };
             let mut texts = Vec::with_capacity(nodes.len());
             for node in nodes {
-                self.control.check()?;
+                self.look_at(1)?;
                 texts.push(self.node_text(*node));
             }
             Ok(texts)
@@ -161,7 +203,7 @@ impl<'a> Evaluator<'a> {
         let left = numbers(left)?;
         let right = numbers(right)?;
         for a in &left {
-            self.control.check()?;
+            self.look_at(right.len())?;
             if right.iter().any(|b| compare_numbers(operator, *a, *b)) {
                 return Ok(true);
             }
@@ -169,22 +211,53 @@ impl<'a> Evaluator<'a> {
         Ok(false)
     }
 
-    /// Returns the nodes of a step from all nodes.
+    /// Returns the nodes of a step from all nodes. The nodes have the order of the source.
     fn step(&self, nodes: &[NodeId], step: &Step) -> Result<Vec<NodeId>, Problem> {
+        // Two contexts never have a common child or attribute.
+        let can_repeat =
+            nodes.len() > 1 && !matches!(step.axis, Axis::Itself | Axis::Child | Axis::Attribute);
+        let has_predicates = !step.predicates.is_empty();
+        // The other contexts have no node that is not before the last one too.
+        let nodes = match nodes {
+            [.., last] if step.axis == Axis::Preceding && !has_predicates => {
+                std::slice::from_ref(last)
+            }
+            _ => nodes,
+        };
+        // The nodes after a position in the first predicate have no effect.
+        let last_position = match step.predicates.first() {
+            Some(Expression::Number(position)) => Some(Value::Number(*position)),
+            _ => None,
+        };
+        let mut seen = HashSet::new();
         let mut result = Vec::new();
         for node in nodes {
             self.control.check()?;
-            let mut found = self.axis(*node, step.axis);
-            found.retain(|node| self.is_match(*node, step));
+            let mut found = Vec::new();
+            for other in self.axis(*node, step.axis) {
+                self.look_at(1)?;
+                // An earlier context had the node, and all nodes after it in the direction.
+                if can_repeat && !has_predicates && !seen.insert(other) {
+                    break;
+                }
+                if self.is_match(other, step) {
+                    found.push(other);
+                    if last_position == Some(Value::from(found.len())) {
+                        break;
+                    }
+                }
+            }
             for predicate in &step.predicates {
                 found = self.filter(found, predicate)?;
+            }
+            if can_repeat && has_predicates {
+                found.retain(|node| seen.insert(*node));
             }
             result.append(&mut found);
         }
         if !result.is_sorted() {
             result.sort_unstable();
         }
-        result.dedup();
         Ok(result)
     }
 
@@ -193,7 +266,7 @@ impl<'a> Evaluator<'a> {
         let size = nodes.len();
         let mut kept = Vec::new();
         for (index, node) in nodes.into_iter().enumerate() {
-            self.control.check()?;
+            self.look_at(1)?;
             let position = index + 1;
             let context = Context {
                 node,
@@ -212,70 +285,64 @@ impl<'a> Evaluator<'a> {
     }
 
     /// Returns the nodes in a direction. A direction to the start has the nearest node first.
-    fn axis(&self, node: NodeId, axis: Axis) -> Vec<NodeId> {
+    fn axis(&self, node: NodeId, axis: Axis) -> Box<dyn Iterator<Item = NodeId> + '_> {
         let NodeId { id, .. } = node;
         let nodes = &self.tree.nodes;
-        let end = if node.is_attribute() {
-            id
+        let (parent, end) = if node.is_attribute() {
+            (Some(id), id)
         } else {
-            nodes[id].end
-        };
-        let parent = if node.is_attribute() {
-            Some(id)
-        } else {
-            (id > 0).then(|| nodes[id].parent)
+            ((id > 0).then(|| nodes[id].parent), nodes[id].end)
         };
         let is_node = |id: &usize| self.is_node(*id);
-        let range = |start: usize, end: usize| -> Vec<NodeId> {
-            (start..end).filter(is_node).map(NodeId::new).collect()
-        };
-        let ancestors = || {
-            std::iter::successors(parent, |id| (*id > 0).then(|| nodes[*id].parent))
-                .map(NodeId::new)
-        };
-        let siblings = |is_wanted: &dyn Fn(usize) -> bool| -> Vec<NodeId> {
-            let siblings = parent.filter(|_| !node.is_attribute()).into_iter();
-            siblings
-                .flat_map(|parent| self.tree.children(parent))
-                .filter(|id| is_wanted(*id) && is_node(id))
-                .map(NodeId::new)
-                .collect()
-        };
+        let range = |start: usize, end: usize| (start..end).filter(is_node).map(NodeId::new);
+        let ancestors =
+            || iter::successors(parent, |id| (*id > 0).then(|| nodes[*id].parent)).map(NodeId::new);
         match axis {
-            Axis::Itself => vec![node],
-            Axis::Parent => parent.map(NodeId::new).into_iter().collect(),
-            Axis::Ancestor => ancestors().collect(),
-            Axis::AncestorOrSelf => std::iter::once(node).chain(ancestors()).collect(),
-            Axis::Attribute => self.attributes(node),
-            Axis::Child if node.is_attribute() => Vec::new(),
-            Axis::Child => self
-                .tree
-                .children(id)
-                .filter(is_node)
-                .map(NodeId::new)
-                .collect(),
-            Axis::Descendant => range((id + 1).min(end), end),
+            Axis::Itself => Box::new(iter::once(node)),
+            Axis::Parent => Box::new(parent.map(NodeId::new).into_iter()),
+            Axis::Ancestor => Box::new(ancestors()),
+            Axis::AncestorOrSelf => Box::new(iter::once(node).chain(ancestors())),
+            Axis::Attribute => Box::new(self.attributes(node).into_iter()),
+            Axis::Child | Axis::FollowingSibling | Axis::PrecedingSibling
+                if node.is_attribute() =>
+            {
+                Box::new(iter::empty())
+            }
+            Axis::Child => Box::new(self.tree.children(id).filter(is_node).map(NodeId::new)),
+            Axis::Descendant => Box::new(range((id + 1).min(end), end)),
             Axis::DescendantOrSelf => {
-                let mut found = vec![node];
-                found.extend(range((id + 1).min(end), end));
-                found
+                Box::new(iter::once(node).chain(range((id + 1).min(end), end)))
             }
             // The content of the element follows its attributes.
-            Axis::Following if node.is_attribute() => range(id + 1, nodes.len()),
-            Axis::Following => range(end, nodes.len()),
-            Axis::FollowingSibling => siblings(&|sibling| sibling > id),
+            Axis::Following if node.is_attribute() => Box::new(range(id + 1, nodes.len())),
+            Axis::Following => Box::new(range(end, nodes.len())),
             Axis::Preceding => {
-                let mut found = range(1, id);
-                found.retain(|other| nodes[other.id].end <= id);
-                found.reverse();
-                found
+                let before = (1..id).rev().filter(move |other| nodes[*other].end <= id);
+                Box::new(before.filter(is_node).map(NodeId::new))
+            }
+            Axis::FollowingSibling => {
+                let last = parent.map_or(0, |parent| nodes[parent].end);
+                let after = move |id: usize| Some(nodes[id].end).filter(|next| *next < last);
+                let siblings = iter::successors(after(id), move |id| after(*id));
+                Box::new(siblings.filter(is_node).map(NodeId::new))
             }
             Axis::PrecedingSibling => {
-                let mut found = siblings(&|sibling| sibling < id);
-                found.reverse();
-                found
+                let siblings =
+                    iter::successors(self.sibling_before(id), |id| self.sibling_before(*id));
+                Box::new(siblings.filter(is_node).map(NodeId::new))
             }
         }
+    }
+
+    /// Returns the previous node with the same parent.
+    fn sibling_before(&self, id: usize) -> Option<usize> {
+        let nodes = &self.tree.nodes;
+        let parent = nodes[id].parent;
+        let mut before = id.checked_sub(1).filter(|before| *before != parent)?;
+        while nodes[before].parent != parent {
+            before = nodes[before].parent;
+        }
+        Some(before)
     }
 
     /// Returns the attributes. The declaration of a namespace is not an attribute of XPath.
@@ -369,7 +436,7 @@ impl<'a> Evaluator<'a> {
                 .flatten()
                 .find(|attribute| attribute.name == name);
             if let Some(attribute) = found {
-                return Some(decode(attribute.value).into_owned());
+                return Some(decode_attribute(attribute.value).into_owned());
             }
             if id == 0 {
                 return None;
@@ -402,8 +469,9 @@ impl<'a> Evaluator<'a> {
     /// Returns the text of a node without tags and entities.
     pub fn node_text(&self, node: NodeId) -> String {
         if let Some(attribute) = self.attribute(node) {
-            return decode(attribute.value).into_owned();
+            return decode_attribute(attribute.value).into_owned();
         }
+        self.add_visits(self.tree.nodes[node.id].end - node.id);
         match &self.tree.nodes[node.id].kind {
             XmlKind::Comment(text) | XmlKind::Instruction(_, text) => {
                 normalize_lines(text).into_owned()

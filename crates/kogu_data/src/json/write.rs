@@ -6,7 +6,7 @@ use crate::{
 };
 
 /// The highest number of bytes in a preview. A row of a table has no space for more.
-const MAX_PREVIEW: usize = 200;
+pub const MAX_PREVIEW: usize = 200;
 
 /// Writes a value as strict JSON.
 pub fn write(node: &Node, style: Style) -> Output {

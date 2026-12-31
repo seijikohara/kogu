@@ -26,7 +26,7 @@ pub enum Change {
 /// A place with different values.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Difference {
-    /// The place as a JSONPath. A place in a list has the position of the left side.
+    /// The place as a JSONPath, or as an XPath for two XML texts. A place in a list has the position of the left side.
     pub location: String,
     /// The start of the left value.
     pub left: String,
@@ -43,6 +43,23 @@ pub struct Differences {
     pub items: Vec<Difference>,
     /// The numbers of changed, added, and removed values.
     pub counts: [usize; 3],
+}
+
+impl Differences {
+    /// Adds a difference with its place and with the starts of both values. After
+    /// [`MAX_DIFFERENCES`], only its number counts.
+    pub fn add(&mut self, change: Change, describe: impl FnOnce() -> [String; 3]) {
+        self.counts[change as usize] += 1;
+        if self.items.len() < MAX_DIFFERENCES {
+            let [location, left, right] = describe();
+            self.items.push(Difference {
+                location,
+                left,
+                right,
+                change,
+            });
+        }
+    }
 }
 
 /// Compares two values. The order of the keys has no effect.
@@ -154,16 +171,11 @@ impl<'a> Comparison<'a> {
     }
 
     fn add(&mut self, change: Change, left: Option<&Node>, right: Option<&Node>) {
-        self.result.counts[change as usize] += 1;
-        if self.result.items.len() < MAX_DIFFERENCES {
+        self.result.add(change, || {
             let preview = |node: Option<&Node>| node.map(json::preview).unwrap_or_default();
-            self.result.items.push(Difference {
-                location: Path(&self.path).to_string(),
-                left: preview(left),
-                right: preview(right),
-                change,
-            });
-        }
+            let location = Path(&self.path).to_string();
+            [location, preview(left), preview(right)]
+        });
     }
 
     fn is_equal(&self, left: &Node, right: &Node) -> Result<bool, Problem> {

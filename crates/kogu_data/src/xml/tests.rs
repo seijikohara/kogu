@@ -149,6 +149,7 @@ fn an_element_becomes_a_value() {
         comments: 1,
         instructions: 0,
         mixed: 1,
+        unordered: 1,
     };
     assert_eq!(lost, expected);
 }
@@ -193,5 +194,70 @@ fn a_converted_xml_text_has_the_same_values() {
         sort_keys(&mut node);
         let compact = |node| json::write(node, Style::Compact).text;
         assert_eq!(compact(&again), compact(&node));
+    }
+}
+
+/// The expected values are the output of `xml.etree.ElementTree` of Python 3. The rule is in
+/// section 3.3.3 of XML 1.0.
+#[test]
+fn only_a_break_without_an_escape_becomes_a_space() {
+    for (source, expected) in [
+        (r#"<r a="x&#10;y&#9;z"/>"#, r#"{"r":{"@a":"x\ny\tz"}}"#),
+        ("<r a=\"x\ny\tz\r\nw\"/>", r#"{"r":{"@a":"x y z w"}}"#),
+        ("<r a='x&#13;&#xA;y'/>", r#"{"r":{"@a":"x\r\ny"}}"#),
+    ] {
+        assert_eq!(as_json(source), expected, "{source}");
+    }
+    let source = r#"{"a":{"@b":"x\ny\tz"}}"#;
+    let (text, _) = from_json(source, Style::Compact);
+    assert_eq!(as_json(&text), source);
+}
+
+/// The reader of Python 3 accepts each expected text. It rejects the source names with the
+/// error `unbound prefix`, or `not well-formed` for a name with two colons.
+#[test]
+fn a_prefix_needs_a_declaration() {
+    for (source, expected, names) in [
+        (r#"{"og:title":"x"}"#, "<og_title>x</og_title>", 1),
+        (
+            r#"{"a":{"@xmlns:b":"urn:b","@b:c":"1","b:d":{"b:e":"2"},"f:g":"3"}}"#,
+            r#"<a xmlns:b="urn:b" b:c="1"><b:d><b:e>2</b:e></b:d><f_g>3</f_g></a>"#,
+            1,
+        ),
+        (
+            r#"{"b:a":{"@xmlns:b":"urn:b"}}"#,
+            r#"<b:a xmlns:b="urn:b"/>"#,
+            0,
+        ),
+        (
+            r#"{"a":{"c":{"@xmlns:b":"urn:b","d":""},"b:e":""}}"#,
+            r#"<a><c xmlns:b="urn:b"><d></d></c><b_e></b_e></a>"#,
+            1,
+        ),
+        (
+            r#"{"a":{"@xml:lang":"en","@xmlns":"urn:a","@h:i":"1"}}"#,
+            r#"<a xml:lang="en" xmlns="urn:a" h_i="1"/>"#,
+            1,
+        ),
+        (
+            r#"{"a":{"@xmlns:b":"urn:b","b:c:d":"","b:1":"","b:":"",":b":""}}"#,
+            r#"<a xmlns:b="urn:b"><b_c_d></b_c_d><b_1></b_1><b_></b_><_b></_b></a>"#,
+            4,
+        ),
+        (
+            r#"{"a":{"@xmlns:b":"","@b:c":"1","xmlns:d":""}}"#,
+            r#"<a xmlns_b="" b_c="1"><xmlns_d></xmlns_d></a>"#,
+            3,
+        ),
+        (
+            r#"{"a":{"@b:c":"1","@b_c":"2"}}"#,
+            r#"<a b_c="1" b_c_="2"/>"#,
+            2,
+        ),
+    ] {
+        let (text, changed) = from_json(source, Style::Compact);
+        let text = text.split_once("?>").unwrap().1;
+        assert_eq!(text, expected, "{source}");
+        assert_eq!(changed.names, names, "{source}");
     }
 }

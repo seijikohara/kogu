@@ -48,14 +48,45 @@ pub fn inline(tree: &Tree, id: usize) -> String {
 }
 
 /// How the inside of an element can change.
-#[derive(PartialEq, Eq)]
-enum Inside {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Inside {
     /// The element has nothing inside.
     Empty,
     /// Only elements, comments, and instructions are inside. Each gets its own line.
     Structure,
+    /// Only elements, comments, and instructions are inside, with a space in the same line.
+    /// The space can be a part of a sentence.
+    Spaced,
     /// The spaces are a part of the content.
     Text,
+}
+
+/// Returns how the inside of an element can change.
+pub fn inside(tree: &Tree, id: usize) -> Inside {
+    let mut has_text = false;
+    let mut has_other = false;
+    let mut has_space = false;
+    for child in tree.children(id) {
+        match &tree.nodes[child].kind {
+            XmlKind::Text(text) if is_space(text) => {
+                has_text = true;
+                has_space |= !text.contains(['\n', '\r']);
+            }
+            XmlKind::Text(_) | XmlKind::CData(_) => return Inside::Text,
+            _ => has_other = true,
+        }
+    }
+    let attributes = tree.element(id).map(|element| &element.attributes);
+    let mut attributes = attributes.into_iter().flatten();
+    let keeps_spaces =
+        attributes.any(|attribute| attribute.name == "xml:space" && attribute.value == "preserve");
+    match (has_other, has_text) {
+        (false, false) => Inside::Empty,
+        (false, true) => Inside::Text,
+        (true, _) if has_space => Inside::Spaced,
+        (true, _) if keeps_spaces => Inside::Text,
+        (true, _) => Inside::Structure,
+    }
 }
 
 struct Writer<'a> {
@@ -72,8 +103,12 @@ impl Writer<'_> {
             self.exact(id);
             return;
         };
-        match self.inside(id, element) {
+        match inside(self.tree, id) {
             Inside::Empty | Inside::Text => self.exact(id),
+            Inside::Spaced => {
+                self.kept_spaces += 1;
+                self.exact(id);
+            }
             Inside::Structure => {
                 self.start_tag(element);
                 for child in self.tree.children(id) {
@@ -89,31 +124,6 @@ impl Writer<'_> {
                 self.end_tag(element);
             }
         }
-    }
-
-    fn inside(&mut self, id: usize, element: &Element) -> Inside {
-        let mut result = Inside::Empty;
-        let mut has_only_text = true;
-        let mut has_space = false;
-        for child in self.tree.children(id) {
-            match &self.tree.nodes[child].kind {
-                XmlKind::Text(text) if is_space(text) => {
-                    has_space |= !text.contains(['\n', '\r']);
-                }
-                XmlKind::Text(_) | XmlKind::CData(_) => return Inside::Text,
-                _ => has_only_text = false,
-            }
-            result = Inside::Structure;
-        }
-        let keeps_spaces = element
-            .attributes
-            .iter()
-            .any(|attribute| attribute.name == "xml:space" && attribute.value == "preserve");
-        if result == Inside::Empty || !(has_only_text || has_space || keeps_spaces) {
-            return result;
-        }
-        self.kept_spaces += usize::from(has_space && !has_only_text);
-        Inside::Text
     }
 
     /// Writes a node with all of its spaces.

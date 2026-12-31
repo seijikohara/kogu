@@ -2,7 +2,7 @@
 
 use kogu_tool::{Control, Note, Problem, Report, format as texts};
 
-use super::{add_text, with_notes};
+use super::{add_text, subject, with_notes};
 use crate::{
     document::{NO_TYPES, Source, Values, caution, plain, read},
     format::Format,
@@ -34,12 +34,6 @@ pub fn run(source: &Source, to: Format, control: &Control) -> Result<Report, Pro
     Ok(with_notes(notes, report))
 }
 
-/// Returns the subject of a sentence, such as `1 tag has` or `2 tags have`.
-fn subject(count: usize, noun: &str, one: &str, many: &str) -> String {
-    let verb = if count == 1 { one } else { many };
-    format!("{} {verb}", texts::count(count, noun))
-}
-
 /// Tells what the values lost at the time of the reading.
 fn source_notes(from: Format, values: &Values, to: Format, notes: &mut Vec<Note>) {
     if values.has_comments {
@@ -59,6 +53,14 @@ fn source_notes(from: Format, values: &Values, to: Format, notes: &mut Vec<Note>
         let subject = subject(traits.tags, "tag", "is", "are");
         notes.push(caution(format!("{subject} not in the result.")));
     }
+    if traits.octals.count > 0 {
+        let subject = subject(traits.octals.count, "number", "starts", "start");
+        let first = &traits.octals.first;
+        notes.push(caution(format!(
+            "{subject} with a zero, such as {first}. A reader of YAML 1.1 reads such a number \
+             as octal. The result has it as decimal."
+        )));
+    }
     let lost = &values.lost;
     if lost.instructions > 0 {
         let subject = subject(lost.instructions, "processing instruction", "is", "are");
@@ -68,6 +70,13 @@ fn source_notes(from: Format, values: &Values, to: Format, notes: &mut Vec<Note>
         let subject = subject(lost.mixed, "element", "has", "have");
         notes.push(caution(format!(
             "{subject} a text between other elements. The key #text contains it without its place."
+        )));
+    }
+    if lost.unordered > 0 {
+        let subject = subject(lost.unordered, "element", "has", "have");
+        notes.push(caution(format!(
+            "{subject} elements with different names in a mixed order. The result groups the \
+             elements by their names."
         )));
     }
     let has_attributes = |node: &Node| any(node, &|key, _| key.starts_with('@'));

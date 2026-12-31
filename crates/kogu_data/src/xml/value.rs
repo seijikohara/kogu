@@ -1,10 +1,10 @@
 //! Converts XML to a value of the common model, and back.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::{
     format::is_space,
-    tree::{Tree, XmlKind, decode, is_character, is_name_part, is_name_start},
+    tree::{Tree, XmlKind, decode_attribute, is_character, is_name_part, is_name_start},
 };
 use crate::{
     output::{Output, Style},
@@ -15,6 +15,8 @@ use crate::{
 const ATTRIBUTE: char = '@';
 /// The key for the text of an element that also has attributes or elements.
 const TEXT: &str = "#text";
+/// The start of an attribute that declares a prefix.
+const DECLARATION: &str = "xmlns";
 /// The name of the root element if the value has no name for it.
 const ROOT: &str = "root";
 /// The name of the elements of a list in a list.
@@ -29,6 +31,8 @@ pub struct Lost {
     pub instructions: usize,
     /// The number of elements with a text between other elements.
     pub mixed: usize,
+    /// The number of elements with other elements between two elements with the same name.
+    pub unordered: usize,
 }
 
 /// Returns the value of a tree. An attribute has a key with an at sign, and all values are
@@ -74,7 +78,7 @@ fn element(tree: &Tree, id: usize, lost: &mut Lost) -> Node {
             key: format!("{ATTRIBUTE}{}", attribute.name),
             key_span: attribute.span.start..attribute.span.start + attribute.name.len(),
             value: Node {
-                kind: Kind::text(decode(attribute.value).replace(['\n', '\t'], " ")),
+                kind: Kind::text(decode_attribute(attribute.value)),
                 span: attribute.span.clone(),
             },
         });
@@ -82,6 +86,8 @@ fn element(tree: &Tree, id: usize, lost: &mut Lost) -> Node {
     let mut texts: Vec<String> = Vec::new();
     let mut positions: HashMap<&str, usize> = HashMap::new();
     let mut has_elements = false;
+    let mut last_name = "";
+    let mut is_unordered = false;
     for child in tree.children(id) {
         let node = &tree.nodes[child];
         match &node.kind {
@@ -89,17 +95,22 @@ fn element(tree: &Tree, id: usize, lost: &mut Lost) -> Node {
                 has_elements = true;
                 let value = self::element(tree, child, lost);
                 match positions.get(inner.name) {
-                    Some(position) => add_to_list(&mut members[*position].value, value),
+                    Some(position) => {
+                        is_unordered |= last_name != inner.name;
+                        add_to_list(&mut members[*position].value, value);
+                    }
                     None => {
                         positions.insert(inner.name, members.len());
                         members.push(member(inner.name, tree, child, value));
                     }
                 }
+                last_name = inner.name;
             }
             XmlKind::Text(_) | XmlKind::CData(_) => texts.push(tree.text(child)),
             _ => {}
         }
     }
+    lost.unordered += usize::from(is_unordered);
     let text = if has_elements {
         let parts: Vec<_> = texts.iter().map(|text| text.trim()).collect();
         let parts: Vec<_> = parts.into_iter().filter(|text| !text.is_empty()).collect();
@@ -153,6 +164,7 @@ pub fn write(node: &Node, style: Style) -> (Output, Changed) {
         style,
         output: Output::default(),
         changed: Changed::default(),
+        prefixes: vec!["xml".to_owned()],
     };
     writer
         .output
@@ -180,6 +192,8 @@ struct Writer {
     style: Style,
     output: Output,
     changed: Changed,
+    /// The prefixes with a declaration in the open elements.
+    prefixes: Vec<String>,
 }
 
 impl Writer {
@@ -187,7 +201,17 @@ impl Writer {
         if self.output.is_full {
             return;
         }
-        let name = self.name(name);
+        // The declarations of an element also apply to its own name.
+        let count = self.prefixes.len();
+        if let Kind::Map(members) = &node.kind {
+            self.prefixes.extend(members.iter().filter_map(declared));
+        }
+        self.whole_element(name, node, level);
+        self.prefixes.truncate(count);
+    }
+
+    fn whole_element(&mut self, name: &str, node: &Node, level: usize) {
+        let name = self.name(name, false);
         self.output.push("<");
         self.output.push(&name);
         match &node.kind {
@@ -235,8 +259,17 @@ impl Writer {
         let is_text = |member: &Member| {
             member.key == TEXT && !matches!(member.value.kind, Kind::List(_) | Kind::Map(_))
         };
+        let mut names = HashSet::new();
         for member in members.iter().filter(|member| is_attribute(member)) {
-            let name = self.name(&member.key[ATTRIBUTE.len_utf8()..]);
+            let key = &member.key[ATTRIBUTE.len_utf8()..];
+            let mut name = self.name(key, true);
+            // Two keys can get the same name, and an element has each name only once.
+            if !names.insert(name.clone()) {
+                self.changed.names += usize::from(name == key);
+                while !names.insert(name.clone()) {
+                    name.push('_');
+                }
+            }
             let text = self.text(&scalar(&member.value), true);
             self.output.push(&format!(" {name}=\"{text}\""));
         }
@@ -286,14 +319,23 @@ impl Writer {
         false
     }
 
-    /// Returns a key as a name of XML.
-    fn name(&mut self, key: &str) -> String {
+    /// Returns a key as a name of XML. A colon stays only after a prefix with a declaration,
+    /// <https://www.w3.org/TR/xml-names/#ns-qualnames>.
+    fn name(&mut self, key: &str, is_attribute: bool) -> String {
         let mut name: String = key
             .chars()
             .map(|c| if is_name_part(c) { c } else { '_' })
             .collect();
         if !name.starts_with(is_name_start) {
             name.insert(0, '_');
+        }
+        let has_prefix = name.split_once(':').is_some_and(|(prefix, local)| {
+            let declares = is_attribute && prefix == DECLARATION;
+            let prefix = if declares { local } else { prefix };
+            is_local_name(local) && self.prefixes.iter().any(|known| known == prefix)
+        });
+        if !has_prefix {
+            name = name.replace(':', "_");
         }
         self.changed.names += usize::from(name != key);
         name
@@ -320,6 +362,22 @@ impl Writer {
         }
         result
     }
+}
+
+/// Returns whether a text is a name without a colon.
+fn is_local_name(text: &str) -> bool {
+    text.starts_with(is_name_start) && text.chars().all(|c| is_name_part(c) && c != ':')
+}
+
+/// Returns the prefix that an attribute such as `xmlns:a` declares.
+fn declared(member: &Member) -> Option<String> {
+    let name = member.key.strip_prefix(ATTRIBUTE)?;
+    let prefix = name.strip_prefix(DECLARATION)?.strip_prefix(':')?;
+    // An empty declaration and a declaration of a reserved prefix are not permitted.
+    let is_valid = is_local_name(prefix)
+        && ![DECLARATION, "xml"].contains(&prefix)
+        && !scalar(&member.value).is_empty();
+    is_valid.then(|| prefix.to_owned())
 }
 
 /// Returns the text of a simple value. The numbers have the names of XML Schema.

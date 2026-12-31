@@ -188,3 +188,80 @@ fn a_wrong_query_has_a_place() {
     let deep = format!("{}1{}", "(".repeat(4_000), ")".repeat(4_000));
     assert!(query(SHOP, &deep).unwrap_err().message.contains("brackets"));
 }
+
+/// The program xmllint --xpath has the same result.
+#[test]
+fn an_attribute_has_its_normal_value() {
+    let source = "<a b='x\ny&#10;z'/>";
+    assert_eq!(query(source, "string(/a/@b)").unwrap(), "x y\nz");
+    assert_eq!(texts(source, "/a/@b"), ["x y\nz"]);
+}
+
+/// Many nodes with a common result must need neither the memory for each of them, nor more
+/// than linear time. The program xmllint --xpath has the same counts for a shorter text.
+#[test]
+fn a_node_with_many_contexts_counts_once() {
+    let source = format!("<r>{}</r>", "<i>1</i>".repeat(20_000));
+    for (path, expected) in [
+        ("//i/following-sibling::i", "19999"),
+        ("//i/preceding-sibling::i", "19999"),
+        ("//i/following-sibling::i[1]", "19999"),
+        ("//i/preceding-sibling::*[1]", "19999"),
+        ("//*/following::*", "19999"),
+        ("//*/preceding::*", "19999"),
+        ("//i/ancestor::*", "1"),
+        ("//text()/ancestor-or-self::node()", "40002"),
+        ("//node()//node()", "40000"),
+    ] {
+        assert_eq!(
+            query(&source, &format!("count({path})")).unwrap(),
+            expected,
+            "{path}"
+        );
+    }
+}
+
+/// The nodes before a node do not contain its ancestors, so each context can add nodes.
+#[test]
+fn each_direction_joins_the_nodes_of_all_contexts() {
+    let source = "<r><a><b/><c/></a><c/><d><b/><c><b/></c></d></r>";
+    for (path, expected) in [
+        ("//c/preceding::*", "/r/a /r/a/b /r/a/c /r/c /r/d/b"),
+        (
+            "//b/following::*",
+            "/r/a/c /r/c /r/d /r/d/b /r/d/c /r/d/c/b",
+        ),
+        ("//c/ancestor::*", "/r /r/a /r/d"),
+        ("//*/descendant::b", "/r/a/b /r/d/b /r/d/c/b"),
+        (
+            "//b/preceding-sibling::* | //b/following-sibling::*",
+            "/r/a/c /r/d/c",
+        ),
+        ("//*/following-sibling::*", "/r/a/c /r/c /r/d /r/d/c"),
+        ("//*/preceding-sibling::*", "/r/a /r/a/b /r/c /r/d/b"),
+        ("//c/preceding::*[1]", "/r/a/b /r/a/c /r/d/b"),
+        ("//b/following::*[2]", "/r/c /r/d/c/b"),
+    ] {
+        assert_eq!(query(source, path).unwrap(), expected, "{path}");
+    }
+}
+
+#[test]
+fn a_query_has_a_limit() {
+    let source = format!("<r>{}</r>", "<i>1</i>".repeat(20_000));
+    for path in [
+        "//i[count(preceding-sibling::i) mod 2 = 0]",
+        "//i/following-sibling::i[last()]",
+        "//i[contains(/, 'x')]",
+        "//i[following-sibling::i < 0]",
+        "//i < //i",
+    ] {
+        let problem = query(&source, path).unwrap_err();
+        assert!(
+            problem.message.contains("too many nodes"),
+            "{path}: {problem:?}"
+        );
+        assert_eq!(problem.field, Some("query"));
+        assert!(!problem.hint.is_empty());
+    }
+}

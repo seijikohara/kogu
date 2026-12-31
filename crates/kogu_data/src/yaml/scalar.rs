@@ -152,8 +152,26 @@ fn is_other_type(text: &str) -> bool {
         .starts_with(|c: char| c.is_ascii_digit());
     let is_part = |c: char| c.is_ascii_digit() || matches!(c, '-' | ':' | '_' | '.' | '+' | ' ');
     let has_sign = text.contains(['-', ':', '_']);
-    starts_as_number
-        && (has_sign && text.chars().all(is_part) || is_date_time(text) || text.starts_with("0b"))
+    starts_as_number && (has_sign && text.chars().all(is_part) || is_date_time(text))
+        || is_old_number(text)
+}
+
+/// Returns whether only YAML 1.1 reads a text as a number. The version permits underscores
+/// between the digits, a sign before each base, and the base 2.
+fn is_old_number(text: &str) -> bool {
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    digits.starts_with(|c: char| c.is_ascii_digit() || c == '.')
+        && (digits.starts_with("0b") || number(&digits.replace('_', "")).is_some())
+}
+
+/// Returns whether YAML 1.1 reads a number with the base 8, and gets another value than
+/// YAML 1.2. An example is `0644`, a usual form for the permissions of a file.
+pub fn is_old_octal(text: &str) -> bool {
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    // One digit has the same value with both bases.
+    digits.starts_with('0')
+        && digits.trim_start_matches('0').len() > 1
+        && digits.bytes().all(|digit| matches!(digit, b'0'..=b'7'))
 }
 
 /// Returns whether a text starts with a date and a time, such as `2026-12-31T10:00:00Z`.
@@ -295,6 +313,29 @@ mod tests {
         }
         assert!(!is_plain_text("a, b", true));
         assert!(!is_plain_text("a]", true));
+    }
+
+    /// Psych of Ruby 2.6 reads YAML 1.1. It returns numbers for the first texts, except for
+    /// `.5_0`, which is a number in <https://yaml.org/type/float.html>. The others stay texts.
+    #[test]
+    fn a_number_of_an_older_version_needs_quotes() {
+        for text in [
+            "12:30:00",
+            "12:30:00.5",
+            "0x1_F",
+            "-0x1F",
+            "+0x1_F",
+            "0b1_0",
+            "-0b11",
+            "1_0.5e+3",
+            "0_7",
+            ".5_0",
+        ] {
+            assert!(!is_plain_text(text, false), "{text}");
+        }
+        for text in ["_1", "1_a", "a_1", "-a_1", "0x_G", "12:30pm"] {
+            assert!(is_plain_text(text, false), "{text}");
+        }
     }
 
     #[test]

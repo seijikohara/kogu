@@ -30,6 +30,17 @@ pub struct Traits {
     pub aliases: usize,
     /// The number of tags that are not in the core schema.
     pub tags: usize,
+    /// The numbers that YAML 1.1 reads with the base 8.
+    pub octals: Octals,
+}
+
+/// The numbers with a zero at the start, such as `0644`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Octals {
+    /// The number of them.
+    pub count: usize,
+    /// The first one as in the source.
+    pub first: String,
 }
 
 /// Returns the value of a tree.
@@ -140,10 +151,10 @@ impl Resolver<'_> {
         Ok(value)
     }
 
-    fn scalar(&self, item: &Item, value: &str, style: Notation) -> Kind {
+    fn scalar(&mut self, item: &Item, value: &str, style: Notation) -> Kind {
         let tag = item.tag.as_ref().and_then(|tag| tag.core_suffix());
         let is_plain = matches!(style, Notation::Plain | Notation::Missing);
-        match tag {
+        let kind = match tag {
             Some("str") => Kind::text(value),
             Some("null") => Kind::Null,
             Some("int" | "float" | "bool") => scalar::resolve(value),
@@ -151,7 +162,15 @@ impl Resolver<'_> {
             _ if is_plain && item.tag.is_none() => scalar::resolve(value),
             _ if style == Notation::Missing => Kind::Null,
             _ => Kind::text(value),
+        };
+        if matches!(kind, Kind::Number(_)) && scalar::is_old_octal(value) {
+            let octals = &mut self.traits.octals;
+            if octals.count == 0 {
+                value.clone_into(&mut octals.first);
+            }
+            octals.count += 1;
         }
+        kind
     }
 
     fn count_tag(&mut self, item: &Item) {

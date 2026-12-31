@@ -25,6 +25,8 @@ fn item(node: &Node) -> Item {
     let content = match &node.kind {
         Kind::Null => plain("null"),
         Kind::Bool(is_true) => plain(if *is_true { "true" } else { "false" }),
+        // A reader of YAML 1.1 reads a time without a date as a number with the base 60.
+        Kind::Date(time) if !time.contains('-') => text(time),
         Kind::Number(number) | Kind::Date(number) => plain(number),
         Kind::NotFinite(number) => plain(match number {
             NotFinite::Infinity => ".inf",
