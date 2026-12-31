@@ -3,6 +3,7 @@
 mod clock;
 mod cron;
 mod date_time;
+mod number_base;
 mod zone;
 
 use kogu_tool::Tool;
@@ -15,6 +16,7 @@ pub fn tools() -> Vec<Box<dyn Tool>> {
     vec![
         Box::new(date_time::DateTime { clock }),
         Box::new(cron::Cron { clock }),
+        Box::new(number_base::NumberBase),
     ]
 }
 

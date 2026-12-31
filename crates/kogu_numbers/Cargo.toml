@@ -14,6 +14,7 @@ workspace = true
 [dependencies]
 jiff.workspace = true
 kogu_tool.workspace = true
+num-bigint = "0.5.1"
 
 [dev-dependencies]
 kogu_tool = { workspace = true, features = ["testing"] }
