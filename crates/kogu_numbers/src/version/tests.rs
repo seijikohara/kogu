@@ -199,6 +199,106 @@ fn a_range_of_npm_selects_versions() {
     assert_eq!((problem.field, problem.place), (Some("range"), Some(1..7)));
 }
 
+/// The expected results are the output of `satisfies` in the package `semver` 7.8.6 of npm.
+#[test]
+fn a_range_of_npm_can_have_unusual_forms() {
+    let all = "1.2.3 1.2.9 1.3.0 2.0.0 0.2.5 0.3.0 0.0.3 3.1.4";
+    let first = "1.2.3 1.2.9 1.3.0";
+    for (range, expected) in [
+        (">*", ""),
+        ("<*", ""),
+        ("<x", ""),
+        ("1.x >*", ""),
+        (">* || 1.x", first),
+        (">1 <1", ""),
+        ("2.0.0 - 1.0.0", ""),
+        ("2.0.0 - 1.0.0 || 1", first),
+        ("=*", all),
+        (">=*", all),
+        ("^1.0.0 || =*", all),
+        ("^1.0.0 ||", all),
+        ("||", all),
+        ("2.0.0-beta.1 || *", all),
+        ("2.0.0-beta.1 || >=0.0.0", all),
+        ("^*", all),
+        ("* 1.x", first),
+        ("v1", first),
+        ("=v1.2.3", "1.2.3"),
+        ("=1.x", first),
+        ("> v1.2.9", "1.3.0 2.0.0 3.1.4"),
+        ("> =2 <3.1", "2.0.0"),
+        (">= 1.2.9 < 2", "1.2.9 1.3.0"),
+        ("~>1.2", "1.2.3 1.2.9"),
+        ("~ > 1.2", "1.2.3 1.2.9"),
+        ("^ 1.2.9", "1.2.9 1.3.0"),
+        ("^=v1.2.9", "1.2.9 1.3.0"),
+        ("v1.2.9 - v2", "1.2.9 1.3.0 2.0.0"),
+        ("* - 1", "1.2.3 1.2.9 1.3.0 0.2.5 0.3.0 0.0.3"),
+        ("1.2.3+build.1", "1.2.3"),
+        ("1.2.x-rc.1", "1.2.3 1.2.9"),
+        ("1||2", "1.2.3 1.2.9 1.3.0 2.0.0"),
+        ("x.1 - 1.x.3", "1.2.3 1.2.9 1.3.0 0.2.5 0.3.0 0.0.3"),
+    ] {
+        assert_eq!(matches(range, "npm"), expected, "{range}");
+    }
+    let input = Input::new(RANGE)
+        .with("range", ">*")
+        .with("versions", "1.0.0");
+    let report = run(&Version, input).unwrap();
+    assert_eq!(report.fact("Meaning"), Some("No version"));
+}
+
+/// The function `validRange` of npm returns `null` for each range.
+#[test]
+fn a_range_of_npm_has_no_unread_part() {
+    let problem = |range: &str| {
+        let input = Input::new(RANGE)
+            .with("range", range)
+            .with("versions", "0.5.0");
+        let result = run(&Version, input);
+        let problem = result.map(|_| range.to_owned()).unwrap_err();
+        assert_eq!(problem.field, Some("range"), "{range}");
+        assert!(!problem.hint.is_empty(), "{range}");
+        problem
+    };
+    let comma = problem(">=1.2.3, <2");
+    assert_eq!(comma.place, Some(7..8));
+    assert_eq!(
+        comma.hint,
+        "npm separates the conditions with spaces. Cargo uses commas."
+    );
+    for (range, place) in [
+        ("^1.0.0 || foo", 10..13),
+        ("^1.0.0 foo", 7..10),
+        ("foo ^1.0.0", 0..3),
+        ("^1.0.0  ||  1.2.3.4", 12..19),
+        ("1 | 2", 2..3),
+        ("01.2.3", 0..6),
+        ("1.2.3-01", 0..8),
+        ("1.2.3-", 0..6),
+        ("1.2-rc", 0..6),
+        ("1.2.3beta", 0..9),
+        ("1.x.3", 0..5),
+        ("x.1", 0..3),
+        ("==1.2.3", 0..7),
+        ("=>1.2", 0..5),
+        ("^>1", 0..3),
+        ("1 -2", 2..4),
+        ("^", 0..1),
+        (">1 >", 3..4),
+        ("> v 1.2.3", 0..3),
+        ("V1.2.3", 0..6),
+        ("\u{3000}1.0.0 値", 9..12),
+        (">1 - 2", 0..6),
+        ("1 || 1 - 2 - 3", 5..14),
+        ("1 - 2 <3", 0..8),
+        ("99999999999999999999.0.0", 0..24),
+        ("1 ^9007199254740991.0.0", 2..23),
+    ] {
+        assert_eq!(problem(range).place, Some(place), "{range}");
+    }
+}
+
 #[test]
 fn a_range_of_cargo_selects_versions() {
     for (range, expected) in [

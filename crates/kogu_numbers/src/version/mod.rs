@@ -1,6 +1,7 @@
 //! The tool for semantic versions.
 
 mod next;
+mod npm;
 mod parse;
 mod range;
 mod results;

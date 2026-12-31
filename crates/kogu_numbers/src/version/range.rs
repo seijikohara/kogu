@@ -3,12 +3,14 @@
 use kogu_tool::Problem;
 use semver::{Prerelease, Version, VersionReq};
 
+use super::npm;
 use crate::word::Word;
 
 /// A range that selects versions.
 #[derive(Debug)]
 pub(super) enum Range {
-    Npm(nodejs_semver::Range),
+    /// `None` means that no version can be in the range.
+    Npm(Option<nodejs_semver::Range>),
     Cargo(VersionReq),
 }
 
@@ -28,25 +30,21 @@ impl Range {
     ///
     /// Returns a problem if the text is no range.
     pub(super) fn read(source: &str, is_cargo: bool) -> Result<Self, Problem> {
-        let word = Word::trimmed(source);
         if is_cargo {
+            let word = Word::trimmed(source);
             return VersionReq::parse(word.text).map(Self::Cargo).map_err(|_| {
                 word.problem("The text is not a range that Cargo knows.")
                     .hint("Type a range such as 1.2, ~1.2.3, or >=1.2, <2.")
             });
         }
-        nodejs_semver::Range::parse(word.text)
-            .map(Self::Npm)
-            .map_err(|_| {
-                word.problem("The text is not a range that npm knows.")
-                    .hint("Type a range such as ^1.2.3, ~1.2, or 1.x || >=3.")
-            })
+        npm::read(source).map(Self::Npm)
     }
 
     /// Returns the limits of the range as comparisons.
     pub(super) fn meaning(&self) -> Option<String> {
         match self {
-            Self::Npm(range) => Some(range.to_string()),
+            Self::Npm(Some(range)) => Some(range.to_string()),
+            Self::Npm(None) => Some("No version".to_owned()),
             Self::Cargo(_) => None,
         }
     }
@@ -68,8 +66,10 @@ impl Range {
 
     fn contains(&self, version: &Version) -> bool {
         match self {
-            Self::Npm(range) => nodejs_semver::Version::parse(version.to_string())
-                .is_ok_and(|version| range.satisfies(&version)),
+            Self::Npm(range) => range.as_ref().is_some_and(|range| {
+                nodejs_semver::Version::parse(version.to_string())
+                    .is_ok_and(|version| range.satisfies(&version))
+            }),
             Self::Cargo(range) => range.matches(version),
         }
     }
