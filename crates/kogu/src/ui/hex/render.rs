@@ -24,7 +24,7 @@ use kogu_ui::{
     theme::{BODY, CAPTION, tone_color},
 };
 
-use super::{HexView, Side, columns::Columns, files::Trouble, search::Bar, segments::segments};
+use super::{HexView, Side, columns::Columns, search::Bar, segments::segments};
 use crate::actions::{
     BYTES_CONTEXT, Find, FindNext, FindPrevious, GoTo, HEX_CONTEXT, RedoBytes, Save, SaveAs,
     StopTool, UndoBytes, WINDOW_CONTEXT, dispatch,
@@ -274,7 +274,7 @@ impl HexView {
     /// Shows why the file and the view differ, and the possible next steps.
     fn render_trouble(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let trouble = self.trouble.as_ref()?;
-        let problem = trouble.problem();
+        let problem = &trouble.problem;
         let is_changed = self.is_changed();
         let reopen = if is_changed {
             "Discard the changes"
@@ -282,7 +282,7 @@ impl HexView {
             "Open again"
         };
         // A save fails only for changed bytes.
-        let can_reopen = is_changed || matches!(trouble, Trouble::Outdated(_));
+        let can_reopen = is_changed || trouble.is_outdated;
         let text = format!("{} {}", problem.message, problem.hint);
         let bar = h_flex()
             .id("hex-trouble")
@@ -305,7 +305,7 @@ impl HexView {
                     .text_color(tone_color(Tone::Bad, cx)),
             )
             .child(div().flex_1().min_w(px(200.)).child(text.trim().to_owned()))
-            .children(is_changed.then(|| {
+            .children((is_changed && trouble.can_save_as).then(|| {
                 Button::new("trouble-save-as")
                     .outline()
                     .small()

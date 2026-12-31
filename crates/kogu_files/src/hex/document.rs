@@ -185,7 +185,8 @@ impl Document {
 
     /// Returns whether the app can still read the bytes from the start of the document.
     /// Without a clone, the size and the time of the last change must be the same.
-    pub(super) fn has_old_content(&self) -> bool {
+    /// Otherwise [`Document::save`] and [`Document::save_as`] fail.
+    pub fn has_old_content(&self) -> bool {
         // The open file keeps its content if a program removes, moves, or replaces it.
         let has_same_time =
             |metadata: Metadata| Stamp::new(&metadata).has_same_time(&self.stamp.get());

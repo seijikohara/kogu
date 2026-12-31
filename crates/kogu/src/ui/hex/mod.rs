@@ -269,7 +269,7 @@ impl HexView {
 
     /// Returns the reason why the editor cannot save or show the file.
     pub fn problem(&self) -> Option<&Problem> {
-        self.trouble.as_ref().map(Trouble::problem)
+        self.trouble.as_ref().map(|trouble| &trouble.problem)
     }
 
     /// Returns the numbers and the character at the position.

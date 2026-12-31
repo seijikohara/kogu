@@ -452,6 +452,12 @@ fn the_editor_notices_a_change_of_another_program(cx: &mut TestAppContext) {
         hex.update(cx, |hex, cx| hex.check_file(window, cx));
     });
     assert!(desk.has("hex-trouble") && !desk.has("trouble-save-as"));
+    // The check also fails for a file that the app cannot read again.
+    let message = desk.view(|view| view.problem().map(|problem| problem.message.clone()));
+    assert_eq!(
+        message.as_deref(),
+        Some("Kogu cannot confirm that data.bin still has the opened content.")
+    );
     desk.click("trouble-reopen");
     assert_eq!(desk.bytes(), b"third one");
 }

@@ -12,17 +12,27 @@ use crate::ui::dialogs;
 
 /// Why the editor cannot save or show the file.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum Trouble {
-    /// A save failed.
-    Save(Problem),
-    /// Another program changed the file.
-    Outdated(Problem),
+pub(super) struct Trouble {
+    pub problem: Problem,
+    /// Whether the file can have another content than the editor. Otherwise a save failed.
+    pub is_outdated: bool,
+    /// Whether the editor still has all bytes for a file with another name.
+    pub can_save_as: bool,
 }
 
 impl Trouble {
-    pub fn problem(&self) -> &Problem {
-        match self {
-            Self::Save(problem) | Self::Outdated(problem) => problem,
+    fn outdated(name: &str, is_changed: bool, can_save_as: bool) -> Self {
+        let hint = match (is_changed, can_save_as) {
+            (false, _) => "Open the file again to see its present content.",
+            (true, true) => "Save your changes with another name, or discard them.",
+            (true, false) => "Open the file again, and repeat your changes.",
+        };
+        // The check fails for a changed file, and for a file that the app cannot compare.
+        let message = format!("Kogu cannot confirm that {name} still has the opened content.");
+        Self {
+            problem: Problem::new(message).hint(hint),
+            is_outdated: true,
+            can_save_as,
         }
     }
 }
@@ -217,32 +227,39 @@ impl HexView {
             Err(problem) if problem.is_canceled() => {
                 self.say("The save stopped. The file has its old content.", cx);
             }
-            Err(problem) => self.trouble = Some(Trouble::Save(problem)),
+            Err(problem) => {
+                let file = self.file.as_ref();
+                let can_save_as = file.is_some_and(|it| lock(&it.document).has_old_content());
+                self.trouble = Some(Trouble {
+                    problem,
+                    is_outdated: false,
+                    can_save_as,
+                });
+            }
         }
     }
 
-    /// Looks for a change of another program.
+    /// Checks whether the file still has the content that the editor knows.
     pub fn check_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(file) = self.file.as_ref().filter(|_| !self.is_busy()) else {
             return;
         };
         let (document, name) = (Arc::clone(&file.document), file.name());
         let expected = Arc::clone(&document);
-        let check = crate::work::perform(move || lock(&document).is_outdated(), cx);
+        let check = move || {
+            let document = lock(&document);
+            (document.is_outdated(), document.has_old_content())
+        };
+        let check = crate::work::perform(check, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let is_outdated = check.await.unwrap_or(false);
+            let (is_outdated, can_save_as) = check.await.unwrap_or((false, true));
             // The window can be closed.
             let _ = this.update(cx, |this, cx| {
                 let file = this.file.as_ref();
                 let is_same = file.is_some_and(|file| Arc::ptr_eq(&file.document, &expected));
                 if is_outdated && is_same && this.trouble.is_none() {
-                    let hint = if this.is_changed() {
-                        "Save your changes with another name, or discard them."
-                    } else {
-                        "Open the file again to see its new content."
-                    };
-                    let problem = Problem::new(format!("Another program changed {name}."));
-                    this.trouble = Some(Trouble::Outdated(problem.hint(hint)));
+                    let is_changed = this.is_changed();
+                    this.trouble = Some(Trouble::outdated(&name, is_changed, can_save_as));
                     cx.notify();
                 }
             });
@@ -278,6 +295,27 @@ impl HexView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hint_for_a_new_state_contains_only_possible_steps() {
+        let hint = |is_changed, can_save_as| {
+            let trouble = Trouble::outdated("data.bin", is_changed, can_save_as);
+            assert_eq!(trouble.can_save_as, can_save_as);
+            trouble.problem.hint
+        };
+        let another_name = "Save your changes with another name, or discard them.";
+        assert_eq!(hint(true, true), another_name);
+        assert_eq!(
+            hint(true, false),
+            "Open the file again, and repeat your changes."
+        );
+        for can_save_as in [true, false] {
+            assert_eq!(
+                hint(false, can_save_as),
+                "Open the file again to see its present content."
+            );
+        }
+    }
 
     #[test]
     fn the_other_names_have_a_sentence() {
