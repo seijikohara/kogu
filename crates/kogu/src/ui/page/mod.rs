@@ -1,0 +1,438 @@
+//! The page of a tool: its fields and its result.
+
+mod defaults;
+mod render;
+pub mod trash;
+
+use std::sync::Arc;
+
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, EventEmitter, Pixels, SharedString, Subscription,
+    Window, component::resizable::ResizableState,
+};
+use kogu_form::{Arrangement, Form, FormEvent, Inputs, Options};
+use kogu_report::{ReportEvent, ReportView};
+use kogu_tool::{Choice, Clipping, Field, Input, Kind, Problem, Tool, Trigger, Value, place};
+use kogu_ui::notices;
+
+use self::{defaults::Defaults, trash::Removal};
+use super::session::SessionView;
+use crate::{
+    runner::{Finished, Runner},
+    settings::Settings,
+};
+
+/// The number of the steps in which the values and the fields of a tool can depend on
+/// each other.
+const FIELD_STEPS: usize = 4;
+
+/// What the user wants to do outside the page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PageEvent {
+    /// Use a value of the result in another tool.
+    Use(Clipping),
+}
+
+/// What the page shows in the place of the result.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Outcome {
+    /// The tool did not run for the present values yet.
+    Nothing,
+    /// The result for an input.
+    Report(Input),
+    Problem(Problem),
+    /// The user stopped the tool.
+    Stopped,
+}
+
+/// What the values mean for the tool. The page draws often, and a copy of a long text is
+/// slow, so the page does not ask the form in each frame.
+#[derive(Clone, Copy)]
+struct State {
+    mode: &'static str,
+    trigger: Trigger,
+    /// Whether each required field has a value.
+    is_complete: bool,
+    has_example: bool,
+    large_fields: usize,
+}
+
+/// The page of a tool. It keeps the values and the result while another page is visible.
+pub struct Page {
+    tool: Arc<dyn Tool>,
+    form: Entity<Form>,
+    options: Entity<Options>,
+    inputs: Entity<Inputs>,
+    report: Entity<ReportView>,
+    session: Entity<SessionView>,
+    runner: Entity<Runner>,
+    state: State,
+    defaults: Defaults,
+    outcome: Outcome,
+    /// The text of the button that shows the place of a problem.
+    problem_place: Option<SharedString>,
+    removal: Option<Removal>,
+    /// The width of the page in the previous frame.
+    width: Option<Pixels>,
+    /// The places of the borders between the fields and the result.
+    columns: Entity<ResizableState>,
+    rows: Entity<ResizableState>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<PageEvent> for Page {}
+
+impl State {
+    /// Returns whether a change of a value runs the tool.
+    fn runs_alone(self) -> bool {
+        matches!(self.trigger, Trigger::Live | Trigger::Again { .. })
+    }
+}
+
+impl Page {
+    pub fn new(tool: Arc<dyn Tool>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let form = cx.new(|cx| Form::new(window, cx));
+        let report = cx.new(|cx| ReportView::new(window, cx));
+        let runner = cx.new(|_| Runner::new(tool.clone()));
+        let subscriptions = vec![
+            cx.subscribe_in(&form, window, Self::handle_form),
+            cx.subscribe_in(&report, window, Self::handle_report),
+            cx.subscribe_in(&runner, window, Self::handle_result),
+            cx.observe(&runner, |_, _, cx| cx.notify()),
+            cx.observe_global_in::<Settings>(window, Self::apply_wrap),
+        ];
+        let first = Input::new(tool.first_mode());
+        let mut page = Self {
+            options: cx.new(|cx| Options::new(form.clone(), cx)),
+            inputs: cx.new(|cx| Inputs::new(form.clone(), cx)),
+            session: cx.new(|cx| SessionView::new(tool.clone(), form.clone(), cx)),
+            state: State {
+                mode: first.mode(),
+                trigger: tool.trigger(&first),
+                is_complete: false,
+                has_example: false,
+                large_fields: 0,
+            },
+            defaults: Defaults::default(),
+            tool,
+            form,
+            report,
+            runner,
+            outcome: Outcome::Nothing,
+            problem_place: None,
+            removal: None,
+            width: None,
+            columns: cx.new(|_| ResizableState::default()),
+            rows: cx.new(|_| ResizableState::default()),
+            _subscriptions: subscriptions,
+        };
+        page.apply_wrap(window, cx);
+        page.load(first, window, cx);
+        page
+    }
+
+    pub fn tool(&self) -> &Arc<dyn Tool> {
+        &self.tool
+    }
+
+    pub fn form(&self) -> &Entity<Form> {
+        &self.form
+    }
+
+    pub fn report(&self) -> &Entity<ReportView> {
+        &self.report
+    }
+
+    pub fn runner(&self) -> &Entity<Runner> {
+        &self.runner
+    }
+
+    pub fn outcome(&self) -> &Outcome {
+        &self.outcome
+    }
+
+    /// Returns the mode and the present values.
+    pub fn input(&self, cx: &App) -> Input {
+        self.form.read(cx).input(cx)
+    }
+
+    /// Returns the identifier of the mode.
+    pub fn mode(&self) -> &'static str {
+        self.state.mode
+    }
+
+    /// Returns when the tool runs for the present values.
+    pub fn trigger(&self) -> Trigger {
+        self.state.trigger
+    }
+
+    /// Returns whether the tool has an example for the mode.
+    pub fn has_example(&self) -> bool {
+        self.state.has_example
+    }
+
+    /// Returns whether the page shows that the tool runs, so the user can stop it.
+    pub fn is_slow(&self, cx: &App) -> bool {
+        self.removal.is_some() || self.runner.read(cx).is_slow()
+    }
+
+    /// Replaces all values, and runs the tool if it needs no click.
+    pub fn load(&mut self, input: Input, window: &mut Window, cx: &mut Context<Self>) {
+        self.defaults = Defaults::default();
+        self.replace(input, window, cx);
+    }
+
+    fn replace(&mut self, input: Input, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.show_fields(input, window, cx);
+        self.form
+            .update(cx, |form, cx| form.show_problem(None, window, cx));
+        if self.state.runs_alone() && self.state.is_complete {
+            self.runner
+                .update(cx, |runner, cx| runner.run_now(input, cx));
+        } else {
+            self.forget_result(cx);
+        }
+        cx.notify();
+    }
+
+    /// Selects a mode. The texts, the files, and the choices of the user stay. The other
+    /// fields get the defaults of the mode.
+    pub fn set_mode(&mut self, mode: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.mode != mode {
+            let mut input = self.input(cx);
+            input.set_mode(mode);
+            self.defaults.change_mode();
+            self.replace(input, window, cx);
+        }
+    }
+
+    /// Selects the next or the previous mode.
+    pub fn step_mode(&mut self, is_next: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let modes = self.tool.modes();
+        let selected = |mode: &Choice| mode.id == self.state.mode;
+        let Some(position) = modes.iter().position(selected) else {
+            return;
+        };
+        let step = if is_next { 1 } else { modes.len() - 1 };
+        self.set_mode(modes[(position + step) % modes.len()].id, window, cx);
+    }
+
+    /// Replaces all values with the example of the mode.
+    pub fn load_example(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(input) = self.tool.example(self.state.mode) {
+            self.load(input, window, cx);
+        }
+    }
+
+    /// Replaces all values with the defaults of the mode.
+    pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.load(Input::new(self.state.mode), window, cx);
+        self.focus(window, cx);
+    }
+
+    /// Runs the tool now. If a required field is empty, the page asks for its value.
+    pub fn run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.state.trigger, Trigger::Session { .. }) {
+            return;
+        }
+        let input = self.input(cx);
+        let form = self.form.read(cx);
+        if let Some(field) = input.first_missing(form.fields()) {
+            let id = field.id;
+            let problem = Problem::new(format!("{} has no value.", field.label)).in_field(id);
+            self.form.update(cx, |form, cx| {
+                form.show_problem(Some(&problem), window, cx);
+                form.go_to(id, None, window, cx);
+            });
+            return;
+        }
+        self.runner
+            .update(cx, |runner, cx| runner.run_now(input, cx));
+    }
+
+    /// Stops the tool, or the check before files move to the Trash.
+    pub fn stop(&mut self, cx: &mut Context<Self>) {
+        if let Some(removal) = &self.removal {
+            removal.cancel();
+        } else if self.runner.update(cx, |runner, cx| runner.cancel(cx)) {
+            self.forget_result(cx);
+            self.outcome = Outcome::Stopped;
+            cx.notify();
+        }
+    }
+
+    /// Copies the first value of the result.
+    pub fn copy_result(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let has_text = self
+            .report
+            .update(cx, |report, cx| report.copy_first(window, cx));
+        if !has_text {
+            notices::inform("The result has no text", "", window, cx);
+        }
+    }
+
+    /// Moves the keyboard focus to the first field for a text.
+    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.form
+            .update(cx, |form, cx| form.focus_first(window, cx));
+    }
+
+    /// Shows the fields for the values, and returns the values with all defaults.
+    fn show_fields(
+        &mut self,
+        mut input: Input,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Input {
+        let mut fields = self.tool.fields(&input);
+        for _ in 0..FIELD_STEPS {
+            self.defaults.renew(&fields, &mut input);
+            input.complete(&fields);
+            // A default can add a field.
+            let next = self.tool.fields(&input);
+            if next == fields {
+                break;
+            }
+            fields = next;
+        }
+        self.defaults.remember(&fields, &input);
+        self.state = State {
+            mode: input.mode(),
+            trigger: self.tool.trigger(&input),
+            is_complete: input.first_missing(&fields).is_none(),
+            has_example: self.tool.example(input.mode()).is_some(),
+            large_fields: large_fields(&fields),
+        };
+        let arrangement = if self.state.large_fields > 1 {
+            Arrangement::Row
+        } else {
+            Arrangement::Column
+        };
+        self.inputs
+            .update(cx, |inputs, cx| inputs.set_arrangement(arrangement, cx));
+        self.form.update(cx, |form, cx| {
+            form.show(fields, input.clone(), window, cx);
+        });
+        input
+    }
+
+    fn forget_result(&mut self, cx: &mut Context<Self>) {
+        self.runner.update(cx, Runner::cancel);
+        self.report.update(cx, ReportView::clear);
+        self.outcome = Outcome::Nothing;
+    }
+
+    fn handle_form(
+        &mut self,
+        _: &Entity<Form>,
+        event: &FormEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            FormEvent::Submit => self.run(window, cx),
+            FormEvent::Changed => {
+                let input = self.input(cx);
+                let input = self.show_fields(input, window, cx);
+                // The result of the last click stays.
+                if self.state.runs_alone() {
+                    if self.state.is_complete {
+                        self.runner
+                            .update(cx, |runner, cx| runner.run_later(input, cx));
+                    } else {
+                        self.form
+                            .update(cx, |form, cx| form.show_problem(None, window, cx));
+                        self.forget_result(cx);
+                    }
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    fn handle_result(
+        &mut self,
+        _: &Entity<Runner>,
+        event: &Finished,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let problem = match &event.result {
+            Ok(report) => {
+                let report = report.clone();
+                self.report
+                    .update(cx, |view, cx| view.show(report, window, cx));
+                self.outcome = Outcome::Report(event.input.clone());
+                None
+            }
+            Err(problem) => {
+                self.report.update(cx, ReportView::clear);
+                self.outcome = if problem.is_canceled() {
+                    Outcome::Stopped
+                } else {
+                    Outcome::Problem(problem.clone())
+                };
+                (!problem.is_canceled()).then_some(problem)
+            }
+        };
+        self.form
+            .update(cx, |form, cx| form.show_problem(problem, window, cx));
+        self.problem_place = problem
+            .filter(|problem| self.form.read(cx).shows(problem))
+            .and_then(|problem| place_label(problem, self.form.read(cx).fields(), &event.input))
+            .map(SharedString::from);
+        cx.notify();
+    }
+
+    fn handle_report(
+        &mut self,
+        _: &Entity<ReportView>,
+        event: &ReportEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ReportEvent::Use(clipping) => cx.emit(PageEvent::Use(clipping.clone())),
+            ReportEvent::Trash(paths) => self.ask_to_remove(paths.clone(), window, cx),
+        }
+    }
+
+    fn apply_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_on = Settings::get(cx).wraps_lines;
+        self.form
+            .update(cx, |form, cx| form.set_wrap(is_on, window, cx));
+        self.report
+            .update(cx, |report, cx| report.set_wrap(is_on, window, cx));
+    }
+}
+
+/// Returns the text of the button that shows the place of a problem.
+fn place_label(problem: &Problem, fields: &[Field], input: &Input) -> Option<String> {
+    let field = fields
+        .iter()
+        .find(|field| Some(field.id) == problem.field)?;
+    let has_lines = matches!(field.kind, Kind::Text { .. } | Kind::Content { .. });
+    // The form does not show the lines of a file.
+    let text = match input.value(field.id) {
+        Some(Value::Text(text)) if has_lines => Some(text),
+        _ => None,
+    };
+    Some(match (text, &problem.place) {
+        (Some(text), Some(place)) if text.is_char_boundary(place.start) => {
+            let (line, column) = place::line_and_column(text, place.start);
+            format!("Go to line {line}, column {column}")
+        }
+        _ => format!("Go to {}", field.label),
+    })
+}
+
+/// Returns the number of the fields that need a large area.
+fn large_fields(fields: &[Field]) -> usize {
+    let is_large = |field: &&Field| {
+        matches!(
+            field.kind,
+            Kind::Text { .. } | Kind::Content { .. } | Kind::Paths { .. }
+        )
+    };
+    fields.iter().filter(is_large).count()
+}
