@@ -1,15 +1,19 @@
 //! The editors for long texts, and the file in the place of a text.
 
-use std::fs;
+use std::{
+    fs,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::{
-    App, ClipboardItem, Entity, EntityInputHandler as _, TestAppContext, Window,
+    App, AppContext as _, ClipboardItem, Entity, EntityInputHandler as _, TestAppContext, Window,
     component::{WindowExt as _, input::EditorState},
     px,
     test::TestWindowExt as _,
 };
 use kogu_form::{Arrangement, FormEvent};
 use kogu_tool::{Choice, Field, Input, Language, Value};
+use kogu_ui::long_lines::SEARCH_LINE_LIMIT;
 
 use super::Desk;
 
@@ -256,6 +260,75 @@ fn a_long_text_has_no_colors(cx: &mut TestAppContext) {
     assert_eq!(language(&mut desk), "text");
     desk.press("cmd-z");
     assert_eq!(language(&mut desk), "json");
+}
+
+/// Returns whether the search of the editor is open.
+fn is_searching(desk: &mut Desk<'_>, id: &str) -> bool {
+    desk.focus(id);
+    desk.act(|window, cx| editor(window, cx).read(cx).search_session().open)
+}
+
+fn paste(desk: &mut Desk<'_>, text: String) {
+    desk.cx.write_to_clipboard(ClipboardItem::new_string(text));
+    desk.press("cmd-a cmd-v");
+}
+
+#[gpui_kit::test]
+fn a_text_with_a_long_line_has_no_search(cx: &mut TestAppContext) {
+    let long = "a\"".repeat(SEARCH_LINE_LIMIT);
+    let mut desk = Desk::with_input(fields, Input::default().with("data", &*long), cx);
+    desk.focus("data");
+    desk.press("cmd-f");
+    assert_eq!(desk.notices(), 1, "the form explains the reason");
+    assert!(!is_searching(&mut desk, "data"));
+
+    // The search returns with short lines, also after a change by the page.
+    paste(&mut desk, "[1]".to_owned());
+    desk.press("cmd-f");
+    assert_eq!(desk.notices(), 0);
+    assert!(is_searching(&mut desk, "data"));
+    desk.show(Input::default().with("data", &*long));
+    assert!(!is_searching(&mut desk, "data"), "the open search closes");
+    desk.show(Input::default().with("data", "[1]"));
+    desk.focus("data");
+    desk.press("cmd-f");
+    assert!(is_searching(&mut desk, "data"));
+}
+
+#[gpui_kit::test]
+fn typing_in_a_line_changes_the_search(cx: &mut TestAppContext) {
+    let line = "a".repeat(SEARCH_LINE_LIMIT);
+    let mut desk = Desk::with_input(fields, Input::default().with("data", line), cx);
+    desk.focus("data");
+    desk.write("b");
+    desk.press("cmd-f");
+    assert_eq!(desk.notices(), 1);
+    desk.press("backspace cmd-f");
+    assert_eq!(desk.notices(), 0);
+    assert!(is_searching(&mut desk, "data"));
+}
+
+#[gpui_kit::test]
+fn typing_in_a_huge_text_is_fast(cx: &mut TestAppContext) {
+    /// The limit for the change, the check of the lines, and the update of the page.
+    const FAST: Duration = Duration::from_millis(50);
+    let line = "a line with a normal length for a text\n";
+    let text = line.repeat(10_000_000 / line.len());
+    let mut desk = Desk::with_input(fields, Input::default().with("data", text), cx);
+    desk.focus("data");
+    let window = desk.window;
+    // Other tests can use the processor at the same time.
+    let times = (0..5).map(|_| {
+        let start = Instant::now();
+        let typing = |_, window: &mut Window, cx: &mut App| window.input("x", cx);
+        desk.cx.update_window(window, typing).unwrap();
+        desk.cx.run_until_parked();
+        start.elapsed()
+    });
+    let time = times.min().unwrap();
+    println!("A key needed {time:?}");
+    assert!(time < FAST, "{time:?}");
+    assert!(desk.text("data").starts_with("xxxxxa line"));
 }
 
 #[gpui_kit::test]

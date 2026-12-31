@@ -10,13 +10,17 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Disableable as _, RopeExt as _,
         highlighter::{Diagnostic, DiagnosticSeverity},
-        input::{Editor, EditorState, IndentInline, InputEvent, OutdentInline},
+        input::{Editor, EditorState, IndentInline, InputEvent, OutdentInline, Search},
     },
     div,
     prelude::FluentBuilder as _,
 };
 use kogu_tool::{Field, Input, Kind, Language, Value, format};
-use kogu_ui::{notices, theme::BODY};
+use kogu_ui::{
+    long_lines::{SEARCH_LINE_LIMIT, has_long_line},
+    notices,
+    theme::BODY,
+};
 
 use crate::{
     Form,
@@ -34,6 +38,8 @@ pub(crate) struct TextControl {
     pub state: Entity<EditorState>,
     language: Language,
     is_colored: bool,
+    /// Whether a line is too long for the search of the editor.
+    has_long_line: bool,
     /// The selection that the window shows now.
     selection: Range<usize>,
     /// Reads a dropped file. A newer file or a change of the text cancels the task.
@@ -64,6 +70,21 @@ impl TextControl {
         self.state.update(cx, |state, cx| {
             state.replace_all(text, window, cx);
         });
+        self.limit_search(cx);
+    }
+
+    /// Closes the search for a text with a long line, and allows it for all other texts.
+    fn limit_search(&mut self, cx: &mut App) {
+        let has_long_line = has_long_line(self.state.read(cx).text());
+        if self.has_long_line != has_long_line {
+            self.has_long_line = has_long_line;
+            self.state.update(cx, |state, cx| {
+                if has_long_line {
+                    state.close_search(cx);
+                }
+                state.set_searchable(!has_long_line, cx);
+            });
+        }
     }
 
     /// Selects the colors for a text with a length in bytes.
@@ -144,15 +165,18 @@ impl Form {
             // The editor has no event for a new selection.
             cx.observe(&state, move |form, _, cx| form.follow_selection(id, cx)),
         ];
-        TextControl {
+        let mut control = TextControl {
             state,
             language,
             is_colored,
+            has_long_line: false,
             selection: 0..0,
             reading: None,
             file_focus: cx.focus_handle().tab_stop(true),
             _subscriptions: subscriptions,
-        }
+        };
+        control.limit_search(cx);
+        control
     }
 
     pub(crate) fn renew_text(
@@ -221,6 +245,7 @@ impl Form {
         };
         let text = control.state.read(cx).text().clone();
         control.set_colors(text.len(), cx);
+        control.limit_search(cx);
         // The page replaced the text, or the change has no effect.
         if text == *self.input.text(id) {
             return;
@@ -326,6 +351,11 @@ impl Form {
                     window.focus_prev(cx);
                     cx.stop_propagation();
                 })
+                .when(control.has_long_line, |this| {
+                    this.on_action(|_: &Search, window: &mut Window, cx: &mut App| {
+                        notices::inform(no_search(), "", window, cx);
+                    })
+                })
                 .child(
                     Editor::new(&control.state)
                         .flex_1()
@@ -351,6 +381,12 @@ impl Form {
             .child(drop_target(id, cx))
             .into_any_element()
     }
+}
+
+/// Explains why ⌘F does nothing.
+fn no_search() -> String {
+    let limit = format::count(SEARCH_LINE_LIMIT, "character");
+    format!("The search is not available for a text with a line of more than {limit}.")
 }
 
 /// Returns the name that the editor knows for a language.

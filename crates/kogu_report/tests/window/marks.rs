@@ -5,6 +5,7 @@ use std::ops::Range;
 use gpui_kit::{Pixels, Point, TestAppContext, point, px, test::TestEventExt as _};
 use kogu_report::ReportEvent;
 use kogu_tool::{Clipping, Mark, Marks, Report};
+use kogu_ui::long_lines::SEARCH_LINE_LIMIT;
 
 use crate::Desk;
 
@@ -36,6 +37,22 @@ fn dates() -> Report {
         mark(16..20, 1, "Group 1: year"),
     ];
     report(CONTENT, marks)
+}
+
+#[gpui_kit::test]
+fn the_search_in_a_long_line_with_marks_is_in_the_background(cx: &mut TestAppContext) {
+    let content = "a\"".repeat(SEARCH_LINE_LIMIT);
+    let mut desk = Desk::with(report(&content, vec![mark(0..1, 0, "Match 1")]), cx);
+    desk.editor();
+    desk.press("cmd-f");
+    desk.write("\"");
+    assert!(desk.has_text("1 of 50,000"));
+    // The text and the marks change together.
+    desk.show(dates());
+    let editor = desk.editor();
+    desk.press("cmd-f");
+    let is_open = desk.cx.update(|cx| editor.read(cx).search_session().open);
+    assert!(is_open);
 }
 
 /// Returns the middle of a character in the first line.
