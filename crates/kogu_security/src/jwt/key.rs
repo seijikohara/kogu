@@ -1,10 +1,12 @@
 //! Reads the key for a signature.
 
-use kogu_tool::Problem;
+use std::fmt;
+
+use kogu_tool::{Problem, format};
 use serde_json::{Map, Value};
 use x509_parser::prelude::{FromDer as _, X509Certificate};
 
-use super::{BASE64, BASE64_URL, DETECT};
+use super::{BASE64, BASE64_URL, DETECT, public};
 use crate::{
     bytes,
     keys::{Curve, PrivateKey, PublicKey, RsaNumbers},
@@ -12,11 +14,23 @@ use crate::{
 };
 
 /// A key, or a secret that the sender and the receiver share.
-#[derive(Debug)]
 pub enum Key {
     Secret(Vec<u8>),
     Public(PublicKey),
     Private(PrivateKey),
+}
+
+/// The output contains only the length of a secret, and the type of a key.
+impl fmt::Debug for Key {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Secret(secret) => {
+                write!(formatter, "Secret({})", format::count(secret.len(), "byte"))
+            }
+            Self::Public(key) => write!(formatter, "Public({})", key.kind()),
+            Self::Private(key) => write!(formatter, "Private({})", key.public().kind()),
+        }
+    }
 }
 
 impl Key {
@@ -59,22 +73,45 @@ impl From<Key> for Found {
     }
 }
 
-/// Reads one or more keys. The form applies only to a secret text, so a public key never
-/// becomes the secret of an HMAC.
+/// Reads one or more keys. The form applies only to a secret text. A public key never
+/// becomes the secret of an HMAC, even without a frame of PEM or as Base64.
 ///
 /// # Errors
 ///
 /// Returns a problem if the text is a key that the tool cannot use.
 pub fn read(text: &str, form: &str) -> Result<Vec<Found>, Problem> {
-    let trimmed = text.trim();
-    let result = if pem::start(trimmed).is_some() || trimmed.starts_with("-----BEGIN") {
-        from_pem(trimmed)
-    } else if let Some(keys) = json_web_keys(trimmed) {
-        from_json(&keys)
-    } else {
-        from_secret(text, form)
-    };
+    let decoded = [bytes::from_base64(text), bytes::from_base64url(text)];
+    let mut decoded = decoded.iter().flatten();
+    let result = from_key_text(text)
+        .or_else(|| decoded.find_map(|content| from_key_bytes(content)))
+        .unwrap_or_else(|| from_secret(text, form));
     result.map_err(|problem| problem.in_field("key"))
+}
+
+/// Reads a text with a certain form of a key. `None` means that the text can be a secret.
+fn from_key_text(text: &str) -> Option<Result<Vec<Found>, Problem>> {
+    let text = text.trim_start_matches('\u{feff}').trim();
+    if pem::start(text).is_some() || text.starts_with("-----BEGIN") {
+        return Some(from_pem(text));
+    }
+    if let Some(keys) = json_web_keys(text) {
+        return Some(from_json(&keys));
+    }
+    let keys = public::from_lines(text);
+    (!keys.is_empty()).then(|| keys.into_iter().map(from_public).collect())
+}
+
+/// Reads the decoded form of a Base64 text. `None` means that the bytes can be a secret.
+fn from_key_bytes(content: &[u8]) -> Option<Result<Vec<Found>, Problem>> {
+    if let Some(key) = public::from_bytes(content) {
+        return Some(from_public(key).map(|key| vec![key]));
+    }
+    from_key_text(std::str::from_utf8(content).ok()?)
+}
+
+fn from_public(key: public::Found) -> Result<Found, Problem> {
+    let key = key.ok_or_else(unsupported)?;
+    Ok(Key::Public(key).into())
 }
 
 fn from_secret(text: &str, form: &str) -> Result<Vec<Found>, Problem> {
@@ -144,13 +181,19 @@ fn unsupported() -> Problem {
     )
 }
 
-/// Returns the objects of a JSON Web Key or of a key set. `None` means that the text is
-/// something else.
+/// Returns the objects of a JSON Web Key, of a key set, or of a list of keys. `None` means
+/// that the text is something else.
 fn json_web_keys(text: &str) -> Option<Vec<Value>> {
-    if !text.starts_with('{') {
+    if !text.starts_with(['{', '[']) {
         return None;
     }
     let value: Value = serde_json::from_str(text).ok()?;
+    if let Value::Array(keys) = value {
+        return keys
+            .iter()
+            .any(|key| key.get("kty").is_some())
+            .then_some(keys);
+    }
     if let Some(keys) = value.get("keys") {
         return Some(keys.as_array().cloned().unwrap_or_default());
     }

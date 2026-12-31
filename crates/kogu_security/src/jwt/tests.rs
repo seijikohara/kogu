@@ -1,7 +1,8 @@
 use kogu_tool::{Clip, Confidence, Input, Part, Report, Text, Tone, Tool, testing};
 use serde_json::Value;
 
-use super::*;
+use super::{key::Key, *};
+use crate::pem;
 
 /// 1 January 2026, 00:00:00 UTC. `date -u -r 1767225600` prints the date.
 const NOW: i64 = 1_767_225_600;
@@ -439,4 +440,161 @@ fn the_examples_are_valid() {
     assert_eq!(notes(&report), [(Tone::Good, "The signature is valid.")]);
     let report = testing::run(&Jwt, Jwt.example(CREATE).unwrap()).unwrap();
     assert_eq!(notes(&report), []);
+}
+
+// `openssl` and `ssh-keygen` wrote the public keys of the private keys for the tests.
+const RSA_PRIVATE: &str = include_str!("../../testdata/rsa-private.pem");
+const RSA_PUBLIC: &str = include_str!("../../testdata/rsa-public.pem");
+const RSA_PUBLIC_PKCS1: &str = include_str!("../../testdata/rsa-public-pkcs1.pem");
+const RSA_SSH: &str = include_str!("../../testdata/rsa-public.ssh");
+/// Keys of the types ECDSA and Ed25519, and the same keys on a security key.
+const SSH_KEYS: &str = include_str!("../../testdata/public-keys.ssh");
+const SECP256K1: &str = include_str!("../../testdata/secp256k1-public.pem");
+
+/// Returns the lines of a PEM text without the first one and the last one.
+fn body(pem: &str) -> String {
+    let lines: Vec<_> = pem.lines().collect();
+    lines[1..lines.len() - 1].join("\n")
+}
+
+/// Returns a token with the signature HS256 for a secret. Another test compares the HMAC
+/// with Python.
+fn signed_with(secret: &[u8]) -> String {
+    let start = "eyJhbGciOiJIUzI1NiJ9.eyJhIjoxfQ";
+    let signature = crate::keys::hmac(crate::keys::Hash::Sha256, secret, start.as_bytes());
+    let signature = data_encoding::BASE64URL_NOPAD.encode(&signature);
+    format!("{start}.{signature}")
+}
+
+#[test]
+fn a_public_key_without_a_frame_is_never_a_secret() {
+    let certificate = include_str!("../../testdata/certificates/root.pem");
+    let url = |text: &str| {
+        text.replace('+', "-")
+            .replace('/', "_")
+            .replace(['\n', '='], "")
+    };
+    let jwk = rfc_examples()[1].1.clone();
+    let jwk = format!(r#"{{"kty":"RSA","n":{},"e":{}}}"#, jwk["n"], jwk["e"]);
+    let mut keys = vec![
+        format!("restrict {RSA_SSH}"),
+        format!("\u{feff}{jwk}"),
+        format!("[{jwk}]"),
+        data_encoding::BASE64.encode(RSA_PUBLIC.as_bytes()),
+        data_encoding::BASE64.encode(RSA_SSH.as_bytes()),
+        RSA_SSH.split(' ').nth(1).unwrap().to_owned(),
+    ];
+    for pem in [RSA_PUBLIC, RSA_PUBLIC_PKCS1, certificate, SECP256K1] {
+        keys.extend([body(pem), body(pem).replace('\n', ""), url(&body(pem))]);
+        keys.push(body(pem).replace('\n', "\r\n"));
+    }
+    keys.push(RSA_SSH.to_owned());
+    keys.extend(SSH_KEYS.lines().map(str::to_owned));
+    for key in &keys {
+        let texts = [key.as_bytes(), key.trim_end().as_bytes()].map(<[u8]>::to_vec);
+        let decoded = [
+            crate::bytes::from_base64(key),
+            crate::bytes::from_base64url(key),
+        ];
+        for secret in texts.into_iter().chain(decoded.into_iter().flatten()) {
+            let token = signed_with(&secret);
+            for form in [DETECT, TEXT, BASE64, BASE64_URL] {
+                let report = read(&token, key, form);
+                let (tone, text) = notes(&report)[0];
+                assert_eq!(tone, Tone::Bad, "{form}: {key}");
+                assert!(text.contains("not checked"), "{form}: {key}: {text}");
+            }
+        }
+    }
+    let report = read(&signed_with(b"a"), &body(RSA_PUBLIC), DETECT);
+    assert_eq!(
+        notes(&report)[0].1,
+        "The signature is not checked. The token uses HS256, which needs a shared secret, but the key is a public key (RSA, 2048 bits). An attacker can use the text of a public key as the secret."
+    );
+    // A new token does not accept the key either.
+    let input = new_token("{}", "HS256", RSA_SSH);
+    assert!(create(input).unwrap_err().message.contains("public key"));
+
+    // Texts with a similar start are secrets.
+    for secret in [
+        "ssh-rsa",
+        "ssh-secret of a team",
+        "sk-1234567890",
+        "MIIB",
+        "[1]",
+    ] {
+        let report = read(&signed_with(secret.as_bytes()), secret, DETECT);
+        assert_eq!(notes(&report)[0].0, Tone::Good, "{secret}");
+    }
+}
+
+#[test]
+fn a_public_key_without_a_frame_checks_a_signature() {
+    let token = |algorithm, key| {
+        let report = create(new_token("{}", algorithm, key)).unwrap();
+        report.first_text().to_owned()
+    };
+    let rs256 = token("RS256", RSA_PRIVATE);
+    for key in [&body(RSA_PUBLIC), &body(RSA_PUBLIC_PKCS1), RSA_SSH] {
+        assert_eq!(notes(&read(&rs256, key, DETECT))[0].0, Tone::Good, "{key}");
+    }
+    let es256 = token("ES256", include_str!("../../testdata/p256-private.pem"));
+    for index in [0, 3] {
+        let key = SSH_KEYS.lines().nth(index).unwrap();
+        assert_eq!(notes(&read(&es256, key, DETECT))[0].0, Tone::Good, "{key}");
+    }
+}
+
+#[test]
+fn a_key_for_another_method_names_both_methods() {
+    let (_, mut key, token) = rfc_examples().remove(1);
+    key["alg"] = "RS512".into();
+    let report = read(&token, &key.to_string(), DETECT);
+    assert_eq!(
+        notes(&report)[0],
+        (
+            Tone::Bad,
+            "The signature is not checked. The token uses RS256, but the value alg of the key permits only RS512."
+        )
+    );
+}
+
+#[test]
+fn a_time_has_seconds_until_the_year_9999() {
+    // `date -u -r 253402300799` prints `Fri Dec 31 23:59:59 UTC 9999`.
+    let report = |second: &str| {
+        let payload = format!("{{\"exp\":{second}}}");
+        read(&token(r#"{"alg":"HS256"}"#, &payload), "", DETECT)
+    };
+    for second in ["253402300799", "253402300799.5"] {
+        let last = report(second);
+        assert_eq!(notes(&last).len(), 1);
+        assert_eq!(last.fact("Expires"), Some("9999-12-31 23:59:59 +00:00"));
+    }
+    let next = report("253402300800");
+    assert!(notes(&next)[1].1.contains("milliseconds"));
+}
+
+#[test]
+fn the_debug_output_contains_no_secret() {
+    let key = Key::Secret(b"hunter2".to_vec());
+    assert_eq!(format!("{key:?}"), "Secret(7 bytes)");
+    let block = pem::blocks(RSA_PRIVATE).remove(0);
+    let output = format!("{block:?}");
+    assert!(
+        output.contains("PRIVATE KEY") && !output.contains("48, 130"),
+        "{output}"
+    );
+    let token = token::Token::read(HS384).unwrap();
+    let output = format!("{token:?}");
+    assert!(
+        !output.contains("eyJhIjoxfQ") && !output.contains("157, 17"),
+        "{output}"
+    );
+}
+
+#[test]
+fn a_new_token_is_hidden() {
+    let report = create(new_token("{}", "HS256", EXAMPLE_SECRET)).unwrap();
+    assert!(text(&report, "Token").is_secret);
 }

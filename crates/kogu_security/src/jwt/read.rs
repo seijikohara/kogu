@@ -11,15 +11,15 @@ use super::{
     token::{self, Token},
 };
 use crate::{
-    clock::Clock,
+    clock::{Clock, LAST_SECOND},
     keys::{self, KeyKind, SHORTEST_RSA_KEY},
 };
 
 /// The start page ignores longer tokens. A header of HTTP permits some kilobytes.
 const RECOGNIZED_LIMIT: usize = 100_000;
 /// The first number that is probably an amount of milliseconds. As seconds, the number is
-/// a time after the year 5000.
-const MILLISECONDS: f64 = 1e11;
+/// a time after the year 9999.
+const MILLISECONDS: f64 = (LAST_SECOND + 1) as f64;
 
 /// Reads the token of the form.
 ///
@@ -127,11 +127,21 @@ fn check(
         }
     }
     let first = keys.first().map(|found| found.key.describe());
+    let other_method = keys.iter().find_map(|found| {
+        let only = found.algorithm.clone().filter(|only| only != id);
+        only.filter(|_| fits(algorithm, &found.key))
+    });
     keys.retain(|found| {
         let permits = found.algorithm.as_deref().is_none_or(|only| only == id);
         permits && fits(algorithm, &found.key)
     });
     let Some(first_fitting) = keys.first() else {
+        if let Some(only) = other_method {
+            let text = format!(
+                "The signature is not checked. The token uses {id}, but the value alg of the key permits only {only}."
+            );
+            return (Tone::Bad, text);
+        }
         let mut text = format!(
             "The signature is not checked. The token uses {id}, which needs {}, but the key is {}.",
             algorithm.needs(),

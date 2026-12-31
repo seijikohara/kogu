@@ -1,6 +1,6 @@
 //! Finds the blocks of a PEM text.
 
-use std::ops::Range;
+use std::{fmt, ops::Range};
 
 use crate::bytes;
 
@@ -9,7 +9,6 @@ const END: &str = "-----END ";
 const DASHES: &str = "-----";
 
 /// A block between a `BEGIN` line and an `END` line.
-#[derive(Debug)]
 pub struct Block<'a> {
     /// The type of the content, such as `CERTIFICATE`.
     pub label: &'a str,
@@ -19,6 +18,18 @@ pub struct Block<'a> {
     pub has_headers: bool,
     /// The bytes of the block in the text.
     pub place: Range<usize>,
+}
+
+/// The content can be a private key, so the output contains only its length.
+impl fmt::Debug for Block<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Block")
+            .field("label", &self.label)
+            .field("bytes", &self.content.as_ref().map(Vec::len))
+            .field("place", &self.place)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Returns the start of a `BEGIN` line, or `None` if the text has no block.

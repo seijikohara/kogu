@@ -75,7 +75,9 @@ pub fn create(input: &Input, clock: &Clock) -> Result<Report, Problem> {
     let (signature, warning, key) = sign(algorithm, &key, signed.as_bytes())?;
     let token = format!("{signed}.{}", encode(&signature));
 
-    let mut report = Report::new().with(Text::new("Token", token, Language::Plain, "token"));
+    let mut report = Report::new()
+        // Whoever has the token has its rights.
+        .with(Text::new("Token", token, Language::Plain, "token").secret());
     if let Some(warning) = warning {
         report = report.note(Tone::Caution, warning);
     }

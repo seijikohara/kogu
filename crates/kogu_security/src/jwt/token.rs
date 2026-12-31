@@ -1,6 +1,6 @@
 //! The parts of a token.
 
-use std::ops::Range;
+use std::{fmt, ops::Range};
 
 use kogu_tool::{Problem, format, place};
 use serde_json::{Map, Value};
@@ -12,7 +12,6 @@ const TOKEN_LIMIT: usize = 10_000_000;
 const BEARER: &str = "bearer";
 
 /// A token in the compact form of RFC 7515.
-#[derive(Debug)]
 pub struct Token {
     /// The JSON text of the header.
     pub header_text: String,
@@ -22,6 +21,17 @@ pub struct Token {
     pub signature: Vec<u8>,
     /// The first two parts of the token. The signature belongs to them.
     pub signed: String,
+}
+
+/// Whoever has a token has its rights, so the output contains only the lengths.
+impl fmt::Debug for Token {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Token")
+            .field("signed", &self.signed.len())
+            .field("signature", &self.signature.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Token {

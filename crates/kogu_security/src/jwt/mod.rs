@@ -4,6 +4,7 @@ mod algorithm;
 mod create;
 mod json;
 mod key;
+mod public;
 mod read;
 #[cfg(test)]
 mod tests;
