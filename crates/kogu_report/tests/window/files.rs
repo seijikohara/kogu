@@ -108,6 +108,22 @@ fn the_keyboard_selects_files(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn another_file_to_keep_changes_the_selection(cx: &mut TestAppContext) {
+    let [old, new] = ["/none/old", "/none/new"].map(PathBuf::from);
+    let copies = |is_old_selected: bool| {
+        let files = [
+            (old.clone(), is_old_selected),
+            (new.clone(), !is_old_selected),
+        ];
+        report(vec![group("2 copies", &files)])
+    };
+    let mut desk = Desk::with(copies(false), cx);
+    desk.show(copies(true));
+    desk.click(FILES, "trash");
+    assert_eq!(desk.events(), [ReportEvent::Trash(vec![old])]);
+}
+
+#[gpui_kit::test]
 fn a_missing_file_has_no_size(cx: &mut TestAppContext) {
     let files = [(PathBuf::from("/none/a"), true)];
     let mut desk = Desk::with(report(vec![group("1 copy", &files)]), cx);

@@ -1,6 +1,10 @@
 //! The rows of the groups, and the files that the user selected.
 
-use std::{collections::HashMap, fs, path::PathBuf};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use kogu_tool::{FileEntry, Files, format};
 
@@ -43,13 +47,22 @@ impl Size {
 }
 
 impl List {
-    /// Creates the rows. A file of the old list keeps its selection.
+    /// Creates the rows. The selection of a file is the suggestion of the tool, with one
+    /// exception: a file keeps the selection of the old list if
+    ///
+    /// - the user changed the selection, so it differs from the old suggestion, and
+    /// - the new suggestion is equal to the old one.
+    ///
+    /// A different suggestion means that the tool now keeps another file. The old selection
+    /// would then move the wrong file to the Trash.
     pub fn new(files: &Files, old: Option<(&Files, &Self)>) -> Self {
-        let old: HashMap<&PathBuf, bool> = old
+        let changed: HashMap<&Path, bool> = old
             .map(|(files, list)| {
                 let entries = list.selected.iter().enumerate();
                 entries
-                    .filter_map(|(file, is_on)| Some((&list.entry(files, file)?.path, *is_on)))
+                    .filter_map(|(file, is_on)| Some((list.entry(files, file)?, *is_on)))
+                    .filter(|(entry, is_on)| entry.is_selected != *is_on)
+                    .map(|(entry, is_on)| (entry.path.as_path(), is_on))
                     .collect()
             })
             .unwrap_or_default();
@@ -59,8 +72,11 @@ impl List {
             for (index, entry) in content.files.iter().enumerate() {
                 list.rows.push(Row::File(list.places.len()));
                 list.places.push((group, index));
-                let is_selected = old.get(&entry.path).copied();
-                list.selected.push(is_selected.unwrap_or(entry.is_selected));
+                let is_changed = changed.get(entry.path.as_path());
+                // The old suggestion was the opposite of the changed selection.
+                let kept = is_changed.filter(|is_on| **is_on != entry.is_selected);
+                list.selected
+                    .push(kept.copied().unwrap_or(entry.is_selected));
             }
         }
         list
@@ -208,7 +224,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_of_the_old_list_keeps_its_selection() {
+    fn a_file_of_the_old_list_keeps_the_choice_of_the_user() {
         let old_files = files(&[&[("a", false), ("b", true)]]);
         let mut old = List::new(&old_files, None);
         old.toggle(0);
@@ -222,6 +238,49 @@ mod tests {
         assert!(!list.has_other_suggestion(&files));
         list.select_none();
         assert_eq!(list.selection().count(), 0);
+    }
+
+    #[test]
+    fn a_new_suggestion_replaces_the_old_selection() {
+        // The user changes the file that stays, and searches again.
+        let old_files = files(&[&[("old", false), ("new", true)]]);
+        let old = List::new(&old_files, None);
+        let new_files = files(&[&[("old", true), ("new", false)]]);
+        let list = List::new(&new_files, Some((&old_files, &old)));
+        assert_eq!(list.selection().collect::<Vec<_>>(), [0]);
+
+        // The changes of the user belong to the old suggestion.
+        let old_files = files(&[&[("a", false), ("b", true), ("c", true)]]);
+        let mut old = List::new(&old_files, None);
+        old.toggle(0);
+        old.toggle(1);
+        old.toggle(2);
+        let new_files = files(&[&[("a", true), ("b", false), ("c", true)]]);
+        let list = List::new(&new_files, Some((&old_files, &old)));
+        // Only the suggestion for `c` is the same, so `c` stays without a selection.
+        assert_eq!(list.selection().collect::<Vec<_>>(), [0]);
+    }
+
+    #[test]
+    fn a_file_that_the_user_excluded_stays_excluded() {
+        let files = files(&[&[("a", false), ("b", true), ("c", true)]]);
+        let mut list = List::new(&files, None);
+        list.toggle(1);
+        // The user can search several times.
+        for _ in 0..2 {
+            list = List::new(&files, Some((&files, &list)));
+            assert_eq!(list.selection().collect::<Vec<_>>(), [2]);
+        }
+    }
+
+    #[test]
+    fn a_new_file_has_the_suggestion_of_the_tool() {
+        let old_files = files(&[&[("a", false), ("b", true)]]);
+        let mut old = List::new(&old_files, None);
+        old.select_none();
+        let new_files = files(&[&[("a", false), ("b", true), ("c", true), ("d", false)]]);
+        let list = List::new(&new_files, Some((&old_files, &old)));
+        assert_eq!(list.selection().collect::<Vec<_>>(), [2]);
     }
 
     #[test]
