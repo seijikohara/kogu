@@ -104,7 +104,14 @@ pub fn walk<T: Copy>(
     control: &Control,
     visit: &mut dyn FnMut(&Entry, T) -> Option<T>,
 ) -> Result<(), Problem> {
-    walk_with(root, value, skipped, control, visit, disk::is_cloud_only)
+    walk_with(
+        root,
+        value,
+        skipped,
+        control,
+        visit,
+        kogu_tool::is_cloud_only,
+    )
 }
 
 /// Visits all entries. The parameter `is_cloud_only` lets a test replace the flag that

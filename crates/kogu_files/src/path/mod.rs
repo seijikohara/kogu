@@ -11,10 +11,9 @@ use std::{
 
 use kogu_tool::{
     Cell, Clip, Column, Confidence, Control, Fact, Field, Group, Info, Input, Language, Problem,
-    Recognition, Report, Table, Tone, Tool, format,
+    Recognition, Report, Table, Tone, Tool, format, is_cloud_only,
 };
 
-use crate::disk;
 use form::{Form, Root};
 
 static INFO: Info = Info {
@@ -223,7 +222,7 @@ impl Entry {
             "Symbolic link".to_owned()
         } else if metadata.is_dir() {
             "Folder".to_owned()
-        } else if disk::is_cloud_only(&metadata) {
+        } else if is_cloud_only(&metadata) {
             format!("File not on this Mac, {}", format::bytes(metadata.len()))
         } else if metadata.is_file() {
             format!("File, {}", format::bytes(metadata.len()))

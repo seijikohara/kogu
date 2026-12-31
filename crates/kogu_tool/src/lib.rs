@@ -25,6 +25,7 @@ pub mod place;
 mod problem;
 mod report;
 mod session;
+mod start;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 mod tool;
@@ -41,4 +42,5 @@ pub use report::{
     Files, Mark, Marks, Meter, Note, Part, Picture, Report, Table, Text, Tone, Tree, TreeNode,
 };
 pub use session::{Direction, Event, EventSink, Session};
+pub use start::{Start, is_cloud_only};
 pub use tool::{Tool, Trigger};

@@ -1,3 +1,5 @@
+use std::fs;
+
 use kogu_tool::testing::run;
 
 use super::*;
@@ -249,6 +251,7 @@ fn the_start_page_recognizes_markdown() {
     fs::write(&file, "\u{feff}# Trail Notes\n").unwrap();
     let recognition = Markdown.recognize(Clip::Paths(std::slice::from_ref(&file)));
     assert_eq!(recognition.unwrap().description, "Markdown, Trail Notes");
+    assert_eq!(file_title(Start::CloudOnly), None);
     let missing = folder.path().join("b.md");
     assert!(Markdown.recognize(Clip::Paths(&[missing])).is_none());
 }

@@ -8,6 +8,8 @@ use super::{
 };
 use crate::shell;
 
+const CONTENT_TYPE: &str = "Content-Type";
+
 /// A cURL command.
 #[derive(Default)]
 struct Command {
@@ -413,10 +415,12 @@ impl Command {
             input = input.with("timeout", limit.min(TIMEOUT_LIMIT));
         }
         let has_user = !parsed.username().is_empty() || parsed.password().is_some();
+        let is_type = |(name, _): &(String, String)| name.eq_ignore_ascii_case(CONTENT_TYPE);
+        let removes_type = self.removed.iter().any(is_type);
         self.add_removed(has_body, has_user);
         self.add_headers();
         input = self.add_user(input, has_user);
-        input = self.add_body(input);
+        input = self.add_body(input, removes_type);
         let headers: Vec<_> = self
             .headers
             .drain(..)
@@ -480,8 +484,9 @@ impl Command {
         input
     }
 
-    fn add_body(&mut self, input: Input) -> Input {
-        const CONTENT_TYPE: &str = "Content-Type";
+    /// Moves the body into the fields, and adds the headers that describe the body.
+    /// `removes_type` tells whether the user removes the header with the type.
+    fn add_body(&mut self, input: Input, removes_type: bool) -> Input {
         const FORM: &str = "application/x-www-form-urlencoded";
         const JSON: &str = "application/json";
         if self.is_json && !self.has_header("accept") {
@@ -490,6 +495,11 @@ impl Command {
         }
         let Some(data) = self.data.take() else {
             if !self.has_file {
+                // With `-G`, cURL moves the JSON into the URL and still sends its type.
+                if self.is_json && !removes_type && !self.has_header(CONTENT_TYPE) {
+                    self.headers
+                        .push((CONTENT_TYPE.to_owned(), JSON.to_owned()));
+                }
                 return input;
             }
             // cURL writes the same type for all files. An upload has no type.

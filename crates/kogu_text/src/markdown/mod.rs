@@ -3,12 +3,10 @@
 mod html;
 mod plain;
 
-use std::{fs, io::Read as _, path::Path};
-
 use comrak::{Arena, Node, Options, nodes::NodeValue};
 use kogu_tool::{
     Choice, Clip, Confidence, Control, Fact, Field, Group, Info, Input, Language, Part, Problem,
-    Recognition, Report, Tone, Tool, format,
+    Recognition, Report, Start, Tone, Tool, format,
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -111,10 +109,10 @@ impl Tool for Markdown {
         match clip {
             Clip::Paths([path]) => {
                 let extension = path.extension()?.to_str()?.to_lowercase();
-                if !EXTENSIONS.contains(&extension.as_str()) || !path.is_file() {
+                if !EXTENSIONS.contains(&extension.as_str()) {
                     return None;
                 }
-                let description = match file_title(path) {
+                let description = match file_title(Start::read(path, RECOGNIZED_START)?) {
                     Some(title) => format!("Markdown, {title}"),
                     None => "Markdown file".to_owned(),
                 };
@@ -255,10 +253,8 @@ fn facts(root: Node<'_>, control: &Control) -> Result<Vec<Fact>, Problem> {
 }
 
 /// Returns the first heading at the start of a file.
-fn file_title(path: &Path) -> Option<String> {
-    let mut start = Vec::new();
-    let file = fs::File::open(path).ok()?;
-    file.take(RECOGNIZED_START).read_to_end(&mut start).ok()?;
+fn file_title(start: Start) -> Option<String> {
+    let start = start.content()?;
     let start = String::from_utf8_lossy(&start);
     let (start, _) = outcome::split_mark(&start);
     let title = start.lines().find_map(|line| line.strip_prefix("# "))?;

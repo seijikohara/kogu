@@ -4,15 +4,13 @@ mod lines;
 mod patch;
 
 use std::{
-    fs,
-    io::Read as _,
     path::Path,
     time::{Duration, Instant},
 };
 
 use kogu_tool::{
     Clip, Confidence, Content, Control, Diff, Fact, Field, Group, Info, Input, Language, Problem,
-    Recognition, Report, Tone, Tool, format,
+    Recognition, Report, Start, Tone, Tool, format,
 };
 
 use crate::outcome::{self, ROWS_LIMIT, sentence_list};
@@ -128,18 +126,13 @@ fn patch_name(content: Content<'_>) -> String {
     }
 }
 
-/// Returns whether the start of a file is UTF-8 text.
+/// Returns whether the start of a file is UTF-8 text. A name does not show it, so the
+/// content must be on this Mac.
 fn is_text(path: &Path) -> bool {
-    if !path.is_file() {
-        return false;
-    }
-    let Ok(file) = fs::File::open(path) else {
+    let start = Start::read(path, RECOGNIZED_START).and_then(Start::content);
+    let Some(start) = start.filter(|start| !start.contains(&0)) else {
         return false;
     };
-    let mut start = Vec::new();
-    if file.take(RECOGNIZED_START).read_to_end(&mut start).is_err() || start.contains(&0) {
-        return false;
-    }
     match std::str::from_utf8(&start) {
         Ok(_) => true,
         // The start can end inside a character.

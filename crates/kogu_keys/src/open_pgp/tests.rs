@@ -1,6 +1,8 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use kogu_tool::{Clip, Confidence, Input, Part, Problem, Report, Table, Tone, Tool as _, testing};
+use kogu_tool::{
+    Clip, Confidence, Input, Part, Problem, Report, Start, Table, Tone, Tool as _, testing,
+};
 
 use super::*;
 use crate::clock::Clock;
@@ -527,4 +529,13 @@ fn a_file_with_a_key_is_certain() {
         "/Cargo.toml"
     ))];
     assert_eq!(OpenPgp.recognize(Clip::Paths(&paths)), None);
+}
+
+#[test]
+fn a_file_without_its_content_has_only_a_name() {
+    let by_name = |name: &str| recognize::describe_file(Path::new(name), Start::CloudOnly);
+    let expected = Some((Confidence::Possible, "OpenPGP file".to_owned()));
+    assert_eq!(by_name("/a/keys.GPG"), expected);
+    assert_eq!(by_name("/a/server.key"), None);
+    assert_eq!(by_name("/a/gpg"), None);
 }

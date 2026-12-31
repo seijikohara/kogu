@@ -3,12 +3,12 @@
 mod charset;
 mod mojibake;
 
-use std::{fs, io::Read as _, path::Path, sync::Arc};
+use std::{path::Path, sync::Arc};
 
 use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE};
 use kogu_tool::{
     Cell, Choice, Clip, Column, Confidence, Content, Control, Download, Fact, Field, Group, Info,
-    Input, Language, Part, Problem, Recognition, Report, Table, Tone, Tool, format,
+    Input, Language, Part, Problem, Recognition, Report, Start, Table, Tone, Tool, format,
 };
 
 use crate::{
@@ -426,17 +426,10 @@ fn write(input: &Input, control: &Control) -> Result<Report, Problem> {
     Ok(report)
 }
 
-/// Returns the encoding of a file with text that is not UTF-8.
+/// Returns the encoding of a file with text that is not UTF-8. A name shows no encoding, so
+/// the content must be on this Mac.
 fn recognize(path: &Path) -> Option<&'static Encoding> {
-    // Opening another type of file, such as a pipe, can wait without an end.
-    if !fs::metadata(path).ok()?.is_file() {
-        return None;
-    }
-    let mut start = Vec::new();
-    let file = fs::File::open(path).ok()?;
-    file.take(RECOGNIZED_START as u64)
-        .read_to_end(&mut start)
-        .ok()?;
+    let start = Start::read(path, RECOGNIZED_START as u64)?.content()?;
     if start.is_empty() || kind::from_signature(&start).is_some() {
         return None;
     }
@@ -462,6 +455,8 @@ fn recognize(path: &Path) -> Option<&'static Encoding> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use kogu_tool::testing;
 
     use super::*;

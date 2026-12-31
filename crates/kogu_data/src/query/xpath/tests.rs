@@ -146,6 +146,35 @@ fn a_function_has_the_result_of_the_specification() {
     }
 }
 
+/// `/usr/bin/xmllint --xpath` (libxml2) printed the results.
+#[test]
+fn an_order_compares_numbers() {
+    let source = "<a><b>1</b><b>3</b></a>";
+    for (comparison, expected) in [
+        ("true() < 2", true),
+        ("2 > true()", true),
+        ("true() <= 1", true),
+        ("false() >= 0", true),
+        ("true() > '0'", true),
+        // A text that is not a number gives NaN.
+        ("'' < true()", false),
+        ("'a' < true()", false),
+        // Nodes and a truth value compare as two truth values.
+        ("/a/b < true()", false),
+        ("/a/b >= true()", true),
+        ("/a/c < true()", true),
+        ("true() > /a/c", true),
+        ("/a/b > 2", true),
+        ("/a/b > 3", false),
+        // An equality with a truth value compares two truth values.
+        ("2 = true()", true),
+        ("'a' = true()", true),
+    ] {
+        let result = query(source, comparison).unwrap();
+        assert_eq!(result, expected.to_string(), "{comparison}");
+    }
+}
+
 #[test]
 fn a_match_has_the_text_of_the_source() {
     assert_eq!(
