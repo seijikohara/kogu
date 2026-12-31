@@ -18,9 +18,9 @@ use super::rows::scale;
 
 /// A longer text has no colors, and its search runs in the background. The unit is bytes.
 ///
-/// A longer text continues no line in the next row, unless the view cuts the text. The editor measures the
-/// complete text before the first drawing of continued lines, and needs about 0.3 s for each
-/// megabyte without optimization.
+/// A longer text continues no line in the next row, unless the view cuts the text. The editor
+/// measures the complete text before the first drawing of continued lines. The editor needs
+/// about 0.3 s for each megabyte without optimization.
 const LARGE_TEXT: usize = 1_000_000;
 /// A longer line is a long line. The unit is bytes.
 ///
