@@ -1,0 +1,106 @@
+//! The mark of a result that belongs to earlier values.
+
+use gpui_kit::{App, Context, Window};
+use kogu_tool::{Field, Input, Trigger};
+use kogu_ui::notices;
+
+use super::{Outcome, Page};
+
+impl Page {
+    /// Returns whether the result belongs to other values than the present ones, and only
+    /// a click replaces it.
+    pub fn is_outdated(&self) -> bool {
+        self.is_outdated
+    }
+
+    /// Returns the values that led to the outcome.
+    fn result_input(&self) -> Option<&Input> {
+        match &self.outcome {
+            Outcome::Report(input) => Some(input),
+            Outcome::Problem(_) => self.failed.as_ref(),
+            Outcome::Nothing | Outcome::Stopped => None,
+        }
+    }
+
+    /// Compares the values of the outcome with the present ones. A tool that runs without a
+    /// click replaces its result soon, so the result needs no mark.
+    pub(super) fn compare(&mut self, input: &Input, cx: &App) {
+        let fields = self.form.read(cx).fields();
+        self.is_outdated = !self.state.runs_alone()
+            && self
+                .result_input()
+                .is_some_and(|earlier| !are_equal(earlier, input, fields));
+    }
+
+    /// Returns the name of the button that runs the tool.
+    pub(super) fn run_label(&self) -> Option<&'static str> {
+        match self.state.trigger {
+            Trigger::Request { label } | Trigger::Again { label } => Some(label),
+            _ => None,
+        }
+    }
+
+    /// Shows the problem of the outcome at its field only for the values of the outcome.
+    /// `has_forgotten` removes the mark of an outcome that disappeared.
+    pub(super) fn mark_field(
+        &self,
+        has_forgotten: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let problem = match &self.outcome {
+            Outcome::Problem(_) if self.is_outdated => None,
+            Outcome::Problem(problem) => self.placed(problem, cx),
+            // The field can explain that its value is missing.
+            _ if !has_forgotten => return,
+            _ => None,
+        };
+        self.form.update(cx, |form, cx| {
+            form.show_problem(problem.as_ref(), window, cx);
+        });
+    }
+
+    /// Explains why the files of an earlier result stay.
+    pub(super) fn refuse_removal(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let label = self.run_label().unwrap_or("Run");
+        let message = format!("Select “{label}”, and then select the files again.");
+        let title = "The list belongs to earlier values";
+        notices::inform(title, message, window, cx);
+    }
+}
+
+/// Returns whether two inputs have the same mode and the same values in the visible
+/// fields. The other values have no effect on the tool.
+fn are_equal(earlier: &Input, present: &Input, fields: &[Field]) -> bool {
+    earlier.mode() == present.mode()
+        && fields.iter().all(|field| {
+            earlier.value(field.id) == present.value(field.id)
+                || (earlier.is_empty(field.id) && present.is_empty(field.id))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use kogu_tool::Wants;
+
+    use super::*;
+
+    #[test]
+    fn only_the_visible_values_count() {
+        let fields = [
+            Field::line("name", "Name"),
+            Field::paths("files", "Files", Wants::Files).optional(),
+        ];
+        let input = Input::new("a").with("name", "example.com");
+        let equal = |other: &Input| are_equal(&input, other, &fields);
+        assert!(equal(&input.clone().with("hidden", 3)));
+        assert!(equal(&input.clone().with("files", Vec::<PathBuf>::new())));
+        assert!(!equal(&input.clone().with("name", "example.org")));
+        assert!(!equal(
+            &input.clone().with("files", vec![PathBuf::from("/a")])
+        ));
+        assert!(!equal(&Input::new("b").with("name", "example.com")));
+    }
+}

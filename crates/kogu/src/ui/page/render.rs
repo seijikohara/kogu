@@ -17,11 +17,11 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use kogu_tool::{Problem, Trigger};
+use kogu_tool::{Problem, Tone, Trigger};
 use kogu_ui::{
     assets::IconName,
-    elements::{Placeholder, caption, quiet_icon},
-    theme::{BODY, CAPTION},
+    elements::{Placeholder, banner, caption, quiet_icon},
+    theme::{BODY, CAPTION, tone_color},
 };
 
 use super::{Outcome, Page};
@@ -36,8 +36,10 @@ const FIELDS_WIDTH: Pixels = px(720.);
 const SIDE_WIDTH: Pixels = px(820.);
 const MIN_COLUMN: Pixels = px(300.);
 const MIN_ROW: Pixels = px(140.);
-/// The opacity of an earlier result while the tool runs.
+/// The opacity of a result that belongs to earlier values, or that waits for the next one.
 const EARLIER: f32 = 0.45;
+/// Explains a faint result.
+const OUTDATED: &str = "The result belongs to earlier values.";
 
 /// How the fields and the result share the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,10 +154,11 @@ impl Render for Page {
 impl Page {
     fn render_result(&self, cx: &mut Context<Self>) -> AnyElement {
         let is_slow = self.is_slow(cx);
+        let is_faint = is_slow || self.is_outdated;
         let content = match &self.outcome {
             Outcome::Report(_) => div()
                 .size_full()
-                .when(is_slow, |this| this.opacity(EARLIER))
+                .when(is_faint, |this| this.opacity(EARLIER))
                 .child(self.report.clone())
                 .into_any_element(),
             // The space of a result that arrives soon stays empty.
@@ -163,7 +166,7 @@ impl Page {
             Outcome::Nothing => self.render_introduction(cx),
             Outcome::Problem(problem) => div()
                 .size_full()
-                .when(is_slow, |this| this.opacity(EARLIER))
+                .when(is_faint, |this| this.opacity(EARLIER))
                 .child(Self::render_problem(problem, cx))
                 .into_any_element(),
             Outcome::Stopped if is_slow => div().into_any_element(),
@@ -183,11 +186,37 @@ impl Page {
             .id("result")
             .test_support()
             .relative()
+            .flex()
+            .flex_col()
             .size_full()
             .overflow_hidden()
-            .child(content)
+            .children(self.is_outdated.then(|| self.render_outdated(is_slow, cx)))
+            .child(div().flex_1().min_h_0().w_full().child(content))
             .when(is_slow, |this| this.child(self.render_progress(cx)))
             .into_any_element()
+    }
+
+    /// Explains why the result is faint. While the tool runs, a second run has no use.
+    fn render_outdated(&self, is_slow: bool, cx: &App) -> impl IntoElement + use<> {
+        let run = self.run_label().filter(|_| !is_slow).map(|label| {
+            Button::new("run-changed")
+                .outline()
+                .small()
+                .label(label)
+                .on_click(dispatch(RunTool))
+        });
+        let content = h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .child(div().flex_1().min_w_0().child(OUTDATED))
+            .children(run);
+        let color = tone_color(Tone::Caution, cx);
+        banner(IconName::TriangleAlert, color, content, cx)
+            .id("earlier")
+            .test_support()
+            .role(Role::Status)
+            .aria_label(OUTDATED)
     }
 
     /// Describes the tool before its first result.

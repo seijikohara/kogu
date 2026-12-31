@@ -6,6 +6,7 @@ mod sessions;
 mod tools;
 
 mod dialogs;
+mod earlier;
 mod find;
 mod hex;
 mod list;
@@ -112,6 +113,11 @@ impl<'a> Desk<'a> {
 
     fn has_dialog(&mut self) -> bool {
         self.start(|window, cx| window.has_active_dialog(cx))
+    }
+
+    /// Returns the number of the messages in the corner of the window.
+    fn notices(&mut self) -> usize {
+        self.start(|window, cx| window.notifications(cx).len())
     }
 
     fn shell(&mut self, act: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>)) {

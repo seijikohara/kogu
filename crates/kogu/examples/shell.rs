@@ -132,6 +132,10 @@ const SCENES: &[(&str, Act)] = &[
     ("request", |scene| {
         scene.open("lookup", "alt-cmd-e cmd-enter")
     }),
+    ("earlier", |scene| {
+        scene.open("lookup", "alt-cmd-e cmd-enter")?;
+        scene.write(".example")
+    }),
     ("problem", |scene| {
         let input = Input::new("upper").with("source", "The first line\nStop!");
         scene.load("letters", input)

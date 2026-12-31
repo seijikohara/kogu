@@ -1,6 +1,7 @@
 //! The page of a tool: its fields and its result.
 
 mod defaults;
+mod earlier;
 mod render;
 pub mod trash;
 
@@ -77,6 +78,11 @@ pub struct Page {
     state: State,
     defaults: Defaults,
     outcome: Outcome,
+    /// The input of an [`Outcome::Problem`] from the tool.
+    failed: Option<Input>,
+    /// Whether the outcome belongs to other values than the present ones, and only a click
+    /// replaces it. The comparison of long texts is slow, so the drawing does not repeat it.
+    is_outdated: bool,
     removal: Option<Removal>,
     /// The width of the page in the previous frame.
     width: Option<Pixels>,
@@ -142,6 +148,8 @@ impl Page {
             report,
             runner,
             outcome: Outcome::Nothing,
+            failed: None,
+            is_outdated: false,
             removal: None,
             width: None,
             columns: cx.new(|_| ResizableState::default()),
@@ -200,6 +208,7 @@ impl Page {
         &self.runner
     }
 
+    /// Returns what the page shows. See [`Self::is_outdated`] for its values.
     pub fn outcome(&self) -> &Outcome {
         &self.outcome
     }
@@ -463,6 +472,7 @@ impl Page {
         self.form.update(cx, |form, cx| {
             form.show(fields, input.clone(), window, cx);
         });
+        self.compare(&input, cx);
         input
     }
 
@@ -470,6 +480,7 @@ impl Page {
         self.runner.update(cx, Runner::cancel);
         self.report.update(cx, ReportView::clear);
         self.outcome = Outcome::Nothing;
+        self.is_outdated = false;
     }
 
     fn handle_form(
@@ -483,12 +494,19 @@ impl Page {
             FormEvent::Submit => self.run(window, cx),
             FormEvent::Changed => {
                 let input = self.input(cx);
+                let ran_alone = self.state.runs_alone();
                 let input = self.show_fields(input, window, cx);
                 if self.request_file(&input, window, cx) {
                     return;
                 }
-                // The result of the last click stays.
-                if self.state.runs_alone() {
+                // The result of the last click stays, with a mark.
+                if !self.state.runs_alone() {
+                    if ran_alone {
+                        // A run without a click must not answer for the new values.
+                        self.forget_result(cx);
+                    }
+                    self.mark_field(ran_alone, window, cx);
+                } else {
                     if self.state.is_complete {
                         self.runner
                             .update(cx, |runner, cx| runner.run_later(input, cx));
@@ -520,6 +538,7 @@ impl Page {
             }
             Err(problem) => {
                 self.report.update(cx, ReportView::clear);
+                self.failed = Some(event.input.clone());
                 self.outcome = if problem.is_canceled() {
                     Outcome::Stopped
                 } else {
@@ -528,6 +547,9 @@ impl Page {
                 self.placed(problem, cx)
             }
         };
+        let input = self.input(cx);
+        self.compare(&input, cx);
+        let problem = problem.filter(|_| !self.is_outdated);
         self.form.update(cx, |form, cx| {
             form.show_problem(problem.as_ref(), window, cx)
         });
@@ -553,6 +575,7 @@ impl Page {
     ) {
         match event {
             ReportEvent::Use(clipping) => cx.emit(PageEvent::Use(clipping.clone())),
+            ReportEvent::Trash(_) if self.is_outdated => self.refuse_removal(window, cx),
             ReportEvent::Trash(paths) => self.ask_to_remove(paths.clone(), window, cx),
         }
     }
