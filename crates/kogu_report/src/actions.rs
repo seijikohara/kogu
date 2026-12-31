@@ -1,6 +1,6 @@
 //! Copying and saving, with a message about the result.
 
-use std::{io::Write as _, os::unix::fs::OpenOptionsExt as _, path::Path, rc::Rc, time::Duration};
+use std::{path::Path, rc::Rc, time::Duration};
 
 use gpui_kit::{
     App, AppContext as _, ClipboardItem, Global, IntoElement as _, ParentElement as _,
@@ -16,10 +16,7 @@ use gpui_kit::{
 use kogu_tool::format;
 use kogu_ui::{assets::IconName, elements::icon_button, notices, theme::BODY};
 
-/// The permissions of a file with a secret. Only the user can read the file.
-const SECRET_FILE_MODE: u32 = 0o600;
-/// The permissions of other new files. The mask of the process removes some of them.
-const FILE_MODE: u32 = 0o666;
+use crate::disk;
 
 /// The time that the confirmation of a copy stays visible. It can cover other controls.
 const COPY_MESSAGE_TIME: Duration = Duration::from_secs(2);
@@ -130,7 +127,7 @@ pub fn save<B: AsRef<[u8]>>(
         };
         let target = path.clone();
         let result = cx
-            .background_spawn(async move { write(&target, content().as_ref(), is_secret) })
+            .background_spawn(async move { disk::write(&target, content().as_ref(), is_secret) })
             .await;
         let name = format::file_name(&path);
         cx.update(|window, cx| match result {
@@ -150,26 +147,6 @@ pub fn save<B: AsRef<[u8]>>(
     });
     // The task fails only if the user closed the window.
     task.detach();
-}
-
-fn write(path: &Path, content: &[u8], is_secret: bool) -> std::io::Result<()> {
-    let mode = if is_secret {
-        SECRET_FILE_MODE
-    } else {
-        FILE_MODE
-    };
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(mode)
-        .open(path)?;
-    if is_secret {
-        // The mode of the options has no effect on an existing file.
-        let permissions = std::os::unix::fs::PermissionsExt::from_mode(mode);
-        file.set_permissions(permissions)?;
-    }
-    file.write_all(content)
 }
 
 /// Returns the button that copies a part. The label contains the name of the part.
@@ -221,24 +198,4 @@ pub fn text_button(
         .small()
         .label(label)
         .accessibility_label(explanation)
-}
-
-#[cfg(test)]
-mod tests {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    use super::*;
-
-    #[test]
-    fn only_the_user_can_read_a_saved_secret() {
-        let folder = tempfile::tempdir().unwrap();
-        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        let path = folder.path().join("key.txt");
-        write(&path, b"public and long", false).unwrap();
-        assert_ne!(mode(&path), SECRET_FILE_MODE);
-        write(&path, b"secret", true).unwrap();
-        assert_eq!(mode(&path), SECRET_FILE_MODE);
-        assert_eq!(std::fs::read(&path).unwrap(), b"secret");
-        assert!(write(&folder.path().join("none/key.txt"), b"", true).is_err());
-    }
 }

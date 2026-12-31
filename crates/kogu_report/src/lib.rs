@@ -6,6 +6,7 @@
 )]
 
 mod actions;
+mod disk;
 mod parts;
 mod section;
 mod view;
