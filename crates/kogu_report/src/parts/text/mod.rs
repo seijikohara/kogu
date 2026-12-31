@@ -114,9 +114,8 @@ impl Section for TextSection {
         }));
         let save = save_button(name).on_click(cx.listener(|this, _, window, cx| {
             let text = this.text.clone();
-            let name = format!("{}.{}", text.file_name, text.language.extension());
             save(
-                &name,
+                &text.save_name(),
                 text.is_secret,
                 move || text.content.clone(),
                 window,

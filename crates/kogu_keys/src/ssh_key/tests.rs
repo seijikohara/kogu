@@ -80,7 +80,8 @@ fn a_new_key_is_readable() {
             panic!("{report:?}");
         };
         assert!(private.is_secret && !public.is_secret);
-        assert_eq!(private.file_name, file_name);
+        assert_eq!(private.save_name(), file_name);
+        assert_eq!(public.save_name(), format!("{file_name}.pub"));
         assert!(!format!("{report:?}").contains(&private.content));
         assert_eq!(public.content.lines().count(), 1);
         assert!(public.content.trim_end().ends_with(" alice@example.com"));

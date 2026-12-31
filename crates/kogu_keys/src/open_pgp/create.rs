@@ -30,6 +30,8 @@ pub const KINDS: &[Choice] = &[
     Choice::new("rsa-4096", "RSA 4096"),
 ];
 
+/// The extension of text with ASCII armor, which `gpg` also writes.
+const EXTENSION: &str = "asc";
 pub const DEFAULT_END: &str = "2-years";
 pub const ENDS: &[Choice] = &[
     Choice::new("never", "Never"),
@@ -112,13 +114,15 @@ fn report(texts: Texts, control: &Control) -> Result<Report, Problem> {
         texts.private,
         Language::Pem,
         "openpgp-private-key",
-    );
+    )
+    .extension(EXTENSION);
     let public = Text::new(
         "Public key",
         texts.public,
         Language::Pem,
         "openpgp-public-key",
-    );
+    )
+    .extension(EXTENSION);
     Ok(Report::new()
         .with(private.secret())
         .with(public)

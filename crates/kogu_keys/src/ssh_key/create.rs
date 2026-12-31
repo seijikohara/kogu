@@ -89,26 +89,16 @@ pub fn create(input: &Input, control: &Control) -> Result<Report, Problem> {
     );
 
     let name = kind.file_name();
-    let public_name = match kind {
-        Kind::Ed25519 => "id_ed25519-public",
-        Kind::Rsa(_) => "id_rsa-public",
-        Kind::Ecdsa(_) => "id_ecdsa-public",
-    };
+    // `ssh` finds both files with the names of `ssh-keygen`.
+    let private = Text::new("Private key", pair.private, Language::Pem, name).extension("");
+    let public = Text::new("Public key", pair.public, Language::Plain, name).extension("pub");
     Ok(Report::new()
-        .with(Text::new("Private key", pair.private, Language::Pem, name).secret())
-        .with(Text::new(
-            "Public key",
-            pair.public,
-            Language::Plain,
-            public_name,
-        ))
+        .with(private.secret())
+        .with(public)
         .facts("Key", facts)
         .note(
             Tone::Plain,
-            format!(
-                "Save the private key as ~/.ssh/{name} without an extension, and run \
-                 `chmod 600 ~/.ssh/{name}`."
-            ),
+            format!("Save the private key as ~/.ssh/{name}, and run `chmod 600 ~/.ssh/{name}`."),
         )
         .note(
             Tone::Plain,

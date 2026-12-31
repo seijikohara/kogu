@@ -386,6 +386,12 @@ fn texts(report: &Report) -> [(&str, bool); 2] {
 #[test]
 fn a_new_key_is_readable() {
     let report = create("curve25519", "2-years", "");
+    let names = report.parts.iter().filter_map(|part| match part {
+        Part::Text(text) => Some(text.save_name()),
+        _ => None,
+    });
+    let names: Vec<_> = names.collect();
+    assert_eq!(names, ["openpgp-private-key.asc", "openpgp-public-key.asc"]);
     let [(private, true), (public, false)] = texts(&report) else {
         panic!("only the private key must be secret");
     };

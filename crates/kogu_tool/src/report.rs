@@ -26,10 +26,13 @@ pub struct Text {
     pub title: String,
     /// The text.
     pub content: String,
-    /// The language for the colors and for the extension of a saved file.
+    /// The language for the colors.
     pub language: Language,
     /// The name of a saved file without an extension, such as `formatted`.
     pub file_name: &'static str,
+    /// The extension of a saved file without a dot. A file with an empty extension has
+    /// only its name.
+    pub extension: &'static str,
     /// Whether the window hides the text until the user asks for it. A copy of the text
     /// also has a mark for clipboard managers.
     pub is_secret: bool,
@@ -49,7 +52,7 @@ impl fmt::Debug for Text {
 }
 
 impl Text {
-    /// Creates a text.
+    /// Creates a text. The language decides the extension of a saved file.
     pub fn new(
         title: impl Into<String>,
         content: impl Into<String>,
@@ -61,7 +64,25 @@ impl Text {
             content: content.into(),
             language,
             file_name,
+            extension: language.extension(),
             is_secret: false,
+        }
+    }
+
+    /// Selects another extension for a saved file, such as `pub`. An empty text removes
+    /// the extension.
+    #[must_use]
+    pub fn extension(mut self, extension: &'static str) -> Self {
+        self.extension = extension;
+        self
+    }
+
+    /// Returns the name of a saved file.
+    pub fn save_name(&self) -> String {
+        if self.extension.is_empty() {
+            self.file_name.to_owned()
+        } else {
+            format!("{}.{}", self.file_name, self.extension)
         }
     }
 
@@ -569,6 +590,14 @@ mod tests {
         assert_eq!(report.fact("Algorithm"), Some("HS256"));
         assert_eq!(report.fact("Type"), None);
         assert_eq!(Report::new().first_text(), "");
+    }
+
+    #[test]
+    fn a_text_can_have_another_extension() {
+        let key = Text::new("Key", "", Language::Pem, "id_rsa");
+        assert_eq!(key.save_name(), "id_rsa.pem");
+        assert_eq!(key.clone().extension("pub").save_name(), "id_rsa.pub");
+        assert_eq!(key.extension("").save_name(), "id_rsa");
     }
 
     #[test]
