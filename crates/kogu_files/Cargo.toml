@@ -1,6 +1,6 @@
 [package]
 name = "kogu_files"
-description = "The tools of Kogu for files, folders, and images"
+description = "The tools of Kogu for files, folders, and disks"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

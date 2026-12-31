@@ -1,4 +1,4 @@
-//! The tools for files, folders, and images.
+//! The tools for files, folders, and disks.
 
 use kogu_tool::Tool;
 

@@ -1,6 +1,6 @@
 [package]
 name = "kogu_data"
-description = "The tools of Kogu for structured data, tables, and queries"
+description = "The tools of Kogu for structured data"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

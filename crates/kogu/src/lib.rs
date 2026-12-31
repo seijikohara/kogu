@@ -11,13 +11,16 @@ use kogu_tool::Tool;
 pub fn tools() -> Vec<Box<dyn Tool>> {
     let mut tools: Vec<Box<dyn Tool>> = [
         kogu_data::tools(),
+        kogu_table::tools(),
         kogu_encode::tools(),
         kogu_text::tools(),
         kogu_security::tools(),
+        kogu_keys::tools(),
         kogu_numbers::tools(),
         kogu_network::tools(),
         kogu_reference::tools(),
         kogu_files::tools(),
+        kogu_images::tools(),
     ]
     .into_iter()
     .flatten()

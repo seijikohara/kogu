@@ -67,11 +67,14 @@ dependencies = [
  "kogu_data",
  "kogu_encode",
  "kogu_files",
+ "kogu_images",
+ "kogu_keys",
  "kogu_macos",
  "kogu_network",
  "kogu_numbers",
  "kogu_reference",
  "kogu_security",
+ "kogu_table",
  "kogu_text",
  "kogu_tool",
 ]
@@ -92,6 +95,20 @@ dependencies = [
 
 [[package]]
 name = "kogu_files"
+version = "0.1.0"
+dependencies = [
+ "kogu_tool",
+]
+
+[[package]]
+name = "kogu_images"
+version = "0.1.0"
+dependencies = [
+ "kogu_tool",
+]
+
+[[package]]
+name = "kogu_keys"
 version = "0.1.0"
 dependencies = [
  "kogu_tool",
@@ -132,6 +149,13 @@ dependencies = [
 
 [[package]]
 name = "kogu_security"
+version = "0.1.0"
+dependencies = [
+ "kogu_tool",
+]
+
+[[package]]
+name = "kogu_table"
 version = "0.1.0"
 dependencies = [
  "kogu_tool",

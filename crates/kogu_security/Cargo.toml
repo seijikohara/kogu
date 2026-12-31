@@ -1,6 +1,6 @@
 [package]
 name = "kogu_security"
-description = "The tools of Kogu for keys, certificates, and checksums"
+description = "The tools of Kogu for tokens, certificates, checksums, and passwords"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

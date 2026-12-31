@@ -1,4 +1,4 @@
-//! The tools for keys, certificates, and checksums.
+//! The tools for tokens, certificates, checksums, and passwords.
 
 use kogu_tool::Tool;
 

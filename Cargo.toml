@@ -15,11 +15,14 @@ publish = false
 kogu_data = { path = "crates/kogu_data" }
 kogu_encode = { path = "crates/kogu_encode" }
 kogu_files = { path = "crates/kogu_files" }
+kogu_images = { path = "crates/kogu_images" }
+kogu_keys = { path = "crates/kogu_keys" }
 kogu_macos = { path = "crates/kogu_macos" }
 kogu_network = { path = "crates/kogu_network" }
 kogu_numbers = { path = "crates/kogu_numbers" }
 kogu_reference = { path = "crates/kogu_reference" }
 kogu_security = { path = "crates/kogu_security" }
+kogu_table = { path = "crates/kogu_table" }
 kogu_text = { path = "crates/kogu_text" }
 kogu_tool = { path = "crates/kogu_tool" }
 

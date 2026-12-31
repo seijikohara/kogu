@@ -1,4 +1,4 @@
-//! The tools for structured data, tables, and queries.
+//! The tools for structured data.
 
 use kogu_tool::Tool;
 
