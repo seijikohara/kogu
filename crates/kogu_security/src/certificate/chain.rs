@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use kogu_tool::{Control, Problem, Tone};
-use x509_parser::prelude::X509Certificate;
+use x509_parser::prelude::{X509Certificate, X509Version};
 
 use super::{
     method::{self, Check},
@@ -53,21 +53,51 @@ pub fn conclusion(
             path.push(next);
             last = next;
         }
-        if path.len() == certificates.len() {
-            return Ok(complete(certificates, &path));
+        let is_wrong = matches!(issuers[last], Issuer::Wrong(_) | Issuer::Unknown(_));
+        if path.len() == certificates.len() && !is_wrong {
+            let is_root_known = !matches!(issuers[last], Issuer::ItselfUnknown);
+            return Ok(complete(certificates, &path, is_root_known));
         }
     }
     Ok(broken(certificates, &issuers))
 }
 
+/// Returns the conclusion about the signature of one certificate with its own name as the
+/// issuer. `None` means that the signature is valid, or that another certificate is the
+/// issuer.
+pub fn own_signature(certificate: &X509Certificate<'_>) -> Option<(Tone, String)> {
+    if certificate.issuer().as_raw() != certificate.subject().as_raw() {
+        return None;
+    }
+    match signed_by(certificate, certificate) {
+        Check::Valid => None,
+        Check::Wrong => Some((
+            Tone::Bad,
+            "The certificate has its own name as the issuer, but its signature does not belong to its own key."
+                .to_owned(),
+        )),
+        Check::Unknown => {
+            let method = method::method(&certificate.signature_algorithm).name;
+            let text = format!(
+                "The tool cannot check the signature of the certificate with the method {method}."
+            );
+            Some((Tone::Caution, text))
+        }
+    }
+}
+
 /// The certificate that signed another one.
 enum Issuer {
     Found(usize),
-    /// The certificate has its own name as the issuer.
+    /// The certificate has its own name as the issuer, and its own key signed it.
     Itself,
+    /// The certificate has its own name as the issuer, but the tool does not know the
+    /// method of its signature.
+    ItselfUnknown,
     /// No certificate has the name of the issuer.
     Missing,
-    /// The name fits, but the signature belongs to another key.
+    /// The name fits, but the signature belongs to another key. The number can be the one
+    /// of the certificate itself.
     Wrong(usize),
     /// The name fits, but the tool does not know the method.
     Unknown(usize),
@@ -80,23 +110,24 @@ fn issuer(
     by_name: &HashMap<&[u8], Vec<usize>>,
 ) -> Issuer {
     let name = certificate.issuer().as_raw();
-    if name == certificate.subject().as_raw() {
-        return Issuer::Itself;
-    }
     let mut result = Issuer::Missing;
+    if name == certificate.subject().as_raw() {
+        // An authority can sign its new key with its old one, so the search continues.
+        result = match signed_by(certificate, certificate) {
+            Check::Valid => return Issuer::Itself,
+            Check::Wrong => Issuer::Wrong(index),
+            Check::Unknown => Issuer::ItselfUnknown,
+        };
+    }
+    let is_own = !matches!(result, Issuer::Missing);
     let candidates = by_name.get(name).into_iter().flatten().copied();
     for candidate in candidates.take(CANDIDATE_LIMIT) {
         if candidate == index {
             continue;
         }
-        let check = method::check(
-            &certificate.signature_algorithm,
-            certificate.tbs_certificate.as_ref(),
-            &certificate.signature_value.data,
-            certificates[candidate].public_key(),
-        );
-        match check {
+        match signed_by(certificate, &certificates[candidate]) {
             Check::Valid => return Issuer::Found(candidate),
+            _ if is_own => {}
             Check::Wrong => result = Issuer::Wrong(candidate),
             Check::Unknown => result = Issuer::Unknown(candidate),
         }
@@ -104,13 +135,57 @@ fn issuer(
     result
 }
 
+/// Compares the signature of a certificate with the key of another one.
+fn signed_by(certificate: &X509Certificate<'_>, issuer: &X509Certificate<'_>) -> Check {
+    method::check(
+        &certificate.signature_algorithm,
+        certificate.tbs_certificate.as_ref(),
+        &certificate.signature_value.data,
+        issuer.public_key(),
+    )
+}
+
+/// Returns why a certificate must not sign other certificates. RFC 5280, 6.1.4, contains
+/// the rules. A certificate of version 1 cannot contain the extensions.
+fn forbidden_issuer(certificate: &X509Certificate<'_>, number: usize) -> Option<String> {
+    if certificate.version() != X509Version::V3 {
+        return None;
+    }
+    let name = names::short(certificate.subject());
+    let constraints = certificate.basic_constraints().ok().flatten();
+    if !constraints.is_some_and(|constraints| constraints.value.ca) {
+        return Some(format!(
+            "Certificate {number} ({name}) is not a certificate authority, so it must not sign other certificates."
+        ));
+    }
+    // An unreadable extension gives no permission.
+    let permits = match certificate.key_usage() {
+        Ok(None) => true,
+        Ok(Some(usage)) => usage.value.key_cert_sign(),
+        Err(_) => false,
+    };
+    (!permits).then(|| {
+        format!(
+            "The key usage of certificate {number} ({name}) does not permit it to sign other certificates."
+        )
+    })
+}
+
 /// Returns the conclusion for a path through all certificates.
-fn complete(certificates: &[X509Certificate<'_>], path: &[usize]) -> (Tone, String) {
+fn complete(
+    certificates: &[X509Certificate<'_>],
+    path: &[usize],
+    is_root_known: bool,
+) -> (Tone, String) {
     let amount = certificates.len();
     let is_ordered = path
         .iter()
         .enumerate()
         .all(|(place, index)| place == *index);
+    let last = &certificates[path[path.len() - 1]];
+    let issuer = names::short(last.issuer());
+    let is_root = last.issuer().as_raw() == last.subject().as_raw();
+    let mut sentences = Vec::new();
     if !is_ordered {
         let mut order: Vec<_> = path
             .iter()
@@ -120,24 +195,37 @@ fn complete(certificates: &[X509Certificate<'_>], path: &[usize]) -> (Tone, Stri
         if amount > LISTED_LIMIT {
             order.push("…".to_owned());
         }
-        let text = format!(
+        sentences.push(format!(
             "The {amount} certificates form a chain, but their order is wrong. The correct order is {}.",
             order.join(", ")
-        );
-        return (Tone::Caution, text);
-    }
-    let last = &certificates[amount - 1];
-    let issuer = names::short(last.issuer());
-    let text = if last.issuer().as_raw() == last.subject().as_raw() {
-        format!(
-            "The {amount} certificates form a chain up to the root certificate {issuer}. All signatures are valid."
-        )
+        ));
+    } else if is_root {
+        sentences.push(format!(
+            "The {amount} certificates form a chain up to the root certificate {issuer}."
+        ));
     } else {
-        format!(
-            "The {amount} certificates form a chain. All signatures are valid. The next issuer is {issuer}."
-        )
+        sentences.push(format!("The {amount} certificates form a chain."));
+    }
+    if !is_root_known {
+        let method = method::method(&last.signature_algorithm).name;
+        sentences.push(format!(
+            "The tool cannot check the signature of the root certificate with the method {method}."
+        ));
+    } else if is_ordered {
+        sentences.push("All signatures are valid.".to_owned());
+        if !is_root {
+            sentences.push(format!("The next issuer is {issuer}."));
+        }
+    }
+    let mut issuers = path.iter().skip(1);
+    let forbidden = issuers.find_map(|index| forbidden_issuer(&certificates[*index], index + 1));
+    let tone = if is_ordered && is_root_known && forbidden.is_none() {
+        Tone::Good
+    } else {
+        Tone::Caution
     };
-    (Tone::Good, text)
+    sentences.extend(forbidden);
+    (tone, sentences.join(" "))
 }
 
 /// Returns the most important reason why the certificates form no chain.
@@ -148,6 +236,12 @@ fn broken(certificates: &[X509Certificate<'_>], issuers: &[Issuer]) -> (Tone, St
         _ => None,
     });
     if let Some((index, other)) = wrong {
+        if index == other {
+            let text = format!(
+                "Certificate {index} has its own name as the issuer, but its signature does not belong to its own key."
+            );
+            return (Tone::Bad, text);
+        }
         let text = format!(
             "The signature of certificate {index} does not belong to the key of certificate {other}, although the names match."
         );

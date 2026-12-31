@@ -2,7 +2,7 @@
 
 use std::time::SystemTime;
 
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::{SignedDuration, Timestamp, civil, tz::TimeZone};
 use kogu_tool::format;
 
 const MINUTE: i64 = 60;
@@ -10,6 +10,10 @@ const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
 /// The average length of a year in the Gregorian calendar, in seconds.
 const YEAR: i64 = 31_556_952;
+
+/// The last second of the year 9999, in seconds after 1970. A certificate without an end
+/// has the time as its end (RFC 5280, 4.1.2.5).
+pub const LAST_SECOND: i64 = 253_402_300_799;
 
 /// The present time and the time zone of the user. A test uses a fixed time.
 #[derive(Clone, Debug)]
@@ -52,7 +56,9 @@ impl Clock {
     /// Returns a time, such as `2026-12-31 10:15:00 +09:00`. `None` means that the number
     /// is outside the years that a date can have.
     pub fn date_time(&self, second: i64) -> Option<String> {
-        let time = Timestamp::from_second(second).ok()?;
+        let Ok(time) = Timestamp::from_second(second) else {
+            return utc(second);
+        };
         let time = time.to_zoned_datetime(self.zone.clone());
         Some(time.strftime("%Y-%m-%d %H:%M:%S %:z").to_string())
     }
@@ -67,6 +73,14 @@ impl Clock {
             _ => format!("in {length}"),
         }
     }
+}
+
+/// Returns a time in UTC. The function knows all days until the end of the year 9999. A
+/// time with a zone ends one day earlier, because the zone can move it into the next year.
+fn utc(second: i64) -> Option<String> {
+    let start = civil::date(1970, 1, 1).at(0, 0, 0, 0);
+    let time = start.checked_add(SignedDuration::from_secs(second)).ok()?;
+    Some(time.strftime("%Y-%m-%d %H:%M:%S +00:00").to_string())
 }
 
 /// Returns a number of seconds in the largest unit with at least two complete parts, such
@@ -114,6 +128,10 @@ mod tests {
         clock.zone = TimeZone::fixed(jiff::tz::offset(9));
         let tokyo = clock.date_time(1_798_679_700).unwrap();
         assert_eq!(tokyo, "2026-12-31 10:15:00 +09:00");
+        // `date -u -r 253402300799` prints `Fri Dec 31 23:59:59 UTC 9999`.
+        let last = clock.date_time(LAST_SECOND).unwrap();
+        assert_eq!(last, "9999-12-31 23:59:59 +00:00");
+        assert_eq!(clock.date_time(LAST_SECOND + 1), None);
         assert_eq!(clock.date_time(i64::MAX), None);
     }
 }

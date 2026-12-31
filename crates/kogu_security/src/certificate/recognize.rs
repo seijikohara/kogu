@@ -11,7 +11,10 @@ use super::{
     names,
     source::{Kind, kind_of_label},
 };
-use crate::{clock::Clock, pem};
+use crate::{
+    clock::{Clock, LAST_SECOND},
+    pem,
+};
 
 /// The part of a long text or of a file that the start page examines, in bytes.
 const START: usize = 65_536;
@@ -90,13 +93,13 @@ fn describe_der(kind: Kind, der: &[u8], clock: &Clock) -> Option<String> {
         Kind::Certificate => {
             let (_, certificate) = X509Certificate::from_der(der).ok()?;
             let end = certificate.validity().not_after.timestamp();
-            let verb = if end < clock.second() {
-                "expired"
-            } else {
-                "expires"
+            let state = match end {
+                LAST_SECOND => "without an expiry date".to_owned(),
+                _ if end < clock.second() => format!("expired {}", clock.distance(end)),
+                _ => format!("expires {}", clock.distance(end)),
             };
             let name = names::short(certificate.subject());
-            format!(" for {name}, {verb} {}", clock.distance(end))
+            format!(" for {name}, {state}")
         }
         Kind::Request => {
             let (_, request) = X509CertificationRequest::from_der(der).ok()?;

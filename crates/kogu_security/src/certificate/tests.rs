@@ -469,3 +469,191 @@ fn the_start_page_names_the_certificate() {
         assert!(recognize(text).is_none(), "{text}");
     }
 }
+
+/// Returns the DER form of the first block.
+fn der(source: &str) -> Vec<u8> {
+    pem::blocks(source).remove(0).content.unwrap()
+}
+
+/// Returns a copy of `ROOT` with another text at the place of `old`.
+fn changed_root(old: &[u8], new: &[u8]) -> String {
+    let mut der = der(ROOT);
+    let start = der.windows(old.len()).rposition(|part| part == old);
+    let start = start.unwrap();
+    der[start..start + new.len()].copy_from_slice(new);
+    pem::write("CERTIFICATE", &der)
+}
+
+/// `openssl verify -check_ss_sig` accepts `ROOT`, and rejects both changed certificates.
+#[test]
+fn a_changed_root_certificate_has_a_wrong_signature() {
+    let mut damaged = der(ROOT);
+    *damaged.last_mut().unwrap() ^= 1;
+    let damaged = pem::write("CERTIFICATE", &damaged);
+    // The end of the validity changes from 2036 to 2049.
+    let longer = changed_root(b"\x17\x0d360101", b"\x17\x0d490101");
+    assert!(
+        at(&longer, NOW)
+            .fact("Valid until")
+            .unwrap()
+            .starts_with("2049")
+    );
+    for root in [damaged.as_str(), &longer] {
+        for source in [
+            [LEAF, INTER, root].concat(),
+            [root, LEAF, INTER].concat(),
+            [LEAF, root].concat(),
+            [root, root].concat(),
+        ] {
+            let report = at(&source, NOW);
+            let (tone, text) = notes(&report)[0];
+            assert_eq!(tone, Tone::Bad, "{text}");
+            assert!(text.contains("its own key"), "{text}");
+        }
+        // One certificate has no chain, but its signature is still wrong.
+        let report = at(root, NOW);
+        assert_eq!(
+            notes(&report)[0],
+            (
+                Tone::Bad,
+                "The certificate has its own name as the issuer, but its signature does not belong to its own key."
+            )
+        );
+        let report = certificate_report(&[der(root)], SystemTime::UNIX_EPOCH);
+        assert_eq!(notes(&report)[0].0, Tone::Bad);
+    }
+    assert_eq!(notes(&at(ROOT, NOW)).len(), 1);
+}
+
+/// `openssl` signed the root certificate with SHA-224, which the tool does not know.
+#[test]
+fn a_root_certificate_can_have_an_unknown_method() {
+    let source = include_str!("../../testdata/certificates/chain-unknown-root.pem");
+    let report = at(source, NOW);
+    assert_eq!(
+        notes(&report)[0],
+        (
+            Tone::Caution,
+            "The 2 certificates form a chain up to the root certificate Test Root. The tool cannot check the signature of the root certificate with the method ECDSA with SHA-224."
+        )
+    );
+    let root = pem::blocks(source).remove(1).content.unwrap();
+    let report = at(&pem::write("CERTIFICATE", &root), NOW);
+    assert_eq!(
+        notes(&report)[0],
+        (
+            Tone::Caution,
+            "The tool cannot check the signature of the certificate with the method ECDSA with SHA-224."
+        )
+    );
+}
+
+/// `openssl verify` rejects the first two chains with `invalid CA certificate`, and the
+/// third one with `key usage does not include certificate signing`. It accepts the last
+/// one, because a certificate of version 1 has no extensions.
+#[test]
+fn an_issuer_must_be_an_authority() {
+    let first = |source| {
+        let report = at(source, NOW);
+        let (tone, text) = notes(&report)[0];
+        (tone, text.to_owned())
+    };
+    let start = "The 3 certificates form a chain up to the root certificate Test Root. All signatures are valid.";
+    let no_authority = format!(
+        "{start} Certificate 2 (Test Intermediate) is not a certificate authority, so it must not sign other certificates."
+    );
+    for source in [
+        include_str!("../../testdata/certificates/chain-no-authority.pem"),
+        include_str!("../../testdata/certificates/chain-no-constraints.pem"),
+    ] {
+        assert_eq!(first(source), (Tone::Caution, no_authority.clone()));
+    }
+    let source = include_str!("../../testdata/certificates/chain-no-usage.pem");
+    let no_usage = format!(
+        "{start} The key usage of certificate 2 (Test Intermediate) does not permit it to sign other certificates."
+    );
+    assert_eq!(first(source), (Tone::Caution, no_usage));
+    let source = include_str!("../../testdata/certificates/chain-version-1.pem");
+    assert_eq!(first(source).0, Tone::Good);
+}
+
+/// RFC 5280, 4.1.2.5, defines the time 99991231235959Z for a certificate without an end.
+#[test]
+fn a_certificate_can_have_no_end() {
+    const FOREVER: &str = include_str!("../../testdata/certificates/no-expiry.pem");
+    let report = at(FOREVER, NOW);
+    assert_eq!(
+        notes(&report),
+        [(
+            Tone::Good,
+            "The certificate is in its validity period. It has no expiry date."
+        )]
+    );
+    assert_eq!(report.fact("Valid until"), Some("No expiry"));
+    let found = Certificate.recognize(Clip::Text(FOREVER)).unwrap();
+    assert_eq!(
+        found.description,
+        "Certificate for forever.example.com, without an expiry date"
+    );
+    let table = at(&FOREVER.repeat(DETAILS_LIMIT + 1), NOW);
+    let table = table.parts.iter().find_map(|part| match part {
+        Part::Table(table) => Some(table),
+        _ => None,
+    });
+    assert_eq!(table.unwrap().rows[0][3].text, "No expiry");
+
+    // One second less is a usual date, although the time library ends one day earlier.
+    let mut other = der(FOREVER);
+    let place = other
+        .windows(15)
+        .position(|part| part == b"99991231235959Z");
+    other[place.unwrap() + 13] = b'8';
+    let report = at(&pem::write("CERTIFICATE", &other), NOW);
+    assert_eq!(
+        report.fact("Valid until"),
+        Some("9999-12-31 23:59:58 +00:00")
+    );
+}
+
+/// `openssl ca -gencrl` created the first list. A script removed the field `nextUpdate`
+/// from the second one, and `openssl dgst -sign` signed it.
+#[test]
+fn a_revocation_list_has_a_time() {
+    let first = |source, second| {
+        let report = at(source, second);
+        let texts = notes(&report);
+        assert_eq!(
+            texts[1],
+            (
+                Tone::Plain,
+                "The signature of the list is not checked, because the key of the issuer is not in the list."
+            )
+        );
+        (texts[0].0, texts[0].1.to_owned())
+    };
+    let future = include_str!("../../testdata/certificates/crl-future.pem");
+    assert_eq!(
+        first(future, NOW),
+        (
+            Tone::Caution,
+            "The list is not valid yet. It contains 0 revoked certificates. It becomes valid in 3 years.".to_owned()
+        )
+    );
+    // 1 January 2030, 00:00:00 UTC. `date -u -r 1893456000` prints the date.
+    assert_eq!(first(future, 1_893_456_000).0, Tone::Good);
+    let no_next = include_str!("../../testdata/certificates/crl-no-next.pem");
+    assert_eq!(
+        first(no_next, NOW),
+        (
+            Tone::Caution,
+            "The list does not say when the next list is due, so it can be out of date. It contains 0 revoked certificates.".to_owned()
+        )
+    );
+    assert_eq!(
+        first(CRL, NOW + 60 * DAY),
+        (
+            Tone::Caution,
+            "The list is out of date. It contains 2 revoked certificates. The next list was due 28 days ago.".to_owned()
+        )
+    );
+}

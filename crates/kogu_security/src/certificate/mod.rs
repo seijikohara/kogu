@@ -22,7 +22,12 @@ use x509_parser::prelude::{
     X509CertificationRequest, X509Extension,
 };
 
-use crate::{bytes, clock::Clock, keys::SHORTEST_RSA_KEY, pem};
+use crate::{
+    bytes,
+    clock::{Clock, LAST_SECOND},
+    keys::SHORTEST_RSA_KEY,
+    pem,
+};
 use method::Check;
 use source::Source;
 
@@ -152,8 +157,12 @@ fn describe(ders: &[&[u8]], clock: &Clock, control: &Control) -> Result<Report, 
             }
         }
     }
-    if certificates.len() > 1 {
-        let (tone, text) = chain::conclusion(&certificates, control)?;
+    let conclusion = match certificates.as_slice() {
+        [] => None,
+        [certificate] => chain::own_signature(certificate),
+        certificates => Some(chain::conclusion(certificates, control)?),
+    };
+    if let Some((tone, text)) = conclusion {
         report.parts.insert(0, Part::Note(Note { tone, text }));
     }
     if certificates.len() > DETAILS_LIMIT {
@@ -184,7 +193,7 @@ fn overview(certificates: &[X509Certificate<'_>], clock: &Clock) -> Table {
             Cell::ordered((index + 1).to_string(), index as f64),
             names::short(certificate.subject()).into(),
             names::short(certificate.issuer()).into(),
-            Cell::ordered(date_time(clock, end), end as f64).tone(tone),
+            Cell::ordered(end_text(clock, end), end as f64).tone(tone),
         ]
     });
     Table {
@@ -204,6 +213,15 @@ fn date_time(clock: &Clock, second: i64) -> String {
     text.unwrap_or_else(|| second.to_string())
 }
 
+/// Returns the end of a certificate.
+fn end_text(clock: &Clock, second: i64) -> String {
+    if second == LAST_SECOND {
+        "No expiry".to_owned()
+    } else {
+        date_time(clock, second)
+    }
+}
+
 /// Returns the conclusion about the time of a certificate, without the subject of the
 /// sentence.
 fn validity(certificate: &X509Certificate<'_>, clock: &Clock) -> (Tone, String) {
@@ -218,6 +236,9 @@ fn validity(certificate: &X509Certificate<'_>, clock: &Clock) -> (Tone, String) 
         (Tone::Bad, text)
     } else if now > end {
         (Tone::Bad, format!("expired {}.", clock.distance(end)))
+    } else if end == LAST_SECOND {
+        let text = "is in its validity period. It has no expiry date.";
+        (Tone::Good, text.to_owned())
     } else if end - now < EXPIRY_WARNING {
         (Tone::Caution, format!("expires {}.", clock.distance(end)))
     } else {
@@ -271,7 +292,12 @@ fn push_certificate(
             ""
         }),
         Fact::new("Valid from", date_time(clock, start)).note(clock.distance(start)),
-        Fact::new("Valid until", date_time(clock, end)).note(clock.distance(end)),
+        Fact::new("Valid until", end_text(clock, end)).note(if end == LAST_SECOND {
+            // RFC 5280 calls the time "no well-defined expiration date".
+            "The certificate contains the last second of the year 9999.".to_owned()
+        } else {
+            clock.distance(end)
+        }),
         Fact::new(
             "Serial number",
             bytes::hex_with_colons(certificate.raw_serial()),
@@ -456,7 +482,22 @@ fn list(report: &mut Report, der: &[u8], clock: &Clock, control: &Control) -> Re
     let revoked = &list.tbs_cert_list.revoked_certificates;
     let amount = format::count(revoked.len(), "revoked certificate");
     let next = list.next_update().map(|time| time.timestamp());
+    let issued = list.last_update().timestamp();
     let (tone, text) = match next {
+        _ if issued > clock.second() => (
+            Tone::Caution,
+            format!(
+                "The list is not valid yet. It contains {amount}. It becomes valid {}.",
+                clock.distance(issued)
+            ),
+        ),
+        // RFC 5280, 5.1.2.5, requires the time of the next list.
+        None => (
+            Tone::Caution,
+            format!(
+                "The list does not say when the next list is due, so it can be out of date. It contains {amount}."
+            ),
+        ),
         Some(next) if next < clock.second() => (
             Tone::Caution,
             format!(
@@ -464,13 +505,17 @@ fn list(report: &mut Report, der: &[u8], clock: &Clock, control: &Control) -> Re
                 clock.distance(next)
             ),
         ),
-        _ => (
+        Some(_) => (
             Tone::Good,
             format!("The list is current. It contains {amount}."),
         ),
     };
     report.push(Note { tone, text });
-    let issued = list.last_update().timestamp();
+    report.push(Note {
+        tone: Tone::Plain,
+        text: "The signature of the list is not checked, because the key of the issuer is not in the list."
+            .to_owned(),
+    });
     let mut facts = vec![
         Fact::new("Issuer", names::distinguished(list.issuer())),
         Fact::new("Issued", date_time(clock, issued)).note(clock.distance(issued)),
