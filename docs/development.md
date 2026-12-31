@@ -24,7 +24,7 @@ flowchart TD
 5. **Result:** The tool returns a `Report` with typed parts, such as facts, tables, and texts. `kogu_report` draws the parts, and a tool contains no code for the window.
 6. **Next tool:** **Use in…** opens the search with a value of the result. The search shows the tools that recognize the value before the tools that only accept the value.
 
-The trail above the page keeps the last 8 tools with their values. The app keeps the trail only in the memory.
+The trail below the page keeps the last 8 tools with their values. The app keeps the trail only in the memory.
 
 ### Delays
 
