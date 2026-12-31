@@ -51,16 +51,6 @@ impl Format {
         }
     }
 
-    /// Returns the identifier of the choice.
-    pub const fn choice(self) -> &'static str {
-        match self {
-            Self::Json => "json",
-            Self::Yaml => "yaml",
-            Self::Xml => "xml",
-            Self::Toml => "toml",
-        }
-    }
-
     /// Returns the format that belongs to the extension of a file.
     pub fn from_path(path: &Path) -> Option<Self> {
         let extension = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -229,7 +219,7 @@ mod tests {
     fn each_target_has_a_format() {
         for choice in TARGETS {
             let format = Format::from_choice(choice.id).unwrap();
-            assert_eq!((format.choice(), format.name()), (choice.id, choice.label));
+            assert_eq!(format.name(), choice.label);
         }
         assert_eq!(Format::from_choice(DETECT), None);
     }

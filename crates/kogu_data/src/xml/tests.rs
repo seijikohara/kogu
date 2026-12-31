@@ -2,7 +2,7 @@
 
 use kogu_tool::Control;
 
-use super::*;
+use super::{value::Changed, *};
 use crate::{json, output::Style, value::sort_keys};
 
 fn parse(source: &str) -> Tree<'_> {

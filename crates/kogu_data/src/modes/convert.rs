@@ -30,7 +30,7 @@ pub fn run(source: &Source, to: Format, control: &Control) -> Result<Report, Pro
         Format::Toml => to_toml(values.into_root(), &mut notes)?,
     };
     let mut report = Report::new();
-    add_text(&mut report, to.name(), output, to, "converted");
+    add_text(&mut report, to.name(), output, to.language(), "converted");
     Ok(with_notes(notes, report))
 }
 

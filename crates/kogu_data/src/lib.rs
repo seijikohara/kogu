@@ -10,6 +10,7 @@ mod format;
 mod json;
 mod modes;
 mod output;
+mod query;
 mod recognize;
 mod stack;
 mod toml;

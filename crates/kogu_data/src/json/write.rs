@@ -5,9 +5,22 @@ use crate::{
     value::{Kind, Node},
 };
 
+/// The highest number of bytes in a preview. A row of a table has no space for more.
+const MAX_PREVIEW: usize = 200;
+
 /// Writes a value as strict JSON.
 pub fn write(node: &Node, style: Style) -> Output {
     write_with(node, style, None)
+}
+
+/// Adds a value to a text.
+pub fn write_to(output: &mut Output, node: &Node, style: Style) {
+    let mut writer = Writer {
+        style,
+        source: None,
+        output,
+    };
+    writer.value(node, 0);
 }
 
 /// Writes a value from a JSON source. The texts and the keys keep their escapes.
@@ -17,13 +30,35 @@ pub fn write_source(node: &Node, style: Style, source: &str) -> Output {
 
 fn write_with(node: &Node, style: Style, source: Option<&str>) -> Output {
     let mut output = Output::default();
-    Writer {
+    let mut writer = Writer {
         style,
         source,
         output: &mut output,
-    }
-    .value(node, 0);
+    };
+    writer.value(node, 0);
     output
+}
+
+/// Writes values as the entries of a list.
+pub fn write_list(nodes: &[&Node], style: Style) -> Output {
+    let mut output = Output::default();
+    let mut writer = Writer {
+        style,
+        source: None,
+        output: &mut output,
+    };
+    writer.list(nodes.iter().copied(), 0);
+    output
+}
+
+/// Returns the start of a value in one line.
+pub fn preview(node: &Node) -> String {
+    let mut output = Output::with_limit(MAX_PREVIEW);
+    write_to(&mut output, node, Style::Compact);
+    if output.is_full {
+        output.text.push('\u{2026}');
+    }
+    output.text
 }
 
 /// Returns a text in double quotes.
@@ -62,20 +97,8 @@ impl Writer<'_> {
             Kind::Number(number) => self.output.push(number),
             Kind::NotFinite(number) => self.output.push(&quote(number.name())),
             Kind::Text(text) | Kind::Date(text) => self.text(text, &node.span),
-            Kind::List(items) if items.is_empty() => self.output.push("[]"),
+            Kind::List(items) => self.list(items.iter(), level),
             Kind::Map(members) if members.is_empty() => self.output.push("{}"),
-            Kind::List(items) => {
-                self.output.push("[");
-                for (index, item) in items.iter().enumerate() {
-                    if self.output.is_full {
-                        return;
-                    }
-                    self.start_entry(index, level);
-                    self.value(item, level + 1);
-                }
-                self.output.line(self.style, level);
-                self.output.push("]");
-            }
             Kind::Map(members) => {
                 self.output.push("{");
                 for (index, member) in members.iter().enumerate() {
@@ -92,6 +115,23 @@ impl Writer<'_> {
                 self.output.push("}");
             }
         }
+    }
+
+    fn list<'n>(&mut self, items: impl ExactSizeIterator<Item = &'n Node>, level: usize) {
+        if items.len() == 0 {
+            self.output.push("[]");
+            return;
+        }
+        self.output.push("[");
+        for (index, item) in items.enumerate() {
+            if self.output.is_full {
+                return;
+            }
+            self.start_entry(index, level);
+            self.value(item, level + 1);
+        }
+        self.output.line(self.style, level);
+        self.output.push("]");
     }
 
     fn start_entry(&mut self, index: usize, level: usize) {

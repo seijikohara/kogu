@@ -1,0 +1,446 @@
+//! Runs an expression on the nodes of an XML text.
+
+use std::collections::HashSet;
+
+use kogu_tool::{Control, Problem};
+
+use super::{
+    super::problem,
+    functions,
+    parse::{Axis, Expression, Operator, Start, Step, Test},
+    value::{NodeId, Value, from_number, to_number},
+};
+use crate::xml::{Attribute, Tree, XmlKind, decode, normalize_lines};
+
+/// The node, its position, and the number of nodes in the current step.
+#[derive(Clone, Copy, Debug)]
+pub struct Context {
+    /// The current node.
+    pub node: NodeId,
+    /// The position from 1.
+    pub position: usize,
+    /// The number of nodes.
+    pub size: usize,
+}
+
+/// Runs expressions on a tree.
+#[derive(Debug)]
+pub struct Evaluator<'a> {
+    tree: &'a Tree<'a>,
+    control: &'a Control,
+}
+
+impl<'a> Evaluator<'a> {
+    /// Creates an evaluator for a tree.
+    pub const fn new(tree: &'a Tree<'a>, control: &'a Control) -> Self {
+        Self { tree, control }
+    }
+
+    /// Returns the value of an expression.
+    ///
+    /// # Errors
+    ///
+    /// Returns a problem if an operand has a wrong type, or if the user canceled the tool.
+    pub fn evaluate(&self, expression: &Expression, context: Context) -> Result<Value, Problem> {
+        Ok(match expression {
+            Expression::Text(text) => Value::Text(text.clone()),
+            Expression::Number(number) => Value::Number(*number),
+            Expression::Negative(value) => {
+                Value::Number(-self.number(&self.evaluate(value, context)?))
+            }
+            Expression::Call(function, arguments) => {
+                functions::call(self, *function, arguments, context)?
+            }
+            Expression::Binary(operator, left, right) => {
+                self.binary(*operator, left, right, context)?
+            }
+            Expression::Filter(value, predicates) => {
+                let mut nodes = self.nodes(value, context)?;
+                for predicate in predicates {
+                    nodes = self.filter(nodes, predicate)?;
+                }
+                Value::Nodes(nodes)
+            }
+            Expression::Path(start, steps) => {
+                let mut nodes = match start {
+                    Start::Document => vec![NodeId::new(0)],
+                    Start::Current => vec![context.node],
+                    Start::Nodes(value) => self.nodes(value, context)?,
+                };
+                for step in steps {
+                    nodes = self.step(&nodes, step)?;
+                }
+                Value::Nodes(nodes)
+            }
+        })
+    }
+
+    fn nodes(&self, expression: &Expression, context: Context) -> Result<Vec<NodeId>, Problem> {
+        match self.evaluate(expression, context)? {
+            Value::Nodes(nodes) => Ok(nodes),
+            _ => Err(
+                problem("The query uses a value in a place where XPath needs nodes.")
+                    .hint("Use a path on both sides of | and before [ or /."),
+            ),
+        }
+    }
+
+    fn binary(
+        &self,
+        operator: Operator,
+        left: &Expression,
+        right: &Expression,
+        context: Context,
+    ) -> Result<Value, Problem> {
+        if operator == Operator::Union {
+            let mut nodes = self.nodes(left, context)?;
+            nodes.extend(self.nodes(right, context)?);
+            nodes.sort_unstable();
+            nodes.dedup();
+            return Ok(Value::Nodes(nodes));
+        }
+        let left = self.evaluate(left, context)?;
+        match operator {
+            Operator::And if !left.is_true() => return Ok(Value::Boolean(false)),
+            Operator::Or if left.is_true() => return Ok(Value::Boolean(true)),
+            _ => {}
+        }
+        let right = self.evaluate(right, context)?;
+        let calculate = |function: fn(f64, f64) -> f64| {
+            Value::Number(function(self.number(&left), self.number(&right)))
+        };
+        Ok(match operator {
+            Operator::And | Operator::Or => Value::Boolean(right.is_true()),
+            Operator::Add => calculate(|a, b| a + b),
+            Operator::Subtract => calculate(|a, b| a - b),
+            Operator::Multiply => calculate(|a, b| a * b),
+            Operator::Divide => calculate(|a, b| a / b),
+            Operator::Remainder => calculate(|a, b| a % b),
+            _ => Value::Boolean(self.compare(operator, &left, &right)?),
+        })
+    }
+
+    /// Compares two values as in section 3.4 of the specification.
+    fn compare(&self, operator: Operator, left: &Value, right: &Value) -> Result<bool, Problem> {
+        if let Value::Boolean(value) = left {
+            return Ok(compare_booleans(operator, *value, right.is_true()));
+        }
+        if let Value::Boolean(value) = right {
+            return Ok(compare_booleans(operator, left.is_true(), *value));
+        }
+        let texts = |value: &Value| -> Result<Vec<String>, Problem> {
+            let Value::Nodes(nodes) = value else {
+                return Ok(vec![self.text(value)]);
+            };
+            let mut texts = Vec::with_capacity(nodes.len());
+            for node in nodes {
+                self.control.check()?;
+                texts.push(self.node_text(*node));
+            }
+            Ok(texts)
+        };
+        let is_number = matches!(left, Value::Number(_)) || matches!(right, Value::Number(_));
+        let is_equality = matches!(operator, Operator::Equal | Operator::NotEqual);
+        if is_equality && !is_number {
+            let left: HashSet<_> = texts(left)?.into_iter().collect();
+            let right = texts(right)?;
+            return Ok(match operator {
+                Operator::Equal => right.iter().any(|text| left.contains(text)),
+                // A pair with two different texts exists except if all texts are equal.
+                _ => right
+                    .iter()
+                    .any(|text| left.len() > usize::from(left.contains(text))),
+            });
+        }
+        let numbers = |value: &Value| -> Result<Vec<f64>, Problem> {
+            if let Value::Number(number) = value {
+                return Ok(vec![*number]);
+            }
+            Ok(texts(value)?.iter().map(|text| to_number(text)).collect())
+        };
+        let left = numbers(left)?;
+        let right = numbers(right)?;
+        for a in &left {
+            self.control.check()?;
+            if right.iter().any(|b| compare_numbers(operator, *a, *b)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Returns the nodes of a step from all nodes.
+    fn step(&self, nodes: &[NodeId], step: &Step) -> Result<Vec<NodeId>, Problem> {
+        let mut result = Vec::new();
+        for node in nodes {
+            self.control.check()?;
+            let mut found = self.axis(*node, step.axis);
+            found.retain(|node| self.is_match(*node, step));
+            for predicate in &step.predicates {
+                found = self.filter(found, predicate)?;
+            }
+            result.append(&mut found);
+        }
+        if !result.is_sorted() {
+            result.sort_unstable();
+        }
+        result.dedup();
+        Ok(result)
+    }
+
+    /// Keeps the nodes for which a predicate is true. A number is a position.
+    fn filter(&self, nodes: Vec<NodeId>, predicate: &Expression) -> Result<Vec<NodeId>, Problem> {
+        let size = nodes.len();
+        let mut kept = Vec::new();
+        for (index, node) in nodes.into_iter().enumerate() {
+            self.control.check()?;
+            let position = index + 1;
+            let context = Context {
+                node,
+                position,
+                size,
+            };
+            let is_kept = match self.evaluate(predicate, context)? {
+                number @ Value::Number(_) => number == Value::from(position),
+                value => value.is_true(),
+            };
+            if is_kept {
+                kept.push(node);
+            }
+        }
+        Ok(kept)
+    }
+
+    /// Returns the nodes in a direction. A direction to the start has the nearest node first.
+    fn axis(&self, node: NodeId, axis: Axis) -> Vec<NodeId> {
+        let NodeId { id, .. } = node;
+        let nodes = &self.tree.nodes;
+        let end = if node.is_attribute() {
+            id
+        } else {
+            nodes[id].end
+        };
+        let parent = if node.is_attribute() {
+            Some(id)
+        } else {
+            (id > 0).then(|| nodes[id].parent)
+        };
+        let is_node = |id: &usize| self.is_node(*id);
+        let range = |start: usize, end: usize| -> Vec<NodeId> {
+            (start..end).filter(is_node).map(NodeId::new).collect()
+        };
+        let ancestors = || {
+            std::iter::successors(parent, |id| (*id > 0).then(|| nodes[*id].parent))
+                .map(NodeId::new)
+        };
+        let siblings = |is_wanted: &dyn Fn(usize) -> bool| -> Vec<NodeId> {
+            let siblings = parent.filter(|_| !node.is_attribute()).into_iter();
+            siblings
+                .flat_map(|parent| self.tree.children(parent))
+                .filter(|id| is_wanted(*id) && is_node(id))
+                .map(NodeId::new)
+                .collect()
+        };
+        match axis {
+            Axis::Itself => vec![node],
+            Axis::Parent => parent.map(NodeId::new).into_iter().collect(),
+            Axis::Ancestor => ancestors().collect(),
+            Axis::AncestorOrSelf => std::iter::once(node).chain(ancestors()).collect(),
+            Axis::Attribute => self.attributes(node),
+            Axis::Child if node.is_attribute() => Vec::new(),
+            Axis::Child => self
+                .tree
+                .children(id)
+                .filter(is_node)
+                .map(NodeId::new)
+                .collect(),
+            Axis::Descendant => range((id + 1).min(end), end),
+            Axis::DescendantOrSelf => {
+                let mut found = vec![node];
+                found.extend(range((id + 1).min(end), end));
+                found
+            }
+            // The content of the element follows its attributes.
+            Axis::Following if node.is_attribute() => range(id + 1, nodes.len()),
+            Axis::Following => range(end, nodes.len()),
+            Axis::FollowingSibling => siblings(&|sibling| sibling > id),
+            Axis::Preceding => {
+                let mut found = range(1, id);
+                found.retain(|other| nodes[other.id].end <= id);
+                found.reverse();
+                found
+            }
+            Axis::PrecedingSibling => {
+                let mut found = siblings(&|sibling| sibling < id);
+                found.reverse();
+                found
+            }
+        }
+    }
+
+    /// Returns the attributes. The declaration of a namespace is not an attribute of XPath.
+    fn attributes(&self, node: NodeId) -> Vec<NodeId> {
+        let element = self.tree.element(node.id).filter(|_| !node.is_attribute());
+        let attributes = element.map_or(&[][..], |element| &element.attributes);
+        attributes
+            .iter()
+            .enumerate()
+            .filter(|(_, attribute)| {
+                attribute.name != "xmlns" && !attribute.name.starts_with("xmlns:")
+            })
+            .map(|(index, _)| NodeId {
+                id: node.id,
+                attribute: index + 1,
+            })
+            .collect()
+    }
+
+    /// Returns whether a part of the tree is a node of XPath. The XML declaration, the
+    /// document type, and the later parts of a text are not.
+    fn is_node(&self, id: usize) -> bool {
+        match &self.tree.nodes[id].kind {
+            XmlKind::Doctype => false,
+            XmlKind::Instruction(target, _) => *target != "xml",
+            XmlKind::Text(_) | XmlKind::CData(_) => id == 0 || !self.is_text_after(id - 1, id),
+            _ => true,
+        }
+    }
+
+    /// Returns whether two parts in sequence are one text of XPath.
+    fn is_text_after(&self, first: usize, second: usize) -> bool {
+        let is_text = |id: usize| {
+            let node = self.tree.nodes.get(id);
+            node.is_some_and(|node| matches!(node.kind, XmlKind::Text(_) | XmlKind::CData(_)))
+        };
+        is_text(first)
+            && is_text(second)
+            && self.tree.nodes[first].parent == self.tree.nodes[second].parent
+    }
+
+    fn is_match(&self, node: NodeId, step: &Step) -> bool {
+        let is_named = || {
+            // The other types of nodes have no name for a test.
+            node.is_attribute() || self.tree.element(node.id).is_some()
+        };
+        let is_principal = || is_named() && node.is_attribute() == (step.axis == Axis::Attribute);
+        let kind = (!node.is_attribute()).then(|| &self.tree.nodes[node.id].kind);
+        match &step.test {
+            Test::Node => true,
+            Test::AnyName => is_principal(),
+            Test::Name(name) => is_principal() && self.name(node) == Some(name),
+            Test::Prefix(prefix) => {
+                let start = self.name(node).and_then(|name| name.split_once(':'));
+                is_principal() && start.is_some_and(|(start, _)| start == prefix)
+            }
+            Test::Text => matches!(kind, Some(XmlKind::Text(_) | XmlKind::CData(_))),
+            Test::Comment => matches!(kind, Some(XmlKind::Comment(_))),
+            Test::Instruction(None) => matches!(kind, Some(XmlKind::Instruction(..))),
+            Test::Instruction(Some(name)) => {
+                matches!(kind, Some(XmlKind::Instruction(target, _)) if target == name)
+            }
+        }
+    }
+
+    /// Returns an attribute.
+    pub fn attribute(&self, node: NodeId) -> Option<&Attribute<'a>> {
+        let index = node.attribute.checked_sub(1)?;
+        self.tree.element(node.id)?.attributes.get(index)
+    }
+
+    /// Returns the name of an element, an attribute, or a processing instruction.
+    pub fn name(&self, node: NodeId) -> Option<&'a str> {
+        if node.is_attribute() {
+            return self.attribute(node).map(|attribute| attribute.name);
+        }
+        match &self.tree.nodes[node.id].kind {
+            XmlKind::Element(element) => Some(element.name),
+            XmlKind::Instruction(target, _) => Some(target),
+            _ => None,
+        }
+    }
+
+    /// Returns the value of an attribute of the nearest element that has it.
+    pub fn inherited(&self, node: NodeId, name: &str) -> Option<String> {
+        let mut id = node.id;
+        loop {
+            let attributes = self.tree.element(id).map(|element| &element.attributes);
+            let found = attributes
+                .into_iter()
+                .flatten()
+                .find(|attribute| attribute.name == name);
+            if let Some(attribute) = found {
+                return Some(decode(attribute.value).into_owned());
+            }
+            if id == 0 {
+                return None;
+            }
+            id = self.tree.nodes[id].parent;
+        }
+    }
+
+    /// Returns the text of a value.
+    pub fn text(&self, value: &Value) -> String {
+        match value {
+            Value::Nodes(nodes) => nodes
+                .first()
+                .map_or_else(String::new, |node| self.node_text(*node)),
+            Value::Text(text) => text.clone(),
+            Value::Number(number) => from_number(*number),
+            Value::Boolean(value) => value.to_string(),
+        }
+    }
+
+    /// Returns the number of a value.
+    pub fn number(&self, value: &Value) -> f64 {
+        match value {
+            Value::Number(number) => *number,
+            Value::Boolean(value) => f64::from(u8::from(*value)),
+            _ => to_number(&self.text(value)),
+        }
+    }
+
+    /// Returns the text of a node without tags and entities.
+    pub fn node_text(&self, node: NodeId) -> String {
+        if let Some(attribute) = self.attribute(node) {
+            return decode(attribute.value).into_owned();
+        }
+        match &self.tree.nodes[node.id].kind {
+            XmlKind::Comment(text) | XmlKind::Instruction(_, text) => {
+                normalize_lines(text).into_owned()
+            }
+            XmlKind::Text(_) | XmlKind::CData(_) => self
+                .text_parts(node.id)
+                .map(|id| self.tree.text(id))
+                .collect(),
+            _ => self.tree.text(node.id),
+        }
+    }
+
+    /// Returns all parts of a text. The source can have a part in a CDATA section.
+    pub fn text_parts(&self, first: usize) -> impl Iterator<Item = usize> + '_ {
+        std::iter::successors(Some(first), |id| {
+            self.is_text_after(*id, id + 1).then(|| id + 1)
+        })
+    }
+}
+
+fn compare_booleans(operator: Operator, left: bool, right: bool) -> bool {
+    let number = |value: bool| f64::from(u8::from(value));
+    compare_numbers(operator, number(left), number(right))
+}
+
+#[expect(
+    clippy::float_cmp,
+    reason = "XPath compares two numbers without a tolerance"
+)]
+fn compare_numbers(operator: Operator, left: f64, right: f64) -> bool {
+    match operator {
+        Operator::Equal => left == right,
+        Operator::NotEqual => left != right,
+        Operator::Less => left < right,
+        Operator::LessOrEqual => left <= right,
+        Operator::Greater => left > right,
+        Operator::GreaterOrEqual => left >= right,
+        _ => false,
+    }
+}

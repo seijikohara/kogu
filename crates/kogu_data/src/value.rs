@@ -249,6 +249,26 @@ fn is_short_name(key: &str) -> bool {
     key.starts_with(is_start) && key.chars().all(|c| is_start(c) || c.is_ascii_digit())
 }
 
+/// The starts of the lines of a source, for the lines of many places.
+#[derive(Debug)]
+pub struct Lines(Vec<usize>);
+
+impl Lines {
+    /// Finds the lines of a source.
+    pub fn new(source: &str) -> Self {
+        let breaks = source
+            .bytes()
+            .enumerate()
+            .filter(|(_, byte)| *byte == b'\n');
+        Self(breaks.map(|(position, _)| position).collect())
+    }
+
+    /// Returns the number of the line at a byte. The first line is 1.
+    pub fn at(&self, byte: usize) -> usize {
+        1 + self.0.partition_point(|position| *position < byte)
+    }
+}
+
 /// Returns the number of the line at a byte. The first line is 1.
 pub fn line_at(source: &str, byte: usize) -> usize {
     let end = byte.min(source.len());
@@ -326,5 +346,10 @@ mod tests {
         assert_eq!(line_at("a\r\nb\n", 0), 1);
         assert_eq!(line_at("a\r\nb\n", 3), 2);
         assert_eq!(line_at("a\r\nb\n", 99), 3);
+        let source = "a\r\nb\n\nc";
+        let lines = Lines::new(source);
+        for byte in 0..=source.len() {
+            assert_eq!(lines.at(byte), line_at(source, byte), "{byte}");
+        }
     }
 }

@@ -1,15 +1,20 @@
 //! The tool for structured data.
 
 use kogu_tool::{
-    Choice, Clip, Control, Field, Group, Info, Input, Language, Problem, Recognition, Report, Tool,
+    Choice, Clip, Content, Control, Field, Group, Info, Input, Language, Problem, Recognition,
+    Report, Tool, format as texts,
 };
 
 use crate::{
     document::{Source, load},
     examples,
     format::{FORMATS, Format, TARGETS},
-    modes,
+    modes::{
+        self,
+        query::{JQ, LANGUAGES},
+    },
     output::{STYLES, Style},
+    query::{MAX_QUERY, QUERY, problem},
     recognize,
     stack::with_large_stack,
 };
@@ -35,11 +40,18 @@ static INFO: Info = Info {
     contacts: None,
 };
 
+/// The mode that finds values.
+pub const QUERY_MODE: &str = "query";
 /// The mode that converts a text to another format.
 pub const CONVERT_MODE: &str = "convert";
 
+/// The field with the language of the query. The mode for types has another field for the
+/// language of the program.
+pub const QUERY_LANGUAGE: &str = "query_language";
+
 const MODES: &[Choice] = &[
     Choice::new(FORMAT_MODE, "Format"),
+    Choice::new(QUERY_MODE, "Query"),
     Choice::new(CONVERT_MODE, "Convert"),
 ];
 
@@ -63,6 +75,7 @@ impl Tool for StructuredData {
             .hint("Paste JSON, YAML, XML, or TOML, or drop a file");
         let format = Field::choice(FORMAT, "Format", FORMATS);
         match input.mode() {
+            QUERY_MODE => query_fields(input, source, format),
             CONVERT_MODE => vec![
                 source,
                 format,
@@ -95,8 +108,50 @@ impl Tool for StructuredData {
     }
 }
 
+/// Returns the fields for a query. XML has only one language, so it needs no choice.
+fn query_fields(input: &Input, source: Field, format: Field) -> Vec<Field> {
+    let query = Field::line(QUERY, "Query");
+    if is_xml(input) {
+        let query = query.hint("//item[1]/name").help(
+            "XPath 1.0. Write a name as in the content. A name without a prefix also finds \
+             elements in a default namespace.",
+        );
+        return vec![source, format, query];
+    }
+    let language = Field::choice(QUERY_LANGUAGE, "Language", LANGUAGES);
+    let query = if input.choice(QUERY_LANGUAGE) == JQ {
+        query.hint(".items[] | select(.price > 10) | .name")
+    } else {
+        query.hint("$.items[?@.price > 10].name")
+    };
+    vec![source, format, language, query]
+}
+
+/// Returns whether the content is probably XML. The form must not read a file.
+fn is_xml(input: &Input) -> bool {
+    let format = Format::from_choice(input.choice(FORMAT));
+    let format = format.or_else(|| match input.content(SOURCE) {
+        Content::File(path) => Format::from_path(path),
+        Content::Text(text) => {
+            let text = text.trim_start_matches('\u{feff}').trim_start();
+            text.starts_with('<').then_some(Format::Xml)
+        }
+    });
+    format == Some(Format::Xml)
+}
+
 fn run_mode(input: &Input, source: &Source, control: &Control) -> Result<Report, Problem> {
     match input.mode() {
+        QUERY_MODE => {
+            let language = input.choice(QUERY_LANGUAGE);
+            let query = input.text(QUERY);
+            if query.len() > MAX_QUERY {
+                let limit = texts::bytes(MAX_QUERY as u64);
+                return Err(problem(format!("The query is longer than {limit}."))
+                    .hint("Use a shorter query."));
+            }
+            modes::query::run(source, query, language, control)
+        }
         CONVERT_MODE => {
             let to = Format::from_choice(input.choice("to")).unwrap_or(Format::Json);
             modes::convert::run(source, to, control)

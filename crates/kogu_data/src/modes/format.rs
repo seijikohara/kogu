@@ -52,7 +52,7 @@ pub fn run(
         &mut report,
         "Formatted",
         formatted.output,
-        source.format,
+        source.format.language(),
         "formatted",
     );
     Ok(with_notes(formatted.notes, report.facts("Content", facts)))

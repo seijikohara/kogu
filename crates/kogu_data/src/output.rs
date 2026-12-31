@@ -50,21 +50,39 @@ impl Style {
 }
 
 /// A growing text with at most [`MAX_TEXT`] bytes.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Output {
     /// The text.
     pub text: String,
     /// Whether the text ended at the limit. A writer stops as soon as it sees the value.
     pub is_full: bool,
+    limit: usize,
+}
+
+impl Default for Output {
+    fn default() -> Self {
+        Self::with_limit(MAX_TEXT)
+    }
 }
 
 impl Output {
-    /// Adds a text. The function ignores all texts after the limit.
-    pub fn push(&mut self, text: &str) {
-        self.is_full |= self.text.len() + text.len() > MAX_TEXT;
-        if !self.is_full {
-            self.text.push_str(text);
+    /// Creates an empty text with another limit in bytes.
+    pub const fn with_limit(limit: usize) -> Self {
+        Self {
+            text: String::new(),
+            is_full: false,
+            limit,
         }
+    }
+
+    /// Adds a text up to the limit. The function ignores all texts after the limit.
+    pub fn push(&mut self, text: &str) {
+        if self.is_full {
+            return;
+        }
+        let space = self.limit.saturating_sub(self.text.len());
+        self.is_full = text.len() > space;
+        self.text.push_str(&text[..text.floor_char_boundary(space)]);
     }
 
     /// Starts a new line at a level. The compact style has no lines.
@@ -91,6 +109,10 @@ mod tests {
         output.push("");
         assert!(output.is_full);
         assert_eq!(output.text.len(), MAX_TEXT);
+        let mut output = Output::with_limit(4);
+        output.push("a名前");
+        assert_eq!(output.text, "a名");
+        assert!(output.is_full);
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 mod convert;
 mod format;
+mod query;
 mod recognize;
 
 use kogu_tool::{Input, Part, Problem, Report, Tone, testing};

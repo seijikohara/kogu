@@ -2,16 +2,20 @@
 
 pub mod convert;
 pub mod format;
+pub mod query;
 
-use kogu_tool::{Note, Part, Report, Text, Tone, format as texts};
+use kogu_tool::{Language, Note, Part, Report, Text, Tone, format as texts};
 
-use crate::{
-    format::Format,
-    output::{MAX_TEXT, Output},
-};
+use crate::output::{MAX_TEXT, Output};
 
 /// Adds a text to a report. A caution before the text tells that its end is missing.
-fn add_text(report: &mut Report, title: &str, output: Output, format: Format, name: &'static str) {
+fn add_text(
+    report: &mut Report,
+    title: &str,
+    output: Output,
+    language: Language,
+    name: &'static str,
+) {
     if output.is_full {
         let limit = texts::bytes(MAX_TEXT as u64);
         report.push(Note {
@@ -19,7 +23,7 @@ fn add_text(report: &mut Report, title: &str, output: Output, format: Format, na
             text: format!("The result has more than {limit}. Its end is missing."),
         });
     }
-    report.push(Text::new(title, output.text, format.language(), name));
+    report.push(Text::new(title, output.text, language, name));
 }
 
 /// Creates a report with the cautions first and with all other sentences at the end.
