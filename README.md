@@ -217,14 +217,14 @@ Kogu treats a secret, such as a created password or a private key, differently f
 
 | State | Measurement | Value |
 | --- | --- | --- |
-| Open window | Memory | 30 MB |
-| Open window without use | CPU time in 10 min | 0.19 s |
-| On the disk | Size of the app | 71 MB |
+| Open window | Memory | 31 MB |
+| Open window without use | CPU time in 10 min | 0.16 s |
+| On the disk | Size of the app | 74 MB |
 
 <details>
 <summary>Conditions of the measurement</summary>
 
-- **Build:** A release build on December 31, 2026
+- **Build:** A release build on January 1, 2027
 - **Mac:** Apple M2 Pro with 32 GB of memory and macOS 26.7.5
 - **Memory:** The physical footprint that the command `footprint` reports
 - **Open window:** The start page was open, and the display slept during the measurement.
