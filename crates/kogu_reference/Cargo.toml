@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 kogu_tool.workspace = true
+mime_guess = "2.0.5"
 
 [dev-dependencies]
 kogu_tool = { workspace = true, features = ["testing"] }
