@@ -163,7 +163,7 @@ impl Section for TableSection {
         } else {
             px(0.)
         };
-        filter + (HEADER_HEIGHT + ROW_HEIGHT * rows as f32) * scale(cx) + EXTRA_HEIGHT
+        (filter + HEADER_HEIGHT + ROW_HEIGHT * rows as f32) * scale(cx) + EXTRA_HEIGHT
     }
 }
 
@@ -311,7 +311,7 @@ impl TableSection {
         let label = format!("Filter {}", self.name());
         h_flex()
             .flex_none()
-            .h(FILTER_HEIGHT)
+            .h(FILTER_HEIGHT * scale(cx))
             .px_4()
             .border_b_1()
             .border_color(cx.theme().border)

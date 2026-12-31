@@ -7,7 +7,7 @@ use gpui_kit::{
     WeakEntity, Window,
     base::TestTextExt as _,
     component::{
-        ActiveTheme as _, Icon, SelectionKey, Sizable as _,
+        ActiveTheme as _, Icon, SelectionKey, Sizable as _, Size,
         button::{Button, ButtonVariants as _},
         h_flex,
         table::{Column, TableDelegate, TableState},
@@ -123,16 +123,16 @@ impl Delegate {
         let row = *self.rows.get(row)?;
         self.table.rows.get(row as usize)?.get(column)
     }
+}
 
-    /// The space before and after the values of a column.
-    fn paddings(&self, column: usize) -> (Pixels, Pixels) {
-        let start = if column == 0 {
-            EDGE_PADDING
-        } else {
-            CELL_PADDING
-        };
-        (start, CELL_PADDING)
-    }
+/// The space before and after the values of a column.
+fn paddings(column: usize, scale: f32) -> (Pixels, Pixels) {
+    let start = if column == 0 {
+        EDGE_PADDING
+    } else {
+        CELL_PADDING
+    };
+    (start * scale, CELL_PADDING * scale)
 }
 
 /// Returns a width for each column that shows its first values completely.
@@ -164,12 +164,8 @@ fn fit(table: &Table, index: usize, window: &Window, cx: &App) -> Pixels {
     let has_tone = |row: &Vec<Cell>| row.get(index).is_some_and(|cell| cell.tone != Tone::Plain);
     let has_tone = table.rows.iter().take(MEASURED_ROWS).any(has_tone);
     let value = value + if has_tone { TONE_WIDTH } else { px(0.) };
-    let start = if index == 0 {
-        EDGE_PADDING
-    } else {
-        CELL_PADDING
-    };
-    (title.max(value) + start + CELL_PADDING).ceil() + px(1.)
+    let (start, end) = paddings(index, 1.);
+    (title.max(value) + start + end).ceil() + px(1.)
 }
 
 impl TableDelegate for Delegate {
@@ -221,7 +217,7 @@ impl TableDelegate for Delegate {
         &mut self,
         index: usize,
         _: &mut Window,
-        _: &mut Context<TableState<Self>>,
+        cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
         let Some(column) = self.table.columns.get(index) else {
             return div().into_any_element();
@@ -233,12 +229,16 @@ impl TableDelegate for Delegate {
             None => (None, ""),
         };
         let section = self.section.clone();
-        let (start, end) = self.paddings(index);
+        let (start, end) = paddings(index, scale(cx));
         h_flex()
             .size_full()
             .min_w_0()
-            .pl(start - CELL_PADDING)
-            .when(column.is_number, |this| this.justify_end())
+            .pl(start - end)
+            .when(column.is_number, |this| {
+                // The library adds the padding of a cell for its own icon.
+                let padding = Size::Size(ROW_HEIGHT).table_cell_padding().right;
+                this.justify_end().relative().left(padding)
+            })
             .child(
                 Button::new(("sort", index))
                     .ghost()
@@ -269,7 +269,7 @@ impl TableDelegate for Delegate {
         };
         let text = SharedString::from(visible_text(&cell.text).into_owned());
         let color = tone_color(cell.tone, cx);
-        let (start, end) = self.paddings(index);
+        let (start, end) = paddings(index, scale(cx));
         h_flex()
             .size_full()
             .min_w_0()
@@ -315,7 +315,7 @@ impl TableDelegate for Delegate {
         };
         div()
             .w_full()
-            .px(EDGE_PADDING)
+            .px_4()
             .py_2()
             .text_size(BODY)
             .text_color(cx.theme().muted_foreground)

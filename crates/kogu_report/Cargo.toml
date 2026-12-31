@@ -20,5 +20,6 @@ kogu_ui.workspace = true
 regex = "1.13"
 
 [dev-dependencies]
+anyhow.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

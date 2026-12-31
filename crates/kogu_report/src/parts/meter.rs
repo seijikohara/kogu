@@ -76,8 +76,6 @@ impl Render for MeterSection {
                     .min_w(px(MINIMUM_BAR_WIDTH))
                     .max_w(px(MAXIMUM_BAR_WIDTH))
                     .h(px(BAR_HEIGHT))
-                    .rounded_sm()
-                    .overflow_hidden()
                     .bg(theme.secondary)
                     .child(div().h_full().w(relative(share)).bg(color)),
             )
