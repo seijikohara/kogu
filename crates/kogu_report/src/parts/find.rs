@@ -1,6 +1,7 @@
-//! The search in a large text. The search of the editor would block the window.
+//! The search in a large text, and in a text with a long line. The search of the editor would
+//! block the window.
 //!
-//! The view of each part with a large text can have a [`Find`] above its editor.
+//! The view of each part with such a text can have a [`Find`] above its editor.
 
 use std::{ops::Range, rc::Rc, sync::Arc};
 

@@ -121,7 +121,7 @@ fn a_table_has_copies_a_file_and_a_use(cx: &mut TestAppContext) {
 
     desk.click(TABLE, "use");
     let clipping = Clipping::Text {
-        text: csv.to_owned(),
+        text: csv.into(),
         is_secret: false,
     };
     assert_eq!(desk.events(), [ReportEvent::Use(clipping)]);

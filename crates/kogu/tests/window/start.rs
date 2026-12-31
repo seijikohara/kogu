@@ -204,7 +204,7 @@ fn files_and_images_are_in_the_place_of_the_text(cx: &mut TestAppContext) {
 fn a_secret_stays_hidden(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     let secret = Clipping::Text {
-        text: "hunter2".to_owned(),
+        text: "hunter2".into(),
         is_secret: true,
     };
     desk.shell(|shell, window, cx| shell.receive(secret, window, cx));

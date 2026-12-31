@@ -1,6 +1,6 @@
 //! The editors for long texts.
 
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle,
@@ -10,13 +10,17 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Disableable as _, RopeExt as _,
         highlighter::{Diagnostic, DiagnosticSeverity},
-        input::{Editor, EditorState, IndentInline, InputEvent, OutdentInline},
+        input::{Editor, EditorState, IndentInline, InputEvent, OutdentInline, Search},
     },
     div,
     prelude::FluentBuilder as _,
 };
 use kogu_tool::{Field, Input, Kind, Language, Value, format};
-use kogu_ui::{notices, theme::BODY};
+use kogu_ui::{
+    long_lines::{SEARCH_LINE_LIMIT, has_long_line},
+    notices,
+    theme::BODY,
+};
 
 use crate::{
     Form,
@@ -34,6 +38,8 @@ pub(crate) struct TextControl {
     pub state: Entity<EditorState>,
     language: Language,
     is_colored: bool,
+    /// Whether a line is too long for the search of the editor.
+    has_long_line: bool,
     /// The selection that the window shows now.
     selection: Range<usize>,
     /// Reads a dropped file. A newer file or a change of the text cancels the task.
@@ -59,11 +65,26 @@ impl TextControl {
     }
 
     /// Replaces the text in one step that the user can undo.
-    fn replace(&mut self, text: &str, window: &mut Window, cx: &mut App) {
+    fn replace(&mut self, text: Arc<str>, window: &mut Window, cx: &mut App) {
         self.set_colors(text.len(), cx);
         self.state.update(cx, |state, cx| {
-            state.replace_all(text.to_owned(), window, cx);
+            state.replace_all(text, window, cx);
         });
+        self.limit_search(cx);
+    }
+
+    /// Closes the search for a text with a long line, and allows it for all other texts.
+    fn limit_search(&mut self, cx: &mut App) {
+        let has_long_line = has_long_line(self.state.read(cx).text());
+        if self.has_long_line != has_long_line {
+            self.has_long_line = has_long_line;
+            self.state.update(cx, |state, cx| {
+                if has_long_line {
+                    state.close_search(cx);
+                }
+                state.set_searchable(!has_long_line, cx);
+            });
+        }
     }
 
     /// Selects the colors for a text with a length in bytes.
@@ -144,15 +165,18 @@ impl Form {
             // The editor has no event for a new selection.
             cx.observe(&state, move |form, _, cx| form.follow_selection(id, cx)),
         ];
-        TextControl {
+        let mut control = TextControl {
             state,
             language,
             is_colored,
+            has_long_line: false,
             selection: 0..0,
             reading: None,
             file_focus: cx.focus_handle().tab_stop(true),
             _subscriptions: subscriptions,
-        }
+        };
+        control.limit_search(cx);
+        control
     }
 
     pub(crate) fn renew_text(
@@ -189,6 +213,10 @@ impl Form {
             _ => before.text(field.id) == text,
         };
         if !is_same {
+            let text = match self.input.value(field.id) {
+                Some(Value::Text(text)) => text.clone(),
+                _ => text.into(),
+            };
             control.reading = None;
             control.replace(text, window, cx);
         }
@@ -217,6 +245,7 @@ impl Form {
         };
         let text = control.state.read(cx).text().clone();
         control.set_colors(text.len(), cx);
+        control.limit_search(cx);
         // The page replaced the text, or the change has no effect.
         if text == *self.input.text(id) {
             return;
@@ -224,7 +253,7 @@ impl Form {
         if let Some(control) = self.text_control(id) {
             control.reading = None;
         }
-        self.change(id, Value::Text(text.to_string()), cx);
+        self.change(id, Value::Text(text.to_string().into()), cx);
     }
 
     fn follow_selection(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -241,13 +270,13 @@ impl Form {
     pub(crate) fn enter_text(
         &mut self,
         id: &'static str,
-        text: String,
+        text: Arc<str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(control) = self.text_control(id) {
             control.reading = None;
-            control.replace(&text, window, cx);
+            control.replace(text.clone(), window, cx);
             self.change(id, Value::Text(text), cx);
         }
     }
@@ -256,7 +285,7 @@ impl Form {
         let text = cx.read_from_clipboard().and_then(|item| item.text());
         match text.filter(|text| !text.is_empty()) {
             Some(text) => {
-                self.enter_text(id, text, window, cx);
+                self.enter_text(id, text.into(), window, cx);
                 self.go_to(id, None, window, cx);
             }
             None => notices::inform("The clipboard has no text", "", window, cx),
@@ -264,7 +293,7 @@ impl Form {
     }
 
     fn clear(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        self.enter_text(id, String::new(), window, cx);
+        self.enter_text(id, "".into(), window, cx);
         self.go_to(id, None, window, cx);
     }
 
@@ -276,8 +305,8 @@ impl Form {
         cx: &mut Context<Self>,
     ) {
         if let Some(control) = self.text_control(id) {
-            let text = control.state.read(cx).value().to_string();
-            self.change(id, Value::Text(text), cx);
+            let text = control.state.read(cx).value();
+            self.change(id, Value::Text(text.into()), cx);
             self.go_to(id, None, window, cx);
         }
     }
@@ -322,6 +351,11 @@ impl Form {
                     window.focus_prev(cx);
                     cx.stop_propagation();
                 })
+                .when(control.has_long_line, |this| {
+                    this.on_action(|_: &Search, window: &mut Window, cx: &mut App| {
+                        notices::inform(no_search(), "", window, cx);
+                    })
+                })
                 .child(
                     Editor::new(&control.state)
                         .flex_1()
@@ -347,6 +381,12 @@ impl Form {
             .child(drop_target(id, cx))
             .into_any_element()
     }
+}
+
+/// Explains why ⌘F does nothing.
+fn no_search() -> String {
+    let limit = format::count(SEARCH_LINE_LIMIT, "character");
+    format!("The search is not available for a text with a line of more than {limit}.")
 }
 
 /// Returns the name that the editor knows for a language.

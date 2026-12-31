@@ -253,7 +253,7 @@ fn the_start_page_recognizes_identifiers() {
         assert_eq!(recognize(text), None, "{text}");
     }
     // The first mode has no text, so a value from another tool opens the second one.
-    assert_eq!(TOOL.receive(V4).unwrap().mode(), READ);
+    assert_eq!(TOOL.receive(&V4.into()).unwrap().mode(), READ);
     testing::check(&[Box::new(TOOL)]);
 }
 

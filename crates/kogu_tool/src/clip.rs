@@ -33,7 +33,7 @@ pub enum Clipping {
     /// A text.
     Text {
         /// The text.
-        text: String,
+        text: Arc<str>,
         /// Whether the window must not show the text.
         is_secret: bool,
     },
@@ -60,7 +60,7 @@ impl fmt::Debug for Clipping {
 
 impl Clipping {
     /// Creates a text that the window can show.
-    pub fn text(text: impl Into<String>) -> Self {
+    pub fn text(text: impl Into<Arc<str>>) -> Self {
         Self::Text {
             text: text.into(),
             is_secret: false,

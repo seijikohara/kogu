@@ -108,7 +108,7 @@ impl Tool for Regex {
         Some(Recognition::new(Confidence::Likely, description, input))
     }
 
-    fn receive(&self, text: &str) -> Option<Input> {
+    fn receive(&self, text: &Arc<str>) -> Option<Input> {
         Some(Input::new("").with("source", text))
     }
 

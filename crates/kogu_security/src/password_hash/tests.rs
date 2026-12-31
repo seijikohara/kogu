@@ -285,7 +285,7 @@ fn the_start_page_knows_the_forms() {
         assert_eq!(recognition.description, description);
         assert_eq!(recognition.input.mode(), CHECK);
         assert_eq!(recognition.input.text("hash"), hash);
-        assert_eq!(PasswordHash.receive(hash), Some(recognition.input));
+        assert_eq!(PasswordHash.receive(&hash.into()), Some(recognition.input));
     }
     assert!(
         PasswordHash
@@ -294,7 +294,7 @@ fn the_start_page_knows_the_forms() {
     );
     // The tool explains what is wrong with a damaged hash.
     assert!(PasswordHash.recognize(Clip::Text(&BCRYPT[..40])).is_some());
-    assert!(PasswordHash.receive("a text").is_none());
+    assert!(PasswordHash.receive(&"a text".into()).is_none());
 }
 
 /// `hashlib.pbkdf2_hmac` of Python created the values for the password `password`. The

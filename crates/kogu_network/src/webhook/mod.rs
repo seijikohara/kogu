@@ -141,7 +141,7 @@ impl Tool for Webhook {
         }))
     }
 
-    fn receive(&self, text: &str) -> Option<Input> {
+    fn receive(&self, text: &Arc<str>) -> Option<Input> {
         // A text from another tool is the body of the answer.
         Some(Input::new("").with("body", text))
     }

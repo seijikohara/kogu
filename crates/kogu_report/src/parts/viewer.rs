@@ -12,18 +12,25 @@ use gpui_kit::{
     px,
 };
 use kogu_tool::format;
-use kogu_ui::{elements::caption, theme::BODY};
+use kogu_ui::{elements::caption, long_lines, theme::BODY};
 
 use super::rows::scale;
 
 /// A longer text has no colors, and its search runs in the background. The unit is bytes.
+///
+/// A longer text continues no line in the next row, unless the view cuts the text. The editor
+/// measures the complete text before the first drawing of continued lines. The editor needs
+/// about 0.3 s for each megabyte without optimization.
 const LARGE_TEXT: usize = 1_000_000;
-/// A large text with a longer line continues in the next row. The unit is bytes.
-const LONG_LINE: usize = 100_000;
-/// The view cuts a text with a longer line, because the editor needs seconds for the first
-/// drawing of the line. The unit is bytes.
-const LONGEST_LINE: usize = 1_000_000;
-/// The length of the visible part of a cut text in bytes.
+/// A longer line is a long line. The unit is bytes.
+///
+/// Without continued lines, the editor draws each visible line completely. A window full of
+/// lines with 50 KB needs about 0.25 s for a drawing without optimization.
+const LONG_LINE: usize = 50_000;
+/// The view cuts a large text if its long lines together have more bytes.
+const LONG_LINES: usize = 1_000_000;
+/// The length of the visible part of a cut text in bytes. The lines of the part can continue
+/// in the next row.
 const SHOWN_LENGTH: usize = 1_000_000;
 /// The height of the explanation above a cut text. A narrow view needs two rows.
 const NOTE_HEIGHT: Pixels = px(48.);
@@ -32,11 +39,12 @@ const LINE_HEIGHT: f32 = 1.5;
 /// The padding of the editor and the horizontal scroll bar.
 const EXTRA_HEIGHT: Pixels = px(24.);
 
-/// The part of a text that the editor shows.
+/// The part of a text that the editor shows, and the place of its search.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Shown {
     /// The end of the visible part, or `None` for a complete text.
     cut: Option<Cut>,
+    needs_find: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,13 +57,30 @@ struct Cut {
 impl Shown {
     /// Decides which part of a text the editor shows. The function reads the complete text.
     pub fn new(content: &str) -> Self {
-        let is_cut =
-            content.len() > LONGEST_LINE && content.lines().any(|line| line.len() > LONGEST_LINE);
+        let long_lines = || {
+            let lengths = content.lines().map(str::len);
+            lengths.filter(|length| *length > LONG_LINE).sum::<usize>()
+        };
+        let is_cut = is_large(content) && long_lines() > LONG_LINES;
         let cut = is_cut.then(|| Cut {
             end: content.floor_char_boundary(SHOWN_LENGTH),
             lines: content.lines().count(),
         });
-        Self { cut }
+        Self {
+            cut,
+            needs_find: is_large(content) || long_lines::is_long(content),
+        }
+    }
+
+    /// Returns whether the text needs [`Find`](super::find::Find). The search of the editor
+    /// would block the window.
+    pub fn needs_find(self) -> bool {
+        self.needs_find
+    }
+
+    /// Returns whether the lines of a text can continue in the next row.
+    fn can_wrap(self, content: &str) -> bool {
+        !is_large(content) || self.cut.is_some()
     }
 
     /// Returns the end of the visible part. The end of a complete text has no limit.
@@ -107,14 +132,6 @@ pub fn is_large(content: &str) -> bool {
     content.len() > LARGE_TEXT
 }
 
-/// Reports if the lines of a text can continue in the next row.
-///
-/// The editor measures the complete text before the first drawing of continued lines. A large
-/// text thus continues only for a long line, because the editor draws each line completely.
-pub fn can_wrap(content: &str) -> bool {
-    !is_large(content) || content.lines().any(|line| line.len() > LONG_LINE)
-}
-
 /// Creates an editor. The language is an extension or `text`.
 pub fn create(
     content: &str,
@@ -124,13 +141,13 @@ pub fn create(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<EditorState> {
-    let is_wrapped = is_wrapped && can_wrap(content);
+    let is_wrapped = is_wrapped && shown.can_wrap(content);
     cx.new(|cx| {
         EditorState::new(window, cx)
             .language(language)
             .line_number(true)
             .soft_wrap(is_wrapped)
-            .searchable(!is_large(content))
+            .searchable(!shown.needs_find)
             // The tab key moves the focus, because the user cannot change the text.
             .indent_with_tab(false)
             .active_line_only_when_focused(true)
@@ -143,16 +160,17 @@ pub fn create(
 pub fn set_wrap(
     editor: &Entity<EditorState>,
     content: &str,
+    shown: Shown,
     is_on: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
-    if can_wrap(content) {
+    if shown.can_wrap(content) {
         editor.update(cx, |editor, cx| editor.set_soft_wrap(is_on, window, cx));
     }
 }
 
-/// Opens the search of the editor. A large text needs [`Find`](super::find::Find).
+/// Opens the search of the editor. Some texts need [`Find`](super::find::Find).
 pub fn find(editor: &Entity<EditorState>, window: &mut Window, cx: &mut App) {
     editor.update(cx, |editor, cx| {
         editor.focus(window, cx);

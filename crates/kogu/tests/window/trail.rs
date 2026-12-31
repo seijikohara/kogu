@@ -99,7 +99,7 @@ fn the_keyboard_and_voice_over_know_the_steps(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.open("letters");
     let secret = Clipping::Text {
-        text: "hunter2".to_owned(),
+        text: "hunter2".into(),
         is_secret: true,
     };
     desk.shell(|shell, window, cx| shell.use_value(secret, window, cx));

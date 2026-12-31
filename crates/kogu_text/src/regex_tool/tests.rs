@@ -469,7 +469,7 @@ fn patterns_with_slashes_are_recognized() {
     for text in ["/usr/", "/* a */", "// a+/", "a+", "/a b/"] {
         assert_eq!(Regex.recognize(Clip::Text(text)), None, "{text}");
     }
-    assert_eq!(Regex.receive("a").unwrap().text("source"), "a");
+    assert_eq!(Regex.receive(&"a".into()).unwrap().text("source"), "a");
 }
 
 #[test]

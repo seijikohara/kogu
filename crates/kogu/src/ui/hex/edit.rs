@@ -338,7 +338,7 @@ impl HexView {
             },
             move |text, _, cx| {
                 let clipping = Clipping::Text {
-                    text,
+                    text: text.into(),
                     is_secret: false,
                 };
                 // The window can be closed.

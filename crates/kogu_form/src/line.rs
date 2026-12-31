@@ -59,8 +59,8 @@ impl Form {
         });
         let subscription = cx.subscribe(&state, move |form, state, event, cx| {
             if matches!(event, InputEvent::Change) {
-                let text = state.read(cx).value().to_string();
-                form.change(id, Value::Text(text), cx);
+                let text = state.read(cx).value();
+                form.change(id, Value::Text(text.into()), cx);
             }
         });
         let list = Suggestions::create(&state, field.suggestions, window, cx);
@@ -105,7 +105,7 @@ impl Form {
     fn adopt_line(&mut self, id: &'static str, state: &Entity<InputState>, cx: &App) {
         let text = state.read(cx).value();
         if text != self.input.text(id) {
-            self.input.set(id, Value::Text(text.to_string()));
+            self.input.set(id, Value::Text(text.into()));
         }
     }
 

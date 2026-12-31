@@ -7,7 +7,7 @@ mod stored;
 #[cfg(test)]
 mod tests;
 
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
 use kogu_tool::{
     Choice, Clip, Confidence, Control, Fact, Field, Group, Info, Input, Language, Problem,
@@ -131,7 +131,7 @@ impl Tool for PasswordHash {
         Some(Recognition::new(Confidence::Certain, description, input))
     }
 
-    fn receive(&self, text: &str) -> Option<Input> {
+    fn receive(&self, text: &Arc<str>) -> Option<Input> {
         let stored = Stored::read(text).ok();
         stored.map(|_| Input::new(CHECK).with("hash", text.trim()))
     }

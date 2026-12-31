@@ -147,7 +147,7 @@ fn the_list_explains_that_the_next_tool_shows_a_secret(cx: &mut TestAppContext) 
     desk.press("escape");
 
     desk.uses(Clipping::Text {
-        text: "hunter2".to_owned(),
+        text: "hunter2".into(),
         is_secret: true,
     });
     assert!(has_note(&mut desk));

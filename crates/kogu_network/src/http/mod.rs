@@ -253,9 +253,18 @@ impl Tool for Http {
         Some(Recognition::new(Confidence::Possible, description, input))
     }
 
-    fn receive(&self, text: &str) -> Option<Input> {
+    fn receive(&self, text: &Arc<str>) -> Option<Input> {
         let import = curl::import(text).map(|import| import.input);
-        Some(import.unwrap_or_else(|| Input::new(REQUEST).with("url", text.trim())))
+        Some(import.unwrap_or_else(|| {
+            let url = text.trim();
+            // Only a text with spaces at its ends needs a copy.
+            let url = if url.len() == text.len() {
+                text.clone()
+            } else {
+                url.into()
+            };
+            Input::new(REQUEST).with("url", url)
+        }))
     }
 
     fn example(&self, mode: &'static str) -> Option<Input> {

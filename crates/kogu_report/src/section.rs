@@ -81,7 +81,7 @@ impl Host {
     }
 
     /// Asks the owner to use a text in another tool.
-    pub fn use_text(&self, text: impl Into<String>, is_secret: bool, cx: &mut App) {
+    pub fn use_text(&self, text: impl Into<Arc<str>>, is_secret: bool, cx: &mut App) {
         let text = text.into();
         self.emit(ReportEvent::Use(Clipping::Text { text, is_secret }), cx);
     }

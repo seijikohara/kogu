@@ -34,7 +34,7 @@ pub struct TextSection {
     editor: Option<Entity<EditorState>>,
     /// The part of the text in the editor.
     shown: Shown,
-    /// The search in a large text. The editor searches in other texts.
+    /// The search in a text for which the search of the editor is too slow.
     find: Option<Entity<Find>>,
     is_wrapped: bool,
     /// The number of lines on the screen without scrolling, from the last drawing.
@@ -81,8 +81,9 @@ impl Section for TextSection {
             return;
         }
         let position = editor.read(cx).scroll_offset();
-        if viewer::is_large(&old.content) || viewer::is_large(&self.text.content) {
-            // The replacement of a large text is slower than a new editor.
+        if self.shown.needs_find() || Shown::new(&self.text.content).needs_find() {
+            // The replacement of a large text is slower than a new editor, and the search
+            // changes its place.
             let had_focus = gpui_kit::Focusable::focus_handle(&editor, cx).is_focused(window);
             let editor = self.create_editor(window, cx);
             if had_focus {
@@ -150,7 +151,7 @@ impl Section for TextSection {
     }
 
     fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if viewer::is_large(&self.text.content) {
+        if self.shown.needs_find() {
             self.open_find(window, cx);
         } else if let Some(editor) = &self.editor {
             viewer::find(editor, window, cx);
@@ -160,7 +161,7 @@ impl Section for TextSection {
     fn set_wrap(&mut self, is_on: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.is_wrapped = is_on;
         if let Some(editor) = &self.editor {
-            viewer::set_wrap(editor, &self.text.content, is_on, window, cx);
+            viewer::set_wrap(editor, &self.text.content, self.shown, is_on, window, cx);
         }
     }
 }
@@ -230,7 +231,7 @@ impl TextSection {
         ))
     }
 
-    /// Opens the search in a large text.
+    /// Opens the search above the editor.
     fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = self.editor.clone() else {
             return;
@@ -319,7 +320,7 @@ impl Render for TextSection {
             .test_support()
             .size_full()
             .capture_action(cx.listener(Self::copy_selection))
-            .when(viewer::is_large(&self.text.content), |this| {
+            .when(self.shown.needs_find(), |this| {
                 this.on_action(cx.listener(|this, _: &Search, window, cx| {
                     this.open_find(window, cx);
                 }))

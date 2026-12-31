@@ -3,7 +3,10 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use kogu_tool::{
@@ -213,7 +216,7 @@ impl Tool for Lookup {
         Ok(Report::new().facts("Result", facts))
     }
 
-    fn receive(&self, text: &str) -> Option<Input> {
+    fn receive(&self, text: &Arc<str>) -> Option<Input> {
         (!text.contains(' ')).then(|| Input::new("").with("name", text))
     }
 

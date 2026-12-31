@@ -1,10 +1,17 @@
 //! Texts, and the search in them.
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-use gpui_kit::{ScrollDelta, TestAppContext, point, px, test::TestWindowExt as _};
+use gpui_kit::{
+    App, AppContext as _, Entity, ScrollDelta, TestAppContext, Window,
+    component::input::EditorState, point, px, test::TestWindowExt as _,
+};
 use kogu_report::ReportEvent;
 use kogu_tool::{Clipping, Fact, Language, Report, Text};
+use kogu_ui::long_lines::SEARCH_LINE_LIMIT;
 
 use crate::Desk;
 
@@ -70,7 +77,7 @@ fn a_secret_text_stays_hidden_until_the_user_asks_for_it(cx: &mut TestAppContext
     assert!(!desk.has_text("BEGIN") && !desk.has_text("bytes"));
     desk.click(("section", 0), "use");
     let clipping = Clipping::Text {
-        text: SECRET.to_owned(),
+        text: SECRET.into(),
         is_secret: true,
     };
     assert_eq!(desk.events(), [ReportEvent::Use(clipping)]);
@@ -213,6 +220,83 @@ fn the_first_drawing_of_a_huge_line_is_fast(cx: &mut TestAppContext) {
         println!("The first drawings with wrapped lines ({is_wrapped}) needed {time:?}");
         assert!(time < FIRST, "{is_wrapped}: {time:?}");
     }
+}
+
+/// Shows a text, and returns the time until the end of the first drawing.
+fn first_drawing(content: &str, is_wrapped: bool, cx: &mut TestAppContext) -> Duration {
+    let mut desk = Desk::new(cx);
+    desk.view(|view, window, cx| view.set_wrap(is_wrapped, window, cx));
+    let (view, window) = (desk.view.clone(), desk.window);
+    let report = Arc::new(payload(content));
+    let draw = |_, window: &mut Window, cx: &mut App| {
+        let start = Instant::now();
+        view.update(cx, |view, cx| view.show(report, window, cx));
+        window.render_frame(cx);
+        start.elapsed()
+    };
+    desk.cx.update_window(window, draw).unwrap()
+}
+
+#[gpui_kit::test]
+fn the_first_drawing_of_a_text_with_long_lines_is_fast(cx: &mut TestAppContext) {
+    const FAST: Duration = Duration::from_millis(500);
+    let line = |length: usize| "0123456789".repeat(length / 10) + "\n";
+    let short = "a line with a normal length for a text\n";
+    for (name, content) in [
+        ("20 lines of 900 KB", line(900_000).repeat(20)),
+        ("50 lines of 60 KB", line(60_000).repeat(50)),
+        ("60 lines of 50 KB", line(50_000).repeat(60)),
+        (
+            "one line of 150 KB in 5 MB",
+            line(150_000) + &short.repeat(5_000_000 / short.len()),
+        ),
+    ] {
+        for is_wrapped in [true, false] {
+            // Other tests can use the processor at the same time.
+            let is_fast = (0..3).any(|_| {
+                let time = first_drawing(&content, is_wrapped, cx);
+                println!("{name}, wrapped {is_wrapped}: {time:?}");
+                time < FAST
+            });
+            assert!(is_fast, "{name}, wrapped {is_wrapped}");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn the_view_cuts_a_text_with_many_long_lines(cx: &mut TestAppContext) {
+    let line = "0123456789".repeat(90_000) + "\n";
+    let mut desk = Desk::with(payload(&line.repeat(20)), cx);
+    assert!(desk.has_text("Kogu shows the first 1.00 MB of 18.0 MB."));
+    assert!(desk.has_text("18.0 MB, 20 lines"));
+    // One long line does not hide the other lines.
+    let short = "a short line\n".repeat(400_000);
+    desk.show(payload(&format!("{line}{short}")));
+    assert!(!desk.has_text("Kogu shows"));
+}
+
+#[gpui_kit::test]
+fn the_search_in_a_long_line_is_in_the_background(cx: &mut TestAppContext) {
+    let content = "a\"".repeat(SEARCH_LINE_LIMIT);
+    let mut desk = Desk::with(payload(&content), cx);
+    let editor = desk.editor();
+    desk.press("cmd-f");
+    desk.write("\"");
+    assert!(desk.has_text("1 of 50,000"));
+    let is_open = |desk: &mut Desk<'_>, editor: &Entity<EditorState>| {
+        desk.cx.update(|cx| editor.read(cx).search_session().open)
+    };
+    assert!(!is_open(&mut desk, &editor));
+
+    // The editor searches in a text with short lines, and the first search disappears.
+    desk.show(payload("a b"));
+    assert!(!desk.has_text("1 of 50,000"));
+    let editor = desk.editor();
+    desk.press("cmd-f");
+    assert!(is_open(&mut desk, &editor));
+    desk.show(payload(&content));
+    let editor = desk.editor();
+    assert!(!is_open(&mut desk, &editor));
 }
 
 #[gpui_kit::test]
