@@ -8,6 +8,7 @@ mod facts;
 mod meter;
 mod note;
 mod pending;
+mod picture;
 mod table;
 mod text;
 
@@ -103,7 +104,7 @@ pub fn create(
         Part::Download(_) => section::<download::DownloadSection>,
         Part::Text(_) => section::<text::TextSection>,
         Part::Table(_) => section::<table::TableSection>,
-        Part::Picture(_) => section::<pending::Pending<Picture>>,
+        Part::Picture(_) => section::<picture::PictureSection>,
         Part::Marks(_) => section::<pending::Pending<Marks>>,
         Part::Diff(_) => section::<pending::Pending<Diff>>,
         Part::Tree(_) => section::<pending::Pending<Tree>>,

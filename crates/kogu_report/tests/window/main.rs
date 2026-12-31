@@ -3,6 +3,7 @@
 mod facts;
 mod layout;
 mod parts;
+mod picture;
 mod table;
 mod text;
 
