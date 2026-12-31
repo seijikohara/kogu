@@ -4,6 +4,7 @@ mod clock;
 mod cron;
 mod date_time;
 mod number_base;
+mod uuid_tool;
 mod version;
 mod word;
 mod zone;
@@ -20,6 +21,7 @@ pub fn tools() -> Vec<Box<dyn Tool>> {
         Box::new(cron::Cron { clock }),
         Box::new(number_base::NumberBase),
         Box::new(version::Version),
+        Box::new(uuid_tool::UuidTool { clock }),
     ]
 }
 
