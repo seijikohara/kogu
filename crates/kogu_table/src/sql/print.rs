@@ -43,7 +43,7 @@ pub(crate) struct Style {
 }
 
 /// The keywords that some dialects do not reserve, and that are rarely names. The
-/// formatter changes the case of a word that can be a name only for this list,
+/// formatter changes the case of a word that can be a name only for the list,
 /// because the case of a name can have a meaning.
 const STRUCTURE: [&str; 59] = [
     "ADD",

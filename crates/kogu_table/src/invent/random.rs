@@ -41,7 +41,7 @@ impl Random {
         ((u128::from(self.next()) * u128::from(limit)) >> 64) as u64
     }
 
-    /// Returns a number from `low` to `high`. The numbers must have this order.
+    /// Returns a number from `low` to `high`. `low` must not be above `high`.
     pub fn between(&mut self, low: i64, high: i64) -> i64 {
         let amount = high.abs_diff(low);
         let offset = match amount.checked_add(1) {

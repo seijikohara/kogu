@@ -4426,6 +4426,7 @@ name = "kogu_encode"
 version = "0.1.0"
 dependencies = [
  "brotli",
+ "chardetng",
  "data-encoding",
  "encoding_rs",
  "entities",

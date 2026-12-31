@@ -2,7 +2,7 @@
 
 use super::keywords;
 
-/// The longest keyword is shorter than this number of bytes.
+/// The size of the buffer for a keyword, in bytes. Each keyword is shorter.
 const LONGEST_KEYWORD: usize = 32;
 /// The number of dialects that reserve a word before the common form reserves it. A
 /// word that only one server reserves is often a name in another one.
