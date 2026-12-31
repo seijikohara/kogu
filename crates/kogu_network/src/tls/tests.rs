@@ -178,13 +178,37 @@ fn a_failed_handshake_still_shows_the_certificate() {
     let report = check_at(&identity, source(port), 89, true).unwrap();
     let notes = notes(&report);
     assert_eq!(notes[0].0, Tone::Good);
-    assert_eq!(notes[1].0, Tone::Caution);
+    // The server sends one certificate, and another one signed it.
+    assert_eq!(
+        notes[1],
+        (
+            Tone::Caution,
+            "The server sent no intermediate certificate. macOS found the issuer by itself, but other clients can reject the connection."
+        )
+    );
+    assert_eq!(notes[2].0, Tone::Caution);
     assert!(
-        notes[1].1.contains("refused the TLS connection"),
+        notes[2].1.contains("refused the TLS connection"),
         "{notes:?}"
     );
     assert_eq!(report.fact("Version"), None);
     assert!(report.fact("Valid until").is_some());
+}
+
+#[test]
+fn a_certificate_without_another_issuer_needs_no_intermediate_one() {
+    let identity = Identity::self_signed("localhost", END);
+    let (port, _) = serve(identity.server(&[]));
+    let report = check_at(&identity, source(port), 89, true).unwrap();
+    let [(Tone::Good, text)] = notes(&report)[..] else {
+        panic!("{report:?}");
+    };
+    assert!(text.starts_with("macOS trusts"), "{text}");
+    // Without the trust, the conclusion already contains the problem.
+    let identity = Identity::new(&["localhost"], END);
+    let (port, _) = serve(identity.server_without_root());
+    let report = check_at(&identity, source(port), 89, false).unwrap();
+    assert_eq!(notes(&report).len(), 1);
 }
 
 #[test]

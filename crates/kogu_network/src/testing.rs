@@ -3,13 +3,14 @@
 use std::{
     io::{Read as _, Write as _},
     net::{SocketAddr, TcpListener, TcpStream},
+    process::Command,
     sync::{Arc, Mutex},
     thread,
 };
 
 use rcgen::{
-    BasicConstraints, CertificateParams, CertifiedIssuer, ExtendedKeyUsagePurpose, IsCa, KeyPair,
-    date_time_ymd,
+    BasicConstraints, CertificateParams, CertifiedIssuer, DnType, ExtendedKeyUsagePurpose, IsCa,
+    KeyPair, date_time_ymd,
 };
 use rustls::{
     RootCertStore, ServerConfig,
@@ -81,6 +82,22 @@ fn read_request(stream: &mut TcpStream) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
+/// Runs a command with the cURL of macOS, and returns the received body. The program reads
+/// neither the settings of the user nor other environment variables.
+pub fn run_curl(command: &str, variables: &[(&str, &str)]) -> String {
+    const START: &str = "/usr/bin/curl -q --silent --show-error --noproxy '*' --max-time 10 ";
+    let rest = command.strip_prefix("curl ").unwrap();
+    let output = Command::new("/bin/sh")
+        .args(["-c", &format!("{START}{rest}")])
+        .env_clear()
+        .envs(variables.iter().copied())
+        .output()
+        .unwrap();
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{command}: {errors}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
 /// A certificate for a test server, and the authority that signed it.
 pub struct Identity {
     pub root: CertificateDer<'static>,
@@ -94,6 +111,9 @@ impl Identity {
         let mut authority = CertificateParams::new(Vec::new()).unwrap();
         authority.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         authority.not_before = date_time_ymd(2026, 1, 1);
+        // The default name of `rcgen` is equal for all certificates.
+        let name = "Authority for the tests";
+        authority.distinguished_name.push(DnType::CommonName, name);
         let authority =
             CertifiedIssuer::self_signed(authority, KeyPair::generate().unwrap()).unwrap();
         let names: Vec<_> = names.iter().map(ToString::to_string).collect();
@@ -112,9 +132,41 @@ impl Identity {
         }
     }
 
-    /// Returns the settings of a server with the certificate.
+    /// Creates a certificate that signs itself.
+    pub fn self_signed(name: &str, end: (i32, u8, u8)) -> Self {
+        let (year, month, day) = end;
+        let mut parameters = CertificateParams::new(vec![name.to_owned()]).unwrap();
+        parameters.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+        parameters.not_before = date_time_ymd(year - 1, month, day);
+        parameters.not_after = date_time_ymd(year, month, day);
+        let key = KeyPair::generate().unwrap();
+        let certificate = parameters.self_signed(&key).unwrap().der().clone();
+        Self {
+            root: certificate.clone(),
+            certificate,
+            key,
+        }
+    }
+
+    /// Returns the settings of a server with the certificate and its authority.
     pub fn server(&self, protocols: &[&str]) -> Arc<ServerConfig> {
-        let chain = vec![self.certificate.clone(), self.root.clone()];
+        let mut chain = vec![self.certificate.clone()];
+        if self.root != self.certificate {
+            chain.push(self.root.clone());
+        }
+        self.server_with(chain, protocols)
+    }
+
+    /// Returns the settings of a server that does not send the authority.
+    pub fn server_without_root(&self) -> Arc<ServerConfig> {
+        self.server_with(vec![self.certificate.clone()], &[])
+    }
+
+    fn server_with(
+        &self,
+        chain: Vec<CertificateDer<'static>>,
+        protocols: &[&str],
+    ) -> Arc<ServerConfig> {
         let mut server = ServerConfig::builder_with_provider(trust::provider().clone())
             .with_safe_default_protocol_versions()
             .unwrap()

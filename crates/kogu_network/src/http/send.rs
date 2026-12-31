@@ -16,7 +16,7 @@ use url::{Position, Url};
 
 use super::request::{Body, Request};
 use crate::{
-    connect::{self, Endpoint, Transport},
+    connect::{self, Endpoint, HEADERS_LIMIT, Transport},
     runtime::Deadline,
     trust::Verifier,
 };
@@ -136,7 +136,7 @@ pub async fn send(
                     body = Bytes::new();
                 }
                 if to.origin() != from.origin() {
-                    request.forget_user();
+                    request.change_server();
                 }
                 request.url = to.clone();
                 redirects.push(Redirect { status, from, to });
@@ -235,7 +235,10 @@ async fn exchange(
             tasks.spawn(async move { connection.await.is_ok() });
             sender.send_request(message).await
         } else {
-            let (mut sender, connection) = http1::handshake(stream).await?;
+            let (mut sender, connection) = http1::Builder::new()
+                .max_headers(HEADERS_LIMIT)
+                .handshake(stream)
+                .await?;
             tasks.spawn(async move { connection.await.is_ok() });
             sender.send_request(message).await
         }
@@ -361,6 +364,12 @@ async fn receive(
 }
 
 fn broken(endpoint: &Endpoint, error: &hyper::Error) -> Problem {
+    if error.is_parse_too_large() {
+        // `hyper` stops at 417,792 bytes, and does not tell which limit applies.
+        return Problem::new(format!("The answer of {endpoint} has too many headers.")).hint(
+            format!("Kogu reads up to {HEADERS_LIMIT} headers with a total of about 400 KB."),
+        );
+    }
     if error.is_parse() {
         return Problem::new(format!("{endpoint} did not answer with HTTP."))
             .hint("Check the port, and whether the server needs http:// or https://.");

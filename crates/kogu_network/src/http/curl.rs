@@ -3,143 +3,43 @@
 use kogu_tool::{Input, Pair, Value};
 use url::Url;
 
-use super::{METHODS, REQUEST, TIMEOUT_LIMIT, request::KEY_HEADER};
+use super::{
+    COMPRESSION, METHODS, REQUEST, TIMEOUT_LIMIT, UNSUPPORTED, UNUSED, options, request::KEY_HEADER,
+};
 use crate::shell;
-
-/// The short options of cURL that have a meaning for Kogu, and their long names.
-const SHORT: &[(char, &str)] = &[
-    ('A', "user-agent"),
-    ('F', "form"),
-    ('G', "get"),
-    ('H', "header"),
-    ('I', "head"),
-    ('L', "location"),
-    ('T', "upload-file"),
-    ('X', "request"),
-    ('b', "cookie"),
-    ('d', "data"),
-    ('e', "referer"),
-    ('k', "insecure"),
-    ('m', "max-time"),
-    ('u', "user"),
-    ('#', "progress-bar"),
-    ('N', "no-buffer"),
-    ('S', "show-error"),
-    ('f', "fail"),
-    ('g', "globoff"),
-    ('i', "include"),
-    ('o', "output"),
-    ('s', "silent"),
-    ('v', "verbose"),
-    ('w', "write-out"),
-];
-/// The other short options with a value.
-const SHORT_WITH_VALUE: &str = "CDEKPQUYcrtxyz";
-/// The options that change only the output of cURL. The result of Kogu contains everything,
-/// so the user needs no note.
-const OUTPUT: &[&str] = &[
-    "fail",
-    "fail-with-body",
-    "globoff",
-    "include",
-    "no-buffer",
-    "no-progress-meter",
-    "output",
-    "progress-bar",
-    "show-error",
-    "show-headers",
-    "silent",
-    "verbose",
-    "write-out",
-];
-/// The long options with a value that Kogu does not use. Without the list, the value would
-/// look like the URL.
-const WITH_VALUE: &[&str] = &[
-    "aws-sigv4",
-    "cacert",
-    "capath",
-    "cert",
-    "cert-type",
-    "ciphers",
-    "config",
-    "connect-timeout",
-    "connect-to",
-    "continue-at",
-    "cookie-jar",
-    "curves",
-    "dns-servers",
-    "doh-url",
-    "dump-header",
-    "expect100-timeout",
-    "form",
-    "form-string",
-    "ftp-port",
-    "interface",
-    "keepalive-time",
-    "key",
-    "key-type",
-    "limit-rate",
-    "local-port",
-    "max-filesize",
-    "max-redirs",
-    "netrc-file",
-    "noproxy",
-    "output",
-    "output-dir",
-    "pass",
-    "pinnedpubkey",
-    "preproxy",
-    "proto",
-    "proto-default",
-    "proto-redir",
-    "proxy",
-    "proxy-header",
-    "proxy-user",
-    "quote",
-    "range",
-    "request-target",
-    "resolve",
-    "retry",
-    "retry-delay",
-    "retry-max-time",
-    "socks4",
-    "socks4a",
-    "socks5",
-    "socks5-hostname",
-    "speed-limit",
-    "speed-time",
-    "stderr",
-    "telnet-option",
-    "time-cond",
-    "tls-max",
-    "tls13-ciphers",
-    "trace",
-    "trace-ascii",
-    "unix-socket",
-    "variable",
-    "write-out",
-];
 
 /// A cURL command.
 #[derive(Default)]
 struct Command {
-    url: Option<String>,
+    /// The words that are not options, and whether the word before each of them is an
+    /// option that Kogu does not know.
+    addresses: Vec<(String, bool)>,
     method: Option<String>,
     headers: Vec<(String, String)>,
+    user_agent: Option<String>,
+    referer: Option<String>,
+    cookies: Vec<String>,
+    is_compressed: bool,
     user: Option<String>,
     token: Option<String>,
-    /// The parts of the body. cURL joins them with `&`.
-    data: Vec<String>,
+    /// The body without the content of files.
+    data: Option<String>,
     query: Vec<String>,
     is_json: bool,
+    /// Whether a part of the body is in a file.
     has_file: bool,
     is_upload: bool,
+    is_form: bool,
     is_get: bool,
     is_head: bool,
     follows: bool,
     is_insecure: bool,
+    is_literal: bool,
     limit: Option<i64>,
-    ignored: Vec<String>,
+    /// The parts that change the request, and that the fields cannot contain.
+    unsupported: Vec<String>,
+    /// The parts that do not change the request.
+    unused: Vec<String>,
 }
 
 /// A command as the input of the tool, and a description without a secret.
@@ -161,18 +61,38 @@ pub fn import(text: &str) -> Option<Import> {
     let words = shell::words(text)?;
     let mut command = Command::default();
     let mut rest = words.words.into_iter().skip(1);
+    let mut is_after_unknown = false;
     while let Some(word) = rest.next() {
-        command.read(&word, &mut rest)?;
+        if matches!(word.as_str(), "--next" | "-:") {
+            add(
+                &mut command.unsupported,
+                format!("{word} and the text after it"),
+            );
+            break;
+        }
+        is_after_unknown = command.read(&word, is_after_unknown, &mut rest)?;
     }
     for variable in words.variables {
-        command.ignored.push(format!("{variable} (a variable)"));
+        let kind = if variable.contains('…') {
+            "a command"
+        } else {
+            "a variable"
+        };
+        add(&mut command.unsupported, format!("{variable} ({kind})"));
     }
     if words.has_more {
-        command
-            .ignored
-            .push("the text after the command".to_owned());
+        // The text can contain the program that reads the answer, such as `| jq`.
+        add(&mut command.unused, "the text after the command");
     }
     command.into_import()
+}
+
+/// Adds a part of the command to a list that contains each part once.
+fn add(parts: &mut Vec<String>, part: impl Into<String>) {
+    let part = part.into();
+    if !parts.contains(&part) {
+        parts.push(part);
+    }
 }
 
 /// Returns whether a text starts with the name of the program.
@@ -183,20 +103,30 @@ pub fn is_curl(text: &str) -> bool {
 }
 
 impl Command {
-    /// Reads one word, and the value after it. Returns `None` if the value is missing.
-    fn read(&mut self, word: &str, rest: &mut impl Iterator<Item = String>) -> Option<()> {
+    /// Reads one word, and the value after it. Returns `None` if the value is missing, and
+    /// otherwise whether the word is an option that can have an unknown value.
+    fn read(
+        &mut self,
+        word: &str,
+        is_after_unknown: bool,
+        rest: &mut impl Iterator<Item = String>,
+    ) -> Option<bool> {
         if let Some(name) = word.strip_prefix("--") {
-            if !name.is_empty() {
-                return self.option(name, None, rest);
+            if name.is_empty() {
+                return Some(false);
             }
-        } else if let Some(names) = word.strip_prefix('-').filter(|names| !names.is_empty()) {
-            return self.short_options(names, rest);
-        } else if self.url.is_none() {
-            self.url = Some(word.to_owned());
-        } else {
-            self.ignored.push("a second URL".to_owned());
+            if let Some((name, _)) = name.split_once('=') {
+                // cURL accepts no value after a `=`. The value can be a secret.
+                add(&mut self.unsupported, format!("--{name}"));
+                return Some(false);
+            }
+            return self.option(name, &format!("--{name}"), None, rest);
         }
-        Some(())
+        if let Some(names) = word.strip_prefix('-').filter(|names| !names.is_empty()) {
+            return self.short_options(names, rest);
+        }
+        self.addresses.push((word.to_owned(), is_after_unknown));
+        Some(false)
     }
 
     /// Reads options such as `-sSLXPOST`.
@@ -204,77 +134,90 @@ impl Command {
         &mut self,
         names: &str,
         rest: &mut impl Iterator<Item = String>,
-    ) -> Option<()> {
+    ) -> Option<bool> {
+        let mut is_unknown = false;
         for (index, letter) in names.char_indices() {
-            let after = &names[index + letter.len_utf8()..];
-            let long = SHORT.iter().find(|(short, _)| *short == letter);
-            let has_value = match long {
-                Some((_, name)) => takes_value(name),
-                None => SHORT_WITH_VALUE.contains(letter),
+            let shown = format!("-{letter}");
+            let Some(name) = options::long_name(letter) else {
+                add(&mut self.unsupported, shown);
+                is_unknown = true;
+                continue;
             };
+            let has_value = options::takes_value(name);
+            let after = &names[index + letter.len_utf8()..];
             let value = (has_value && !after.is_empty()).then(|| after.to_owned());
-            match long {
-                Some((_, name)) => self.option(name, value, rest)?,
-                None => {
-                    self.ignored.push(format!("-{letter}"));
-                    if has_value && value.is_none() {
-                        rest.next()?;
-                    }
-                }
-            }
+            is_unknown = self.option(name, &shown, value, rest)?;
             if has_value {
                 break;
             }
         }
-        Some(())
+        Some(is_unknown)
     }
 
+    /// Reads an option. `shown` is the option as the user wrote it. The return value is the
+    /// one of [`Command::read`].
     fn option(
         &mut self,
         name: &str,
+        shown: &str,
         value: Option<String>,
         rest: &mut impl Iterator<Item = String>,
-    ) -> Option<()> {
-        let value = if takes_value(name) {
+    ) -> Option<bool> {
+        let has_value = options::takes_value(name);
+        let value = if has_value {
             value.or_else(|| rest.next())?
         } else {
             String::new()
         };
         match name {
-            "url" => self.url = Some(value),
+            "url" => self.addresses.push((value, false)),
             "request" => self.method = Some(value.to_ascii_uppercase()),
+            "header" if value.starts_with('@') => self.add_file(shown, &value),
             "header" => self.header(&value),
-            "user-agent" => self.headers.push(("User-Agent".to_owned(), value)),
-            "referer" => self.headers.push(("Referer".to_owned(), value)),
-            // A value without a `=` is the name of a file.
-            "cookie" if value.contains('=') => self.headers.push(("Cookie".to_owned(), value)),
-            "compressed" => {
-                let methods = "gzip, deflate, br, zstd".to_owned();
-                self.headers.push(("Accept-Encoding".to_owned(), methods));
+            "user-agent" => self.user_agent = Some(value),
+            "referer" => {
+                // The end tells cURL to write the header after a redirect.
+                let value = value.strip_suffix(";auto").unwrap_or(&value);
+                self.referer = Some(value.to_owned());
             }
+            "cookie" if value.contains('=') => self.cookies.push(value),
+            "cookie" => self.add_file(shown, &value),
+            "compressed" => self.is_compressed = true,
             "user" => self.user = Some(value),
             "oauth2-bearer" => self.token = Some(value),
             "data" | "data-ascii" | "data-binary" | "json" if value.starts_with('@') => {
                 self.is_json |= name == "json";
                 self.has_file = true;
+                self.add_file(shown, &value);
             }
             "json" => {
                 self.is_json = true;
-                self.data.push(value);
+                self.data.get_or_insert_default().push_str(&value);
             }
             // cURL removes the ends of the lines only from a file.
-            "data" | "data-ascii" | "data-binary" | "data-raw" => self.data.push(value),
+            "data" | "data-ascii" | "data-binary" | "data-raw" => self.add_data(&value),
             "data-urlencode" => match encode(&value) {
-                Some(value) => self.data.push(value),
-                None => self.has_file = true,
+                Some(value) => self.add_data(&value),
+                None => {
+                    self.has_file = true;
+                    self.add_file(shown, &value);
+                }
             },
-            "url-query" => match encode(&value) {
-                Some(value) => self.query.push(value),
-                None => self.ignored.push("--url-query".to_owned()),
+            "url-query" => match value.strip_prefix('+') {
+                Some(value) => self.query.push(value.to_owned()),
+                None => match encode(&value) {
+                    Some(value) => self.query.push(value),
+                    None => self.add_file(shown, &value),
+                },
             },
             "upload-file" => {
                 self.has_file = true;
                 self.is_upload = true;
+                self.add_file(shown, &value);
+            }
+            "form" | "form-string" => {
+                self.is_form = true;
+                add(&mut self.unsupported, shown);
             }
             "get" => self.is_get = true,
             "head" => self.is_head = true,
@@ -285,16 +228,36 @@ impl Command {
                 // The conversion limits a number that is out of range.
                 self.limit = Some(seconds.ceil() as i64);
             }
-            _ if OUTPUT.contains(&name) => {}
-            _ => self.ignored.push(format!("--{name}")),
+            _ if options::is_without_effect(name) => {
+                self.is_literal |= name == "globoff";
+                add(&mut self.unused, shown);
+            }
+            _ => {
+                add(&mut self.unsupported, shown);
+                return Some(!has_value);
+            }
         }
-        Some(())
+        Some(false)
+    }
+
+    /// Adds an option with the name of a file. Kogu does not know the folder of the command.
+    fn add_file(&mut self, shown: &str, value: &str) {
+        add(&mut self.unsupported, format!("{shown} {value}"));
+    }
+
+    /// Adds a part of the body. cURL writes a `&` between two parts.
+    fn add_data(&mut self, value: &str) {
+        match &mut self.data {
+            Some(data) => {
+                data.push('&');
+                data.push_str(value);
+            }
+            None => self.data = Some(value.to_owned()),
+        }
     }
 
     fn header(&mut self, line: &str) {
-        if line.starts_with('@') {
-            self.ignored.push("--header with a file".to_owned());
-        } else if let Some((name, value)) = line.split_once(':') {
+        if let Some((name, value)) = line.split_once(':') {
             // cURL sends no header without a value.
             let value = value.trim();
             if !value.is_empty() && !name.eq_ignore_ascii_case("content-length") {
@@ -313,8 +276,61 @@ impl Command {
         Some(self.headers.remove(position).1)
     }
 
+    /// Returns the URL. A second URL and a pattern in the URL are parts without a field.
+    fn take_url(&mut self) -> Option<String> {
+        let mut addresses = std::mem::take(&mut self.addresses);
+        if addresses.len() > 1 {
+            let is_address = |(text, is_after_unknown): &(String, bool)| {
+                !is_after_unknown || text.contains("://")
+            };
+            if addresses.iter().any(is_address) {
+                addresses.retain(is_address);
+            }
+        }
+        let mut addresses = addresses.into_iter().map(|(text, _)| text);
+        let url = addresses.next()?;
+        if addresses.next().is_some() {
+            add(&mut self.unsupported, "a second URL");
+        }
+        if !self.is_literal
+            && let Some(pattern) = pattern(&url)
+        {
+            add(
+                &mut self.unsupported,
+                format!("the pattern {pattern} of the URL"),
+            );
+        }
+        Some(url)
+    }
+
+    /// Adds the headers that cURL writes for its options. A header of the user replaces them.
+    fn add_headers(&mut self) {
+        let cookies = std::mem::take(&mut self.cookies);
+        let cookies = (!cookies.is_empty()).then(|| cookies.join("; "));
+        let methods = self.is_compressed.then(|| COMPRESSION.to_owned());
+        let headers = [
+            ("User-Agent", self.user_agent.take()),
+            ("Referer", self.referer.take()),
+            ("Cookie", cookies),
+            ("Accept-Encoding", methods),
+        ];
+        for (name, value) in headers {
+            // cURL writes no header for an empty value.
+            if let Some(value) = value.filter(|value| !value.is_empty())
+                && !self.has_header(name)
+            {
+                self.headers.push((name.to_owned(), value));
+            }
+        }
+    }
+
+    fn has_header(&self, name: &str) -> bool {
+        let mut names = self.headers.iter().map(|(name, _)| name);
+        names.any(|found| found.eq_ignore_ascii_case(name))
+    }
+
     fn into_import(mut self) -> Option<Import> {
-        let mut url = self.url.take()?;
+        let mut url = self.take_url()?;
         if !url.contains("://") {
             // A word in a sentence about cURL is not an address.
             if !url.contains(['.', ':']) && !url.starts_with("localhost") {
@@ -327,7 +343,7 @@ impl Command {
             .host_str()
             .filter(|_| matches!(parsed.scheme(), "http" | "https"))?;
         if self.is_get {
-            self.query.append(&mut self.data);
+            self.query.extend(self.data.take());
         }
         if !self.query.is_empty() {
             let (start, fragment) = url.split_once('#').unwrap_or((&url, ""));
@@ -336,7 +352,7 @@ impl Command {
             url = format!("{start}{separator}{}{hash}{fragment}", self.query.join("&"));
         }
 
-        let has_body = self.has_file || !self.data.is_empty();
+        let has_body = self.has_file || self.is_form || self.data.is_some();
         let default = match (self.is_head, self.is_upload, has_body) {
             (true, ..) => "HEAD",
             (_, true, _) => "PUT",
@@ -347,7 +363,7 @@ impl Command {
         let wanted = wanted.as_deref().unwrap_or(default);
         let method = METHODS.iter().find(|method| method.id == wanted);
         if method.is_none() {
-            self.ignored.push(format!("--request {wanted}"));
+            add(&mut self.unsupported, format!("--request {wanted}"));
         }
         let method = method.map_or(default, |method| method.id);
         let description = format!("{method} {host}");
@@ -360,7 +376,9 @@ impl Command {
         if let Some(limit) = self.limit.filter(|limit| *limit > 0) {
             input = input.with("timeout", limit.min(TIMEOUT_LIMIT));
         }
-        input = self.add_user(input);
+        self.add_headers();
+        let has_user = !parsed.username().is_empty() || parsed.password().is_some();
+        input = self.add_user(input, has_user);
         input = self.add_body(input);
         let headers: Vec<_> = self
             .headers
@@ -368,14 +386,18 @@ impl Command {
             .map(|(name, value)| Pair::new(name, value))
             .collect();
         input = input.with("headers", headers);
-        if !self.ignored.is_empty() {
-            input = input.with("ignored", self.ignored.join(", "));
+        if !self.unsupported.is_empty() {
+            input = input.with(UNSUPPORTED, self.unsupported.join("\n"));
+        }
+        if !self.unused.is_empty() {
+            input = input.with(UNUSED, self.unused.join(", "));
         }
         Some(Import { input, description })
     }
 
-    /// Moves the identity of the user into the fields for secrets.
-    fn add_user(&mut self, input: Input) -> Input {
+    /// Moves the identity of the user into the fields for secrets. `has_user` tells whether
+    /// the URL contains a name or a password.
+    fn add_user(&mut self, input: Input, has_user: bool) -> Input {
         let basic = |input: Input, pair: &str| {
             let (user, password) = pair.split_once(':').unwrap_or((pair, ""));
             input
@@ -383,37 +405,36 @@ impl Command {
                 .with("user", user)
                 .with("password", password)
         };
-        if let Some(user) = &self.user {
-            return basic(input, user);
-        }
-        let mut token = self.token.take();
-        if token.is_none()
-            && let Some(value) = self.take_header("authorization")
-        {
+        let bearer = |input: Input, token: &str| {
+            input
+                .with_choice("authentication", "bearer")
+                .with("token", token)
+        };
+        // cURL prefers the header to `--oauth2-bearer`, and the token to `--user`.
+        if let Some(value) = self.take_header("authorization") {
             let (scheme, rest) = value.split_once(' ').unwrap_or((&value, ""));
             match scheme.to_ascii_lowercase().as_str() {
-                "bearer" => token = Some(rest.trim().to_owned()),
+                "bearer" => return bearer(input, rest.trim()),
                 "basic" => {
                     let bytes = data_encoding::BASE64.decode(rest.trim().as_bytes()).ok();
                     if let Some(pair) = bytes.and_then(|bytes| String::from_utf8(bytes).ok()) {
                         return basic(input, &pair);
                     }
-                    self.headers.push(("Authorization".to_owned(), value));
                 }
-                _ => {
-                    return input
-                        .with_choice("authentication", "key")
-                        .with("key_header", "Authorization")
-                        .with("key", value);
-                }
+                _ => {}
             }
-        }
-        if let Some(token) = token {
             return input
-                .with_choice("authentication", "bearer")
-                .with("token", token);
+                .with_choice("authentication", "key")
+                .with("key_header", "Authorization")
+                .with("key", value);
         }
-        if let Some(key) = self.take_header(KEY_HEADER) {
+        if let Some(token) = self.token.take() {
+            return bearer(input, &token);
+        }
+        if let Some(user) = self.user.take() {
+            return basic(input, &user);
+        }
+        if !has_user && let Some(key) = self.take_header(KEY_HEADER) {
             return input
                 .with_choice("authentication", "key")
                 .with("key_header", KEY_HEADER)
@@ -423,32 +444,34 @@ impl Command {
     }
 
     fn add_body(&mut self, input: Input) -> Input {
-        const CONTENT_TYPE: &str = "content-type";
-        if self.has_file {
-            // The user chooses the file, because the folder of the command is unknown.
-            return input.with_choice("body_kind", "file");
-        }
-        if self.data.is_empty() {
-            return input;
-        }
-        let separator = if self.is_json { "" } else { "&" };
-        let data = self.data.join(separator);
-        let media_type = self.take_header(CONTENT_TYPE);
-        let has_accept = |(name, _): &(String, String)| name.eq_ignore_ascii_case("accept");
-        if self.is_json && !self.headers.iter().any(has_accept) {
+        const CONTENT_TYPE: &str = "Content-Type";
+        const FORM: &str = "application/x-www-form-urlencoded";
+        const JSON: &str = "application/json";
+        if self.is_json && !self.has_header("accept") {
             // cURL adds the header for `--json`.
-            self.headers
-                .push(("Accept".to_owned(), "application/json".to_owned()));
+            self.headers.push(("Accept".to_owned(), JSON.to_owned()));
         }
+        let Some(data) = self.data.take() else {
+            if !self.has_file || self.is_get {
+                return input;
+            }
+            // cURL writes the same type for all files. An upload has no type.
+            if !self.is_upload && !self.has_header(CONTENT_TYPE) {
+                let media_type = if self.is_json { JSON } else { FORM };
+                self.headers
+                    .push((CONTENT_TYPE.to_owned(), media_type.to_owned()));
+            }
+            return input.with_choice("body_kind", "file");
+        };
+        let media_type = self.take_header(CONTENT_TYPE);
         let is_type = |name: &str| {
             media_type
                 .as_deref()
                 .is_some_and(|found| found.eq_ignore_ascii_case(name))
         };
-        if is_type("application/json") || self.is_json && media_type.is_none() {
+        if is_type(JSON) || self.is_json && media_type.is_none() {
             return input.with_choice("body_kind", "json").with("body", data);
         }
-        const FORM: &str = "application/x-www-form-urlencoded";
         if media_type.is_none() || is_type(FORM) {
             let pairs: Vec<_> = url::form_urlencoded::parse(data.as_bytes())
                 .map(|(name, value)| (name.into_owned(), value.into_owned()))
@@ -466,46 +489,53 @@ impl Command {
             }
         }
         let media_type = media_type.unwrap_or_else(|| FORM.to_owned());
-        self.headers.push(("Content-Type".to_owned(), media_type));
+        self.headers.push((CONTENT_TYPE.to_owned(), media_type));
         input.with_choice("body_kind", "text").with("body", data)
     }
 }
 
-fn takes_value(name: &str) -> bool {
-    const USED: &[&str] = &[
-        "cookie",
-        "data",
-        "data-ascii",
-        "data-binary",
-        "data-raw",
-        "data-urlencode",
-        "header",
-        "json",
-        "max-time",
-        "oauth2-bearer",
-        "referer",
-        "request",
-        "upload-file",
-        "url",
-        "url-query",
-        "user",
-        "user-agent",
-    ];
-    USED.contains(&name) || WITH_VALUE.contains(&name)
+/// Returns the first pattern of a URL that cURL replaces: `{a,b}`, `[1-9]`, or `[a-z]`.
+fn pattern(url: &str) -> Option<&str> {
+    let mut index = 0;
+    while let Some(offset) = url[index..].find(['{', '[']) {
+        let start = index + offset;
+        let is_list = url[start..].starts_with('{');
+        let end = start + url[start..].find(if is_list { '}' } else { ']' })?;
+        let is_pattern = if is_list {
+            // A shell replaces `${NAME}` before cURL reads the URL.
+            !url[..start].ends_with('$')
+        } else {
+            // An address of IPv6 and the name of a parameter also have brackets.
+            is_range(&url[start + 1..end])
+        };
+        if is_pattern {
+            return Some(&url[start..=end]);
+        }
+        index = end + 1;
+    }
+    None
+}
+
+/// Returns whether a text is a range such as `1-9`, `a-z`, or `0-100:10`.
+fn is_range(text: &str) -> bool {
+    let range = text.split_once(':').map_or(text, |(range, _)| range);
+    range.split_once('-').is_some_and(|(first, last)| {
+        let is_number = |text: &str| !text.is_empty() && text.bytes().all(|c| c.is_ascii_digit());
+        let is_letter = |text: &str| text.len() == 1 && text.as_bytes()[0].is_ascii_alphabetic();
+        is_number(first) && is_number(last) || is_letter(first) && is_letter(last)
+    })
 }
 
 /// Encodes the value of `--data-urlencode`: `text`, `=text`, or `name=text`. Returns `None`
-/// for the name of a file.
+/// for the name of a file: `@file` or `name@file`.
 fn encode(value: &str) -> Option<String> {
-    let encode = |text: &str| -> String {
-        // cURL uses `%20` for a space.
-        let encoded: String = url::form_urlencoded::byte_serialize(text.as_bytes()).collect();
-        encoded.replace('+', "%20")
-    };
+    let encode =
+        |text: &str| -> String { url::form_urlencoded::byte_serialize(text.as_bytes()).collect() };
+    // cURL looks for the `=` first, so the name can contain a `@`.
     match value.split_once('=') {
         Some(("", text)) => Some(encode(text)),
-        Some((name, text)) if !name.contains('@') => Some(format!("{name}={}", encode(text))),
-        _ if value.contains('@') => None,
-        _ => Some(encode(value)),
+        Some((name, text)) => Some(format!("{name}={}", encode(text))),
+        None if value.contains('@') => None,
+        None => Some(encode(value)),
     }
 }

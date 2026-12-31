@@ -145,15 +145,13 @@ fn warnings(request: &Request, answer: &Answer) -> Vec<(Tone, String)> {
     }
     let origin = request.url.origin();
     let changes_server = urls.iter().any(|url| url.origin() != origin);
-    let has_secret = request.authentication != Authentication::None
-        || request
-            .headers
-            .iter()
-            .any(|(name, _)| request.is_secret(name));
-    if changes_server && has_secret {
-        let text =
-            "The redirect leads to another server, so Kogu did not send the authentication to it.";
-        warnings.push((Tone::Plain, text.to_owned()));
+    let secrets = request.secret_names();
+    if changes_server && !secrets.is_empty() {
+        let text = format!(
+            "The redirect leads to another server, so Kogu did not send some headers to it: {}.",
+            secrets.join(", ")
+        );
+        warnings.push((Tone::Plain, text));
     }
     if let Some(stop) = &answer.stop {
         warnings.push((Tone::Caution, stop.clone()));

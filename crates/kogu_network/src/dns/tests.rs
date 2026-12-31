@@ -272,6 +272,54 @@ fn a_part_of_the_types_can_fail() {
 }
 
 #[test]
+fn a_name_with_a_record_exists() {
+    // RFC 8020: the code applies to all types of a name, so the server is wrong.
+    let server = serve(|asked, record, message| {
+        if record == RecordType::AAAA {
+            message.metadata.response_code = ResponseCode::NXDomain;
+        } else {
+            example(asked, record, message);
+        }
+    });
+    let report = look_up("example.com", "all", &server).unwrap();
+    let (tone, text) = first_note(&report);
+    assert_eq!(tone, Tone::Good);
+    assert!(text.starts_with("example.com has "), "{text}");
+    let notes = |report: &Report| -> Vec<_> {
+        let notes = report.parts.iter().filter_map(|part| match part {
+            Part::Note(note) => Some((note.tone, note.text.clone())),
+            _ => None,
+        });
+        notes.collect()
+    };
+    let expected = "The answers contradict each other. The server returned NXDOMAIN (no such name) for AAAA, but not for the other types.";
+    assert!(
+        notes(&report).contains(&(Tone::Caution, expected.to_owned())),
+        "{report:?}"
+    );
+    let has_type = |(_, text): &(Tone, String)| {
+        text.starts_with("The name has no records of the types ") && !text.contains("AAAA")
+    };
+    assert!(notes(&report).iter().any(has_type), "{report:?}");
+
+    // RFC 6604: with an alias, the code applies to the target of the alias.
+    let server = serve(|asked, record, message| {
+        if record != RecordType::CNAME {
+            message.metadata.response_code = ResponseCode::NXDomain;
+        }
+        let alias = RData::CNAME(CNAME(name("missing.example.net.")));
+        message.add_answer(Record::from_rdata(asked.clone(), 300, alias));
+    });
+    let report = look_up("example.com", "all", &server).unwrap();
+    assert_eq!(
+        first_note(&report),
+        (Tone::Good, "example.com has 1 record.")
+    );
+    let expected = "The name is an alias, and the target of the alias does not exist (NXDOMAIN).";
+    assert_eq!(notes(&report)[1], (Tone::Caution, expected.to_owned()));
+}
+
+#[test]
 fn a_wrong_name_or_server_has_a_place() {
     let problem = |source: &str, server: &str| look_up(source, "A", server).unwrap_err();
     for source in [

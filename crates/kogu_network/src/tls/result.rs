@@ -92,7 +92,9 @@ fn conclusions(
     let checked_name = if is_match { None } else { own_name };
     let checked_name = checked_name.as_deref().unwrap_or(name);
     let time = now.min(end).max(start);
-    match trust(presented, checked_name, verifier, time) {
+    let trust = trust(presented, checked_name, verifier, time);
+    let is_trusted = trust.is_ok();
+    match trust {
         Ok(()) if problems.is_empty() => {
             let tone = if end - now <= EXPIRY_WARNING {
                 Tone::Caution
@@ -119,6 +121,11 @@ fn conclusions(
             let text = format!("macOS could not check the certificate. {error}.");
             problems.push((Tone::Bad, text));
         }
+    }
+    let is_self_signed = certificate.issuer().as_raw() == certificate.subject().as_raw();
+    if is_trusted && presented.chain.len() == 1 && !is_self_signed {
+        let text = "The server sent no intermediate certificate. macOS found the issuer by itself, but other clients can reject the connection.";
+        problems.push((Tone::Caution, text.to_owned()));
     }
     problems
 }

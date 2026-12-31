@@ -2,7 +2,7 @@
 
 use kogu_tool::{Choice, Language, Report, Text, Tone};
 
-use super::request::{Authentication, Body, KEY_HEADER, Request, form, is_secret_header};
+use super::request::{Authentication, Body, KEY_HEADER, Request, form};
 use crate::shell;
 
 /// The languages of the code.
@@ -30,6 +30,9 @@ struct Parts<'a> {
     headers: Vec<(String, Value)>,
     /// The names of the variables that the user sets.
     variables: Vec<String>,
+    /// Whether the user asks for a compressed answer. The headers do not contain the value,
+    /// because a program then shows the compressed bytes.
+    is_compressed: bool,
 }
 
 const TOKEN: &str = "TOKEN";
@@ -39,6 +42,7 @@ const API_KEY: &str = "API_KEY";
 /// Writes the code for a request.
 pub fn report(request: &Request, language: &str) -> Report {
     let parts = Parts::new(request);
+    let needs_reason = parts.is_compressed && language != "curl";
     let (code, title, language) = match language {
         "httpie" => (httpie(&parts), "HTTPie", Language::Shell),
         "javascript" => (javascript(&parts), "JavaScript fetch", Language::JavaScript),
@@ -55,6 +59,10 @@ pub fn report(request: &Request, language: &str) -> Report {
         );
         report = report.note(Tone::Plain, text);
     }
+    if needs_reason {
+        let text = "The code does not contain the header Accept-Encoding, because the library selects the methods that it can decompress.";
+        report = report.note(Tone::Plain, text);
+    }
     if !request.checks_certificate && request.url.scheme() == "https" {
         let text = "The code does not check the certificate of the server.";
         report = report.note(Tone::Bad, text);
@@ -66,9 +74,20 @@ impl<'a> Parts<'a> {
     fn new(request: &'a Request) -> Self {
         let mut headers = Vec::new();
         let mut variables = Vec::new();
+        let mut is_compressed = false;
+        match &request.authentication {
+            Authentication::None => {}
+            Authentication::Bearer(_) => variables.push(TOKEN.to_owned()),
+            Authentication::Basic { .. } => variables.push(PASSWORD.to_owned()),
+            Authentication::Key { .. } => variables.push(API_KEY.to_owned()),
+        }
         for (name, value) in &request.headers {
-            let value = if is_secret_header(name) {
-                let variable = name.to_ascii_uppercase().replace('-', "_");
+            if name.eq_ignore_ascii_case("accept-encoding") && permits_compression(value) {
+                is_compressed = true;
+                continue;
+            }
+            let value = if request.is_secret(name) {
+                let variable = variable(name, &variables);
                 variables.push(variable.clone());
                 Value::Variable("", variable)
             } else {
@@ -76,19 +95,13 @@ impl<'a> Parts<'a> {
             };
             headers.push((name.clone(), value));
         }
-        match &request.authentication {
-            Authentication::None => {}
-            Authentication::Bearer(_) => variables.push(TOKEN.to_owned()),
-            Authentication::Basic { .. } => variables.push(PASSWORD.to_owned()),
-            Authentication::Key { header, .. } => {
-                let header = if header.is_empty() {
-                    KEY_HEADER
-                } else {
-                    header
-                };
-                headers.push((header.to_owned(), Value::Variable("", API_KEY.to_owned())));
-                variables.push(API_KEY.to_owned());
-            }
+        if let Authentication::Key { header, .. } = &request.authentication {
+            let header = if header.is_empty() {
+                KEY_HEADER
+            } else {
+                header
+            };
+            headers.push((header.to_owned(), Value::Variable("", API_KEY.to_owned())));
         }
         if let Some(media_type) = request.media_type() {
             headers.push((
@@ -100,6 +113,7 @@ impl<'a> Parts<'a> {
             request,
             headers,
             variables,
+            is_compressed,
         }
     }
 
@@ -142,6 +156,42 @@ impl<'a> Parts<'a> {
     }
 }
 
+/// Returns the name of a variable for a header. Each header needs its own value.
+fn variable(header: &str, used: &[String]) -> String {
+    let mut name: String = header
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if name.starts_with(|c: char| c.is_ascii_digit()) {
+        name.insert(0, '_');
+    }
+    let mut unique = name.clone();
+    let mut number = 1;
+    while used.contains(&unique) {
+        number += 1;
+        unique = format!("{name}_{number}");
+    }
+    unique
+}
+
+/// Returns whether the value of the header `Accept-Encoding` contains a method. `identity`
+/// means no compression, and the weight zero forbids a method.
+fn permits_compression(value: &str) -> bool {
+    value.split(',').any(|item| {
+        let (method, weight) = item.split_once(';').unwrap_or((item, ""));
+        let weight = weight.trim().strip_prefix("q=").unwrap_or("1");
+        let is_forbidden = weight.parse().is_ok_and(|weight: f32| weight == 0.0);
+        let method = method.trim();
+        !method.is_empty() && !method.eq_ignore_ascii_case("identity") && !is_forbidden
+    })
+}
+
 /// Writes a text for a shell with `"`, so the shell replaces the variable at its end.
 fn shell_variable(text: &str, variable: &str) -> String {
     let mut quoted = String::from("\"");
@@ -177,6 +227,9 @@ fn literal(text: &str) -> String {
 fn curl(parts: &Parts<'_>) -> String {
     let request = parts.request;
     let mut words = Vec::new();
+    if shell::has_pattern(request.url.as_str()) {
+        words.push("--globoff".to_owned());
+    }
     let default = if request.body == Body::None {
         "GET"
     } else {
@@ -216,6 +269,9 @@ fn curl(parts: &Parts<'_>) -> String {
             shell::quote(&format!("@{file}"))
         ));
     }
+    if parts.is_compressed {
+        words.push("--compressed".to_owned());
+    }
     if request.follows_redirects {
         words.push("--location".to_owned());
     }
@@ -251,6 +307,10 @@ fn httpie(parts: &Parts<'_>) -> String {
     for (name, value) in parts.with_token() {
         words.push(match value {
             Value::Text(value) if value.is_empty() => shell::quote(&format!("{name};")),
+            // Without the escape, HTTPie reads a file for `:@`, and JSON for `:=`.
+            Value::Text(value) if value.starts_with(['@', '=']) => {
+                shell::quote(&format!("{name}:\\{value}"))
+            }
             Value::Text(value) => shell::quote(&format!("{name}:{value}")),
             Value::Variable(start, variable) => {
                 shell_variable(&format!("{name}:{start}"), &variable)

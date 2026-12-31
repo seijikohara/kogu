@@ -27,6 +27,10 @@ use crate::{
 /// because an address of IPv6 often has no route.
 const NEXT_ADDRESS_DELAY: Duration = Duration::from_millis(250);
 
+/// The number of headers in a message of HTTP/1.1. The default of `hyper` is 100, and some
+/// servers send more.
+pub const HEADERS_LIMIT: usize = 500;
+
 /// A computer and a port.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Endpoint {

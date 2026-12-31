@@ -12,13 +12,24 @@ use crate::address;
 const BODY_LIMIT: u64 = 100_000_000;
 /// The header of an API key without another name.
 pub const KEY_HEADER: &str = "X-API-Key";
-/// The headers that usually contain a secret.
-const SECRET_HEADERS: &[&str] = &[
+/// The parts of the names of headers that usually contain a secret.
+const SECRET_NAMES: &[&str] = &[
+    "api-key",
+    "apikey",
+    "authentication",
     "authorization",
     "cookie",
-    "proxy-authorization",
-    "x-api-key",
+    "credential",
+    "passwd",
+    "password",
+    "secret",
+    "session",
+    "signature",
+    "token",
 ];
+/// A complete word in the names of headers with a secret. As a part, the word would also
+/// match `Author`.
+const SECRET_WORD: &str = "auth";
 /// The schemes with and without encryption.
 const SCHEMES: [&str; 2] = ["https", "http"];
 const USER_AGENT: &str = concat!("Kogu/", env!("CARGO_PKG_VERSION"));
@@ -227,13 +238,31 @@ impl Request {
         is_key || is_secret_header(name)
     }
 
-    /// Removes everything that proves the identity of the user. Another server must not
-    /// receive the values after a redirect.
-    pub fn forget_user(&mut self) {
+    /// Returns the names of the headers with a secret.
+    pub fn secret_names(&self) -> Vec<&str> {
+        let mut names = Vec::new();
+        match &self.authentication {
+            Authentication::None => {}
+            Authentication::Bearer(_) | Authentication::Basic { .. } => names.push("Authorization"),
+            Authentication::Key { header, .. } if header.is_empty() => names.push(KEY_HEADER),
+            Authentication::Key { header, .. } => names.push(header),
+        }
+        for (name, _) in &self.headers {
+            let is_new = !names.iter().any(|found| found.eq_ignore_ascii_case(name));
+            if is_new && self.is_secret(name) {
+                names.push(name);
+            }
+        }
+        names
+    }
+
+    /// Prepares the request for another server after a redirect. The server must not receive
+    /// the values that prove the identity of the user, and it has another name.
+    pub fn change_server(&mut self) {
         let headers = std::mem::take(&mut self.headers);
         self.headers = headers
             .into_iter()
-            .filter(|(name, _)| !self.is_secret(name))
+            .filter(|(name, _)| !self.is_secret(name) && !name.eq_ignore_ascii_case("host"))
             .collect();
         self.authentication = Authentication::None;
     }
@@ -241,9 +270,9 @@ impl Request {
 
 /// Returns whether a header usually contains a secret.
 pub fn is_secret_header(name: &str) -> bool {
-    SECRET_HEADERS
-        .iter()
-        .any(|secret| secret.eq_ignore_ascii_case(name))
+    let name = name.to_ascii_lowercase().replace('_', "-");
+    SECRET_NAMES.iter().any(|part| name.contains(part))
+        || name.split('-').any(|word| word == SECRET_WORD)
 }
 
 /// Returns the header for the identity of the user.

@@ -8,6 +8,7 @@ use std::{
 use kogu_tool::{Part, testing};
 
 use super::*;
+use crate::testing::run_curl;
 
 /// The longest time that a test waits for an event.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -114,6 +115,52 @@ fn a_request_becomes_an_event_and_gets_the_answer() {
     assert_eq!(events.recv_timeout(PATIENCE).unwrap().title, "Stopped");
     assert!(events.recv_timeout(PATIENCE).is_err());
     assert!(TcpStream::connect(address).is_err());
+}
+
+#[test]
+fn a_command_sends_the_same_request_again() {
+    let server = start(Input::new("").with("body", "hello"));
+    let command = |event: &Event| match event.content.parts.last() {
+        Some(Part::Text(text)) if text.title == "cURL" => text.content.clone(),
+        _ => panic!("{event:?}"),
+    };
+    let headers = |event: &Event| {
+        let mut rows = rows(event, "Headers");
+        rows.retain(|row| !matches!(row[0], "host" | "connection"));
+        rows.sort_unstable();
+        rows.concat().join("\n")
+    };
+    for (line, start) in [
+        (
+            "GET /[1-3]?a[]=1&q={x,y}",
+            "curl --globoff \\\n  --request GET \\\n",
+        ),
+        ("HEAD /a", "curl --head \\\n"),
+        ("DELETE /a?b", "curl --request DELETE \\\n"),
+    ] {
+        let request = format!(
+            "{line} HTTP/1.1\r\nHost: a\r\nAccept: a/b\r\nUser-Agent: c\r\nX-Empty:\r\nConnection: close\r\n\r\n"
+        );
+        server.ask(request.as_bytes());
+        let first = server.next();
+        assert_eq!(first.title, line);
+        let command = command(&first);
+        assert!(command.starts_with(start), "{command}");
+        run_curl(&command, &[]);
+        let second = server.next();
+        assert_eq!(second.title, line, "{command}");
+        assert_eq!(headers(&second), headers(&first), "{command}");
+    }
+}
+
+#[test]
+fn a_request_can_have_many_headers() {
+    let server = start(Input::new(""));
+    let headers: String = (0..498).map(|index| format!("X-{index}: a\r\n")).collect();
+    let answer = server
+        .ask(format!("GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n{headers}\r\n").as_bytes());
+    assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
+    assert_eq!(rows(&server.next(), "Headers").len(), 500);
 }
 
 #[test]

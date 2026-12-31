@@ -28,7 +28,7 @@ use tokio::{
 };
 
 use super::{BODY_LIMIT, EVENT_LIMIT, TOTAL_LIMIT};
-use crate::{content, shell};
+use crate::{connect::HEADERS_LIMIT, content, shell};
 
 /// The number of connections at the same time. More connections wait.
 const CONNECTION_LIMIT: usize = 64;
@@ -128,6 +128,7 @@ async fn connection(stream: TcpStream, peer: SocketAddr, shared: Arc<Shared>) {
     let _ = http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(READ_TIMEOUT)
+        .max_headers(HEADERS_LIMIT)
         .serve_connection(TokioIo::new(stream), service)
         .await;
 }
@@ -315,7 +316,17 @@ impl Received {
         }
         let body = std::str::from_utf8(&self.content).ok()?;
         let url = format!("http://127.0.0.1:{port}{}", self.target());
-        let mut words = vec![format!("curl --request {}", shell::quote(&self.method))];
+        let mut words = Vec::new();
+        if shell::has_pattern(&url) {
+            words.push("--globoff".to_owned());
+        }
+        // `--request HEAD` waits for a body that never arrives. cURL permits no body with
+        // `--head`.
+        if self.method == "HEAD" && body.is_empty() {
+            words.push("--head".to_owned());
+        } else {
+            words.push(format!("--request {}", shell::quote(&self.method)));
+        }
         words.push(shell::quote(&url));
         for (name, value) in &self.headers {
             if CURL_HEADERS.contains(&name.as_str()) {
@@ -332,6 +343,6 @@ impl Received {
         if !body.is_empty() {
             words.push(format!("--data-raw {}", shell::quote(body)));
         }
-        Some(format!("{}\n", words.join(" \\\n  ")))
+        Some(format!("curl {}\n", words.join(" \\\n  ")))
     }
 }

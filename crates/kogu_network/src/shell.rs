@@ -7,8 +7,8 @@ use std::{iter::Peekable, str::Chars};
 pub struct Words {
     /// The words without their quotes.
     pub words: Vec<String>,
-    /// The names of the variables that a shell would replace, such as `$TOKEN`. The words
-    /// still contain the names.
+    /// The parts that a shell would replace: the names of variables, such as `$TOKEN`, and
+    /// `$(…)` or `` `…` `` for a command. The words still contain the parts.
     pub variables: Vec<String>,
     /// Whether the text contains more after the end of the command, such as `| jq`.
     pub has_more: bool,
@@ -48,10 +48,12 @@ pub fn words(text: &str) -> Option<Words> {
             '$' if characters.next_if_eq(&'\'').is_some() => {
                 escaped(&mut characters, word.get_or_insert_default())?;
             }
-            '$' => {
-                variable(&characters, &mut result.variables);
-                push(word.get_or_insert_default(), '$');
-            }
+            '$' | '`' => replaced(
+                character,
+                &mut characters,
+                word.get_or_insert_default(),
+                &mut result.variables,
+            )?,
             ' ' | '\t' => finish(&mut word, &mut result.words),
             '#' if word.is_none() => while characters.next_if(|next| *next != '\n').is_some() {},
             // A URL without quotes often contains the character between two parameters.
@@ -82,6 +84,65 @@ fn finish(word: &mut Option<Vec<u8>>, words: &mut Vec<String>) {
     if let Some(word) = word.take() {
         words.push(String::from_utf8_lossy(&word).into_owned());
     }
+}
+
+/// Reads the part after a `$` or a `` ` ``, and records it. A variable stays in the text.
+/// Returns `None` if a command has no end.
+fn replaced(
+    first: char,
+    characters: &mut Peekable<Chars<'_>>,
+    word: &mut Vec<u8>,
+    variables: &mut Vec<String>,
+) -> Option<()> {
+    push(word, first);
+    let (end, name) = if first == '`' {
+        ('`', "`…`")
+    } else if characters.next_if_eq(&'(').is_some() {
+        push(word, '(');
+        (')', "$(…)")
+    } else {
+        variable(characters, variables);
+        return Some(());
+    };
+    // The text of the command can contain a secret, so the name does not contain it.
+    if !variables.iter().any(|variable| variable == name) {
+        variables.push(name.to_owned());
+    }
+    command(end, characters, word)
+}
+
+/// Copies a command inside a word until its end. Returns `None` if it has no end.
+fn command(end: char, characters: &mut Peekable<Chars<'_>>, word: &mut Vec<u8>) -> Option<()> {
+    // The ends of the open parts. A recursion could need too much of the stack.
+    let mut ends = vec![end];
+    while let Some(end) = ends.last().copied() {
+        let next = characters.next()?;
+        push(word, next);
+        match next {
+            '\\' => push(word, characters.next()?),
+            _ if next == end => {
+                ends.pop();
+            }
+            // The first `` ` `` without an escape is the end in all cases.
+            _ if end == '`' => {}
+            '`' => ends.push('`'),
+            '$' if characters.next_if_eq(&'(').is_some() => {
+                push(word, '(');
+                ends.push(')');
+            }
+            '(' if end == ')' => ends.push(')'),
+            '"' => ends.push('"'),
+            '\'' if end == ')' => loop {
+                let next = characters.next()?;
+                push(word, next);
+                if next == '\'' {
+                    break;
+                }
+            },
+            _ => {}
+        }
+    }
+    Some(())
 }
 
 /// Records the variable at the position after a `$`.
@@ -115,10 +176,7 @@ fn quoted(
                     push(word, next);
                 }
             },
-            '$' => {
-                variable(characters, variables);
-                push(word, '$');
-            }
+            next @ ('$' | '`') => replaced(next, characters, word, variables)?,
             next => push(word, next),
         }
     }
@@ -191,6 +249,11 @@ fn unit(characters: &mut Peekable<Chars<'_>>) -> char {
     char::REPLACEMENT_CHARACTER
 }
 
+/// Returns whether cURL would replace a part of a URL without the option `--globoff`.
+pub fn has_pattern(url: &str) -> bool {
+    url.contains(['[', ']', '{', '}'])
+}
+
 /// Writes a word for a POSIX shell, with quotes only if they are necessary.
 pub fn quote(word: &str) -> String {
     let is_safe = |c: char| c.is_ascii_alphanumeric() || "-_./:=@%+,".contains(c);
@@ -249,6 +312,35 @@ mod tests {
         let found = words(r#"a "x $TOKEN ${B_2}" '$no' $5 $TOKEN"#).unwrap();
         assert_eq!(found.words[1], "x $TOKEN ${B_2}");
         assert_eq!(found.variables, ["$TOKEN", "$B_2"]);
+    }
+
+    #[test]
+    fn a_command_inside_a_word_is_a_variable() {
+        // `/bin/sh` also passes five words after the first one to a command.
+        let text = r#"a "x $(b "c)" 'd') y" `e f` $(g (h) ')' \)) 'n$(o)`p`' "\$(q) \`""#;
+        let found = words(text).unwrap();
+        assert_eq!(
+            found.words,
+            [
+                "a",
+                r#"x $(b "c)" 'd') y"#,
+                "`e f`",
+                r"$(g (h) ')' \))",
+                "n$(o)`p`",
+                "$(q) `",
+            ]
+        );
+        assert_eq!(found.variables, ["$(…)", "`…`"]);
+        assert!(!found.has_more);
+        // The command runs in the quotation marks of a header.
+        let found = words("a \"X: `b`\" c").unwrap();
+        assert_eq!(found.words, ["a", "X: `b`", "c"]);
+        assert_eq!(found.variables, ["`…`"]);
+        for text in ["a $(b", "a `b", "a \"$(b\"", "a $(b ')"] {
+            assert_eq!(words(text), None, "{text}");
+        }
+        // A deep text must not stop the app.
+        assert_eq!(words(&format!("a {}", "\"$(".repeat(300_000))), None);
     }
 
     #[test]

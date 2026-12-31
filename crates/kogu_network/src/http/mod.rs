@@ -1,9 +1,12 @@
 //! The tool that sends HTTP requests.
 
 mod code;
+#[cfg(test)]
+mod comparison;
 mod cookie;
 mod curl;
 mod decode;
+mod options;
 pub mod request;
 mod result;
 mod send;
@@ -83,12 +86,19 @@ const HEADER_VALUES: &[&str] = &[
     "application/json",
     "application/x-www-form-urlencoded",
     "application/xml",
-    "gzip, deflate, br, zstd",
+    COMPRESSION,
     "no-cache",
     "text/html",
     "text/plain",
     "*/*",
 ];
+/// The value of the header `Accept-Encoding` with all methods that Kogu can decompress.
+const COMPRESSION: &str = "gzip, deflate, br, zstd";
+/// The field for the parts of a pasted command that Kogu cannot send. Each line has one part.
+const UNSUPPORTED: &str = "unsupported";
+/// The value for the parts of a pasted command that do not change the request. The value has
+/// no field.
+const UNUSED: &str = "unused";
 /// The time limit of a request, in seconds.
 const TIMEOUT: i64 = 30;
 /// The highest time limit, in seconds. A slow report can need some minutes.
@@ -117,6 +127,13 @@ impl Tool for Http {
         let mut fields = Vec::new();
         if is_code {
             fields.push(Field::choice("to", "Language", code::LANGUAGES));
+        }
+        if !input.is_empty(UNSUPPORTED) {
+            fields.push(
+                Field::text(UNSUPPORTED, "Not in the request", Language::Plain)
+                    .help("Kogu cannot send the listed parts of the pasted command.")
+                    .optional(),
+            );
         }
         fields.extend([
             Field::choice("method", "Method", METHODS),
@@ -175,19 +192,40 @@ impl Tool for Http {
     }
 
     fn run(&self, input: &Input, control: &Control) -> Result<Report, Problem> {
-        let request = Request::read(input)?;
-        let ignored = input.text("ignored");
+        let unsupported: Vec<_> = input
+            .text(UNSUPPORTED)
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect();
+        let unsupported = unsupported.join(", ");
+        let unused = input.text(UNUSED);
         if input.mode() == CODE {
-            let report = code::report(&request, input.choice("to"));
-            return Ok(with_ignored(report, ignored));
+            let request = Request::read(input)?;
+            let mut report = code::report(&request, input.choice("to"));
+            if !unsupported.is_empty() {
+                let text = format!(
+                    "The code does not contain some parts of the pasted command: {unsupported}."
+                );
+                report = report.note(Tone::Caution, text);
+            }
+            return Ok(with_unused(report, unused));
         }
+        if !unsupported.is_empty() {
+            return Err(Problem::new(format!(
+                "The command contains parts that Kogu cannot send: {unsupported}."
+            ))
+            .hint("Add them to the request below, and clear the field Not in the request.")
+            .in_field(UNSUPPORTED));
+        }
+        let request = Request::read(input)?;
         let verifier = if request.checks_certificate {
             trust::system()?
         } else {
             Arc::new(AcceptAll::new())
         };
         let answer = runtime::run(control, send::send(request.clone(), verifier, control))?;
-        Ok(with_ignored(result::report(&request, answer), ignored))
+        Ok(with_unused(result::report(&request, answer), unused))
     }
 
     fn recognize(&self, clip: Clip<'_>) -> Option<Recognition> {
@@ -240,11 +278,13 @@ impl Tool for Http {
     }
 }
 
-/// Names the parts of a pasted cURL command that the fields cannot contain.
-fn with_ignored(report: Report, ignored: &str) -> Report {
-    if ignored.is_empty() {
+/// Names the parts of a pasted command that do not change the request.
+fn with_unused(report: Report, unused: &str) -> Report {
+    if unused.is_empty() {
         return report;
     }
-    let text = format!("Kogu did not use some parts of the cURL command: {ignored}.");
-    report.note(Tone::Caution, text)
+    let text = format!(
+        "Kogu did not use some parts of the pasted command, because they do not change the request: {unused}."
+    );
+    report.note(Tone::Plain, text)
 }

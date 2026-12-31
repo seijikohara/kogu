@@ -45,11 +45,26 @@ pub fn report(
 
     let records = distinct(&answers);
     let types: Vec<_> = answers.iter().map(|answer| answer.record).collect();
-    let is_missing = answers
+    // With an alias, the code applies to the target of the alias.
+    let (aliases, missing): (Vec<_>, Vec<_>) = answers
         .iter()
-        .any(|answer| answer.message.metadata.response_code == ResponseCode::NXDomain);
+        .filter(|answer| answer.message.metadata.response_code == ResponseCode::NXDomain)
+        .partition(|answer| !answer.message.answers.is_empty());
+    let missing: Vec<_> = missing.iter().map(|answer| answer.record).collect();
+    let is_missing = !missing.is_empty() && records.is_empty();
     let (tone, text) = conclusion(question, &types, records.len(), is_missing);
     let mut report = Report::new().note(tone, text);
+    if !aliases.is_empty() {
+        let text = "The name is an alias, and the target of the alias does not exist (NXDOMAIN).";
+        report = report.note(Tone::Caution, text);
+    }
+    if !missing.is_empty() && missing.len() < answers.len() - aliases.len() {
+        let text = format!(
+            "The answers contradict each other. The server returned NXDOMAIN (no such name) for {}, but not for the other types.",
+            names(&missing)
+        );
+        report = report.note(Tone::Caution, text);
+    }
     for (record, code) in failures {
         let reason = code.unwrap_or_else(|| "no answer".to_owned());
         let text = format!("The server did not answer the question for {record} ({reason}).");
@@ -80,10 +95,11 @@ pub fn report(
     let empty: Vec<_> = types
         .iter()
         .filter(|kind| !records.iter().any(|record| record.record_type() == **kind))
-        .map(ToString::to_string)
+        .filter(|kind| !missing.contains(kind))
+        .copied()
         .collect();
-    if !is_missing && !records.is_empty() && !empty.is_empty() {
-        let text = format!("The name has no records of the types {}.", empty.join(", "));
+    if !records.is_empty() && !empty.is_empty() {
+        let text = format!("The name has no records of the types {}.", names(&empty));
         report = report.note(Tone::Plain, text);
     }
     report.push(Text::new(
@@ -93,6 +109,12 @@ pub fn report(
         "dig",
     ));
     Ok(report)
+}
+
+/// Returns the names of types with commas.
+fn names(types: &[RecordType]) -> String {
+    let names: Vec<_> = types.iter().map(ToString::to_string).collect();
+    names.join(", ")
 }
 
 /// Returns each record once. Several answers contain the same alias.

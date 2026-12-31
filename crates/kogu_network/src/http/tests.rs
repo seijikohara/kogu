@@ -229,6 +229,122 @@ fn a_redirect_to_another_server_loses_the_secret() {
 }
 
 #[test]
+fn a_header_with_a_secret_has_a_mark_and_stays_at_its_server() {
+    let second = Server::with_texts(&[HELLO]);
+    let redirect = format!(
+        "HTTP/1.1 302 Found\r\nLocation: http://{}/\r\nContent-Length: 0\r\n\r\n",
+        second.address
+    );
+    let first = Server::with_texts(&[&redirect]);
+    let secrets = [
+        "PRIVATE-TOKEN",
+        "X-Auth-Token",
+        "X_Auth",
+        "X-Hub-Signature-256",
+    ];
+    let mut headers: Vec<_> = secrets
+        .iter()
+        .map(|name| Pair::new(*name, "hunter2"))
+        .collect();
+    headers.push(Pair::new("X-Author", "someone"));
+    headers.push(Pair::new("Host", "internal.example"));
+    let input = get(format!("http://{}/", first.address))
+        .with("headers", headers)
+        .with_choice("authentication", "bearer")
+        .with("token", "hunter2");
+    let report = send(input.clone()).unwrap();
+    assert!(notes(&report).contains(&(
+        Tone::Plain,
+        "The redirect leads to another server, so Kogu did not send some headers to it: Authorization, PRIVATE-TOKEN, X-Auth-Token, X_Auth, X-Hub-Signature-256."
+    )));
+    assert_eq!(first.requests()[0].matches("hunter2").count(), 5);
+    assert!(first.requests()[0].contains("host: internal.example\r\n"));
+    let request = &second.requests()[0];
+    assert!(!request.contains("hunter2"), "{request}");
+    assert!(request.contains("x-author: someone\r\n"), "{request}");
+    // cURL also writes the name of the second server.
+    let host = format!("host: {}\r\n", second.address);
+    assert!(request.contains(&host), "{request}");
+
+    let server = Server::with_texts(&[HELLO]);
+    let input = input.with("url", format!("http://{}/", server.address));
+    let report = send(input.clone()).unwrap();
+    let sent = rows(table(&report, "Sent headers").unwrap());
+    let hidden = sent.iter().filter(|row| row[1] == "(hidden)").count();
+    assert_eq!(hidden, 5, "{sent:?}");
+    assert!(sent.contains(&vec!["x-author", "someone"]), "{sent:?}");
+    let mut input = input;
+    input.set_mode(CODE);
+    for language in code::LANGUAGES {
+        let report = send(input.clone().with_choice("to", language.id)).unwrap();
+        let code = report.first_text();
+        assert!(!code.contains("hunter2"), "{code}");
+        assert!(
+            code.contains("PRIVATE_TOKEN") && code.contains("someone"),
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn a_name_shows_whether_a_header_has_a_secret() {
+    for name in [
+        "Authorization",
+        "Proxy-Authorization",
+        "Cookie",
+        "X-API-Key",
+        "Api_Key",
+        "X-ApiKey",
+        "X-Auth",
+        "Auth-User",
+        "X_AUTH_KEY",
+        "X-Authentication-Id",
+        "X-Client-Secret",
+        "X-Password",
+        "X-Passwd",
+        "Session-Id",
+        "X-Amz-Credential",
+        "X-Amz-Security-Token",
+    ] {
+        assert!(request::is_secret_header(name), "{name}");
+    }
+    for name in [
+        "Author",
+        "X-Author",
+        "X-Authority",
+        "Accept",
+        "Host",
+        "X-Key",
+        "OAuthor",
+    ] {
+        assert!(!request::is_secret_header(name), "{name}");
+    }
+}
+
+#[test]
+fn an_answer_can_have_many_headers() {
+    let answer = |amount: usize| {
+        let headers: String = (0..amount)
+            .map(|index| format!("X-{index}: a\r\n"))
+            .collect();
+        format!("HTTP/1.1 200 OK\r\n{headers}\r\n")
+    };
+    let server = Server::with_texts(&[&answer(500), &answer(501)]);
+    let input = get(format!("http://{}/", server.address));
+    let report = send(input.clone()).unwrap();
+    assert_eq!(table(&report, "Headers").unwrap().rows.len(), 500);
+    let problem = send(input).unwrap_err();
+    assert_eq!(
+        problem.message,
+        format!("The answer of {} has too many headers.", server.address)
+    );
+    assert_eq!(
+        problem.hint,
+        "Kogu reads up to 500 headers with a total of about 400 KB."
+    );
+}
+
+#[test]
 fn a_circle_of_redirects_ends() {
     let answer = "HTTP/1.1 301 Moved Permanently\r\nLocation: /\r\nContent-Length: 0\r\n\r\n";
     let server = Server::with_texts(&[answer; 11]);
@@ -461,7 +577,8 @@ fn a_url_without_a_scheme_gets_one() {
 
 /// Returns the fields of a command for the comparison.
 fn import(command: &str) -> Input {
-    let found = Http.recognize(Clip::Text(command)).unwrap();
+    let found = Http.recognize(Clip::Text(command));
+    let found = found.unwrap_or_else(|| panic!("{command}"));
     assert_eq!(found.confidence, Confidence::Certain);
     assert_eq!(Http.receive(command).as_ref(), Some(&found.input));
     found.input
@@ -498,13 +615,13 @@ fn a_command_of_a_browser_fills_the_fields() {
         headers(&input),
         [
             ("accept", "application/json"),
-            ("Cookie", "session=abc; lang=ja"),
             ("sec-ch-ua", "\"Chromium\";v=\"143\""),
+            ("Cookie", "session=abc; lang=ja"),
             ("Accept-Encoding", "gzip, deflate, br, zstd"),
         ]
     );
     assert!(!input.is_on("follows_redirects"));
-    assert_eq!(input.text("ignored"), "");
+    assert_eq!((input.text("unsupported"), input.text("unused")), ("", ""));
 }
 
 #[test]
@@ -519,7 +636,7 @@ fn the_options_of_a_command_change_the_fields() {
     let input = import("curl -d a=1 -d 'b=x y' --data-urlencode 'c=ü &' https://example.com");
     assert_eq!(input.choice("body_kind"), "text");
     // `curl --trace-ascii - …` shows the body.
-    assert_eq!(input.text("body"), "a=1&b=x y&c=%C3%BC%20%26");
+    assert_eq!(input.text("body"), "a=1&b=x y&c=%C3%BC+%26");
     assert_eq!(
         headers(&input),
         [("Content-Type", "application/x-www-form-urlencoded")]
@@ -557,18 +674,147 @@ fn the_options_of_a_command_change_the_fields() {
 }
 
 #[test]
-fn a_note_names_the_ignored_parts_of_a_command() {
+fn a_note_names_the_parts_without_an_effect() {
     let server = Server::with_texts(&[HELLO]);
     let input = import(&format!(
-        "curl --proxy http://a:hunter2@b -E cert.pem --retry 3 --unknown -o out.txt \"http://{}/$NAME\" | jq .",
+        "curl -sS --retry 3 -o out.txt \"http://{}/\" --progress-bar -w '%{{http_code}}' -s | jq .",
         server.address
     ));
-    let report = send(input).unwrap();
-    let (tone, text) = *notes(&report).last().unwrap();
-    assert_eq!(tone, Tone::Caution);
+    assert!(
+        !Http
+            .fields(&input)
+            .iter()
+            .any(|field| field.id == "unsupported")
+    );
+    let report = send(input.clone()).unwrap();
+    let note = (
+        Tone::Plain,
+        "Kogu did not use some parts of the pasted command, because they do not change the request: -s, -S, --retry, -o, --progress-bar, -w, the text after the command.",
+    );
+    assert_eq!(notes(&report).last(), Some(&note));
+    let mut input = input;
+    input.set_mode(CODE);
+    assert_eq!(notes(&send(input).unwrap()).last(), Some(&note));
+}
+
+#[test]
+fn a_command_with_other_parts_waits_for_the_user() {
+    // No server answers, so a request would have another problem.
+    let input = import("curl -F file=@a.png -F b=hunter2 http://127.0.0.1:9/ -s");
+    assert_eq!(input.choice("method"), "POST");
+    assert_eq!(input.text("unsupported"), "-F");
+    let fields = Http.fields(&input);
+    let field = fields.iter().find(|field| field.id == "unsupported");
+    assert_eq!(field.unwrap().label, "Not in the request");
+    let problem = send(input.clone()).unwrap_err();
     assert_eq!(
-        text,
-        "Kogu did not use some parts of the cURL command: --proxy, -E, --retry, --unknown, $NAME (a variable), the text after the command."
+        problem.message,
+        "The command contains parts that Kogu cannot send: -F."
+    );
+    assert_eq!(
+        problem.hint,
+        "Add them to the request below, and clear the field Not in the request."
+    );
+    assert_eq!(problem.field, Some("unsupported"));
+
+    let mut as_code = input.clone();
+    as_code.set_mode(CODE);
+    let report = send(as_code).unwrap();
+    assert!(notes(&report).contains(&(
+        Tone::Caution,
+        "The code does not contain some parts of the pasted command: -F."
+    )));
+    let server = Server::with_texts(&[HELLO]);
+    let input = input
+        .with("unsupported", " \n")
+        .with("url", format!("http://{}/", server.address));
+    send(input).unwrap();
+}
+
+#[test]
+fn a_command_names_each_part_that_changes_the_request() {
+    let parts = |options: &str| {
+        let input = import(&format!("curl {options}"));
+        assert!(!format!("{input:?}").contains("hunter2"));
+        let parts = input.text("unsupported").to_owned();
+        (input.text("url").to_owned(), parts)
+    };
+    for (options, expected) in [
+        (
+            "https://a.example --next -d x https://b.example",
+            "--next and the text after it",
+        ),
+        ("https://a.example -: -T b", "-: and the text after it"),
+        ("-T a.txt https://a.example", "-T a.txt"),
+        ("-K a.conf https://a.example", "-K"),
+        (
+            "-b jar.txt -d @a.txt https://a.example",
+            "-b jar.txt\n-d @a.txt",
+        ),
+        (
+            "--data-urlencode a@b.txt https://a.example",
+            "--data-urlencode a@b.txt",
+        ),
+        (
+            "-H @h.txt -X PURGE https://a.example",
+            "-H @h.txt\n--request PURGE",
+        ),
+        ("--etag-compare e.txt https://a.example", "--etag-compare"),
+        (
+            "--hsts h.txt --dns-interface en0 https://a.example",
+            "--hsts\n--dns-interface",
+        ),
+        (
+            "-x http://b.example:80 -E a:hunter2 https://a.example",
+            "-x\n-E",
+        ),
+        ("--unknown b.example https://a.example", "--unknown"),
+        ("--user=a:hunter2 https://a.example", "--user"),
+        ("https://a.example https://b.example", "a second URL"),
+        (
+            "https://a.example -H \"X: $NAME ${B:-c}\"",
+            "$NAME (a variable)\n$B (a variable)",
+        ),
+        (
+            "https://a.example -H \"X: $(echo hunter2)\"",
+            "$(…) (a command)",
+        ),
+        ("https://a.example -d `date` -L", "`…` (a command)"),
+    ] {
+        let expected = ("https://a.example".to_owned(), expected.to_owned());
+        assert_eq!(parts(options), expected, "{options}");
+    }
+    // `/usr/bin/curl` sends two requests for each URL.
+    for pattern in ["{a,b}", "[1-2]", "[a-b]", "[1-3:2]"] {
+        let (url, found) = parts(&format!("'https://a.example/{pattern}'"));
+        assert_eq!(url, format!("https://a.example/{pattern}"));
+        assert_eq!(found, format!("the pattern {pattern} of the URL"));
+        assert_eq!(parts(&format!("-g 'https://a.example/{pattern}'")).1, "");
+    }
+    for url in [
+        "http://[::1]:80/a",
+        "https://a.example/?a[]=1&b[cd]=2",
+        "https://a.example/{",
+    ] {
+        assert_eq!(parts(&format!("'{url}'")).1, "", "{url}");
+    }
+}
+
+#[test]
+fn a_file_does_not_remove_the_other_parts_of_a_body() {
+    let input = import("curl -d a=1 -d @b.txt -d c=2 https://example.com");
+    assert_eq!(input.choice("method"), "POST");
+    let form: Vec<_> = input.pairs("form").collect();
+    assert_eq!(form, [("a", "1"), ("c", "2")]);
+    assert_eq!(input.text("unsupported"), "-d @b.txt");
+    let input = import("curl --json @b.json https://example.com");
+    assert_eq!(input.choice("body_kind"), "file");
+    assert_eq!(
+        headers(&input),
+        [
+            ("Accept", "application/json"),
+            ("Content-Type", "application/json")
+        ]
     );
 }
 
@@ -713,4 +959,70 @@ print(response.status_code, response.text)
     let program = code("rust", key);
     assert!(program.contains(".header(\"X-API-Key\", std::env::var(\"API_KEY\")?)"));
     assert!(program.contains(".body(\"値\\n\\\"\")"), "{program}");
+}
+
+#[test]
+fn only_curl_asks_for_a_compressed_answer() {
+    let input = |language: &'static str, methods: &str| {
+        let headers = vec![Pair::new("accept-encoding", methods), Pair::new("A", "b")];
+        let input = Http.example(CODE).unwrap().with("headers", headers);
+        send(input.with_choice("to", language)).unwrap()
+    };
+    let note = (
+        Tone::Plain,
+        "The code does not contain the header Accept-Encoding, because the library selects the methods that it can decompress.",
+    );
+    for language in code::LANGUAGES {
+        let report = input(language.id, "gzip, deflate, br, zstd");
+        let code = report.first_text().to_lowercase();
+        assert!(!code.contains("accept-encoding"), "{code}");
+        assert_eq!(code.contains("--compressed"), language.id == "curl");
+        assert_eq!(notes(&report).contains(&note), language.id != "curl");
+        // Without a method, the server must not compress the answer.
+        for methods in ["identity", "identity, *;q=0", ""] {
+            let report = input(language.id, methods);
+            let code = report.first_text().to_lowercase();
+            assert!(code.contains("accept-encoding"), "{code}");
+            assert!(!code.contains("--compressed"), "{code}");
+        }
+    }
+}
+
+#[test]
+fn httpie_reads_no_file_for_a_value() {
+    // The documentation of HTTPie requires a backslash before a separator that is a part of
+    // the value: `Name:@file` reads a file, and `name:=1` is JSON.
+    let headers = vec![
+        Pair::new("X-User", "@alice"),
+        Pair::new("X-Eq", "=1"),
+        Pair::new("X-Mail", "a@b=c"),
+    ];
+    let code = code("httpie", |input| input.with("headers", headers.clone()));
+    assert!(code.contains("  'X-User:\\@alice' \\\n"), "{code}");
+    assert!(code.contains("  'X-Eq:\\=1' \\\n"), "{code}");
+    assert!(code.contains("  X-Mail:a@b=c \\\n"), "{code}");
+}
+
+#[test]
+fn each_variable_has_its_own_name() {
+    let code = code("curl", |input| {
+        let headers = vec![
+            Pair::new("Token", "hunter2"),
+            Pair::new("X.Token", "hunter2"),
+            Pair::new("Cookie", "hunter2"),
+            Pair::new("Cookie", "hunter2"),
+            Pair::new("9-Token", "hunter2"),
+        ];
+        input.with("headers", headers)
+    });
+    for line in [
+        "\"Authorization: Bearer $TOKEN\"",
+        "\"Token: $TOKEN_2\"",
+        "\"X.Token: $X_TOKEN\"",
+        "\"Cookie: $COOKIE\"",
+        "\"Cookie: $COOKIE_2\"",
+        "\"9-Token: $_9_TOKEN\"",
+    ] {
+        assert!(code.contains(line), "{line}: {code}");
+    }
 }
