@@ -1,5 +1,7 @@
 //! Operates the window like a user, with invented tools and with all tools of the app.
 
+#[path = "../../examples/sessions/tools.rs"]
+mod sessions;
 #[path = "../../examples/shell/tools.rs"]
 mod tools;
 
@@ -9,8 +11,9 @@ mod quit;
 mod real;
 mod runner;
 mod trash;
-
+mod session;
 mod start;
+
 use std::time::Duration;
 
 use gpui_kit::{

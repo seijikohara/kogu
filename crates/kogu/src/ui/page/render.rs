@@ -67,6 +67,7 @@ impl Render for Page {
         let result = self.render_result(cx);
         let fields = || div().size_full().child(self.inputs.clone());
         let content = match Arrangement::new(self.state.large_fields, self.width) {
+            _ if self.is_session() => self.session.clone().into_any_element(),
             Arrangement::Above => v_flex()
                 .size_full()
                 .child(
@@ -138,16 +139,16 @@ impl Render for Page {
                     .child(quiet_icon(IconName::Globe, cx).xsmall())
                     .child(caption(contacts, cx).min_w_0())
             }))
-            .child(div().flex_none().w_full().child(self.options.clone()))
+            // The view of a connection also hides the options while the tool is active.
+            .when(!self.is_session(), |this| {
+                this.child(div().flex_none().w_full().child(self.options.clone()))
+            })
             .child(div().flex_1().min_h_0().child(content))
     }
 }
 
 impl Page {
     fn render_result(&self, cx: &mut Context<Self>) -> AnyElement {
-        if matches!(self.state.trigger, Trigger::Session { .. }) {
-            return self.session.clone().into_any_element();
-        }
         let is_slow = self.is_slow(cx);
         let content = match &self.outcome {
             Outcome::Report(_) => div()

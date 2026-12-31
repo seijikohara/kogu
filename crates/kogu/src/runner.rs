@@ -105,7 +105,9 @@ impl Runner {
                 let result = result.await;
                 // The window can be closed.
                 let _ = this.update(cx, |this, cx| {
-                    let result = result.unwrap_or_else(|_| Err(this.failure())).map(Arc::new);
+                    let result = result
+                        .unwrap_or_else(|_| Err(failure(this.tool.as_ref())))
+                        .map(Arc::new);
                     this.run = None;
                     cx.emit(Finished { input, result });
                     cx.notify();
@@ -136,12 +138,12 @@ impl Runner {
             cx.notify();
         }
     }
+}
 
-    /// Explains a panic of the tool.
-    fn failure(&self) -> Problem {
-        let name = self.tool.info().name;
-        log::error!("{} ended with a panic", self.tool.info().id);
-        Problem::new(format!("{name} failed because of an error in Kogu."))
-            .hint("Change the input, or report the error on the website of Kogu.")
-    }
+/// Explains a panic of a tool.
+pub fn failure(tool: &dyn Tool) -> Problem {
+    let info = tool.info();
+    log::error!("{} ended with a panic", info.id);
+    Problem::new(format!("{} failed because of an error in Kogu.", info.name))
+        .hint("Change the input, or report the error on the website of Kogu.")
 }

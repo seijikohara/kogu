@@ -79,6 +79,7 @@ fn sidebar_button(cx: &App) -> impl IntoElement + use<> {
 fn render_tool(entity: &Entity<Page>, has_labels: bool, cx: &App) -> AnyElement {
     let page = entity.read(cx);
     let info = page.tool().info();
+    let is_active = page.is_active(cx);
     let is_favorite = Settings::get(cx).is_favorite(info.id);
     let (star, favorite) = if is_favorite {
         (IconName::StarOff, "Remove from the favorites")
@@ -117,7 +118,7 @@ fn render_tool(entity: &Entity<Page>, has_labels: bool, cx: &App) -> AnyElement 
         .children(run_button(page, cx))
         .child(
             icon_button("example", IconName::Sparkles, "Load an example")
-                .disabled(!page.has_example())
+                .disabled(!page.has_example() || is_active)
                 .tooltip_with_action("Load an example", &LoadExample, Some(WINDOW_CONTEXT))
                 .on_click(dispatch(LoadExample)),
         )
@@ -128,6 +129,7 @@ fn render_tool(entity: &Entity<Page>, has_labels: bool, cx: &App) -> AnyElement 
         )
         .child(
             clear
+                .disabled(is_active)
                 .tooltip_with_action("Remove all values", &ClearForm, Some(WINDOW_CONTEXT))
                 .on_click(dispatch(ClearForm)),
         )

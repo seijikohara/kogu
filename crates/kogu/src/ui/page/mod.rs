@@ -16,7 +16,7 @@ use kogu_tool::{Choice, Clipping, Field, Input, Kind, Problem, Tool, Trigger};
 use kogu_ui::notices;
 
 use self::{defaults::Defaults, trash::Removal};
-use super::session::SessionView;
+use super::session::{SessionEvent, SessionView};
 use crate::{
     runner::{Finished, Runner},
     settings::Settings,
@@ -100,10 +100,21 @@ impl Page {
             cx.observe_global_in::<Settings>(window, Self::apply_wrap),
         ];
         let first = Input::new(tool.first_mode());
+        let options = cx.new(|cx| Options::new(form.clone(), cx));
+        let inputs = cx.new(|cx| Inputs::new(form.clone(), cx));
+        let session = cx.new(|cx| {
+            let (tool, form) = (tool.clone(), form.clone());
+            SessionView::new(tool, form, options.clone(), inputs.clone(), window, cx)
+        });
+        cx.subscribe(&session, |_, _, event, cx| match event {
+            SessionEvent::Changed => cx.notify(),
+            SessionEvent::Use(clipping) => cx.emit(PageEvent::Use(clipping.clone())),
+        })
+        .detach();
         let mut page = Self {
-            options: cx.new(|cx| Options::new(form.clone(), cx)),
-            inputs: cx.new(|cx| Inputs::new(form.clone(), cx)),
-            session: cx.new(|cx| SessionView::new(tool.clone(), form.clone(), cx)),
+            options,
+            inputs,
+            session,
             state: State {
                 mode: first.mode(),
                 trigger: tool.trigger(&first),
@@ -138,6 +149,32 @@ impl Page {
 
     pub fn report(&self) -> &Entity<ReportView> {
         &self.report
+    }
+
+    pub fn session(&self) -> &Entity<SessionView> {
+        &self.session
+    }
+
+    fn is_session(&self) -> bool {
+        matches!(self.state.trigger, Trigger::Session { .. })
+    }
+
+    /// Returns whether a tool with [`Trigger::Session`] runs. The values cannot change
+    /// then.
+    pub fn is_active(&self, cx: &App) -> bool {
+        self.session.read(cx).is_active()
+    }
+
+    /// Tells the user why the values stay, and returns whether they stay.
+    fn refuses_values(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let is_active = self.is_active(cx);
+        if is_active {
+            let title = format!("{} is active", self.tool.info().name);
+            let stop = self.session.read(cx).stop_label();
+            let message = format!("Select “{stop}” before you change the values.");
+            notices::inform(title, message, window, cx);
+        }
+        is_active
     }
 
     pub fn runner(&self) -> &Entity<Runner> {
@@ -175,6 +212,9 @@ impl Page {
 
     /// Replaces all values, and runs the tool if it needs no click.
     pub fn load(&mut self, input: Input, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refuses_values(window, cx) {
+            return;
+        }
         self.defaults = Defaults::default();
         self.replace(input, window, cx);
     }
@@ -183,6 +223,7 @@ impl Page {
         let input = self.show_fields(input, window, cx);
         self.form
             .update(cx, |form, cx| form.show_problem(None, window, cx));
+        self.session.update(cx, SessionView::forget_problem);
         if self.state.runs_alone() && self.state.is_complete {
             self.runner
                 .update(cx, |runner, cx| runner.run_now(input, cx));
@@ -195,7 +236,7 @@ impl Page {
     /// Selects a mode. The texts, the files, and the choices of the user stay. The other
     /// fields get the defaults of the mode.
     pub fn set_mode(&mut self, mode: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.mode != mode {
+        if self.state.mode != mode && !self.refuses_values(window, cx) {
             let mut input = self.input(cx);
             input.set_mode(mode);
             self.defaults.change_mode();
@@ -229,7 +270,10 @@ impl Page {
 
     /// Runs the tool now. If a required field is empty, the page asks for its value.
     pub fn run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.state.trigger, Trigger::Session { .. }) {
+        if self.is_active(cx) {
+            let input = self.input(cx);
+            self.session
+                .update(cx, |session, cx| session.perform(input, window, cx));
             return;
         }
         let input = self.input(cx);
@@ -243,12 +287,23 @@ impl Page {
             });
             return;
         }
+        if self.is_session() {
+            self.session
+                .update(cx, |session, cx| session.perform(input, window, cx));
+            return;
+        }
         self.runner
             .update(cx, |runner, cx| runner.run_now(input, cx));
     }
 
     /// Stops the tool, or the check before files move to the Trash.
-    pub fn stop(&mut self, cx: &mut Context<Self>) {
+    pub fn stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let has_stopped = self
+            .session
+            .update(cx, |session, cx| session.stop(window, cx));
+        if has_stopped {
+            return;
+        }
         if let Some(removal) = &self.removal {
             removal.cancel();
         } else if self.runner.update(cx, |runner, cx| runner.cancel(cx)) {
@@ -260,9 +315,12 @@ impl Page {
 
     /// Copies the first value of the result.
     pub fn copy_result(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let has_text = self
-            .report
-            .update(cx, |report, cx| report.copy_first(window, cx));
+        let report = if self.is_session() {
+            self.session.read(cx).report().clone()
+        } else {
+            self.report.clone()
+        };
+        let has_text = report.update(cx, |report, cx| report.copy_first(window, cx));
         if !has_text {
             notices::inform("The result has no text", "", window, cx);
         }
@@ -270,6 +328,12 @@ impl Page {
 
     /// Moves the keyboard focus to the first field for a text.
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_focused = self
+            .session
+            .update(cx, |session, cx| session.focus(window, cx));
+        if is_focused {
+            return;
+        }
         self.form
             .update(cx, |form, cx| form.focus_first(window, cx));
     }
@@ -405,8 +469,9 @@ impl Page {
         let is_on = Settings::get(cx).wraps_lines;
         self.form
             .update(cx, |form, cx| form.set_wrap(is_on, window, cx));
-        self.report
-            .update(cx, |report, cx| report.set_wrap(is_on, window, cx));
+        for report in [&self.report, self.session.read(cx).report()].map(Entity::clone) {
+            report.update(cx, |report, cx| report.set_wrap(is_on, window, cx));
+        }
     }
 }
 

@@ -1,11 +1,16 @@
 //! The list with the favorites and all tools.
 
-use std::{collections::HashSet, ops::Range, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashSet},
+    ops::Range,
+    sync::Arc,
+};
 
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, EventEmitter, FocusHandle, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, Role, ScrollStrategy, StatefulInteractiveElement as _,
     Styled as _, UniformListScrollHandle, Window,
+    base::TestSupportExt as _,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, button::Button, h_flex, kbd::Kbd,
         list::ListItem, scroll::Scrollbar, v_flex,
@@ -14,11 +19,11 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, rems, uniform_list,
 };
-use kogu_tool::{Group, Tool};
+use kogu_tool::{Group, Tone, Tool};
 use kogu_ui::{
     assets::IconName,
     elements::{caption, quiet_icon},
-    theme::{BODY, CAPTION, ruler_color},
+    theme::{BODY, CAPTION, ruler_color, tone_color},
 };
 
 use crate::{
@@ -32,6 +37,8 @@ use crate::{
 
 /// The height of a row grows with the text.
 const ROW_HEIGHT: f32 = 1.75;
+/// The size of the mark at a tool with a connection.
+const ACTIVE_SIZE: f32 = 0.5;
 /// The width of the yellow mark at the open tool, in pixels.
 const MARK_WIDTH: f32 = 3.;
 
@@ -70,6 +77,8 @@ pub struct Sidebar {
     /// The row of the open tool.
     shown: Option<Key>,
     scroll: UniformListScrollHandle,
+    /// The tools that stay active in the background.
+    active: BTreeSet<&'static str>,
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -93,6 +102,19 @@ impl Sidebar {
             cursor: None,
             shown: None,
             scroll: UniformListScrollHandle::new(),
+            active: BTreeSet::new(),
+        }
+    }
+
+    /// Marks a tool that has a connection, also while another page is visible.
+    pub fn set_active(&mut self, tool: &'static str, is_active: bool, cx: &mut Context<Self>) {
+        let has_changed = if is_active {
+            self.active.insert(tool)
+        } else {
+            self.active.remove(tool)
+        };
+        if has_changed {
+            cx.notify();
         }
     }
 
@@ -247,6 +269,7 @@ impl Sidebar {
         let (content, label) = match &row.tool {
             Some(tool) => {
                 let info = tool.info();
+                let is_active = self.active.contains(info.id);
                 let icon = Icon::new(icon_of(info)).small();
                 let line = line
                     .text_size(BODY)
@@ -262,8 +285,14 @@ impl Sidebar {
                             .truncate()
                             .when(is_shown, |this| this.font_medium())
                             .child(info.name),
-                    );
-                (line, info.name)
+                    )
+                    .children(is_active.then(|| active_mark(info.id, cx)));
+                let label = if is_active {
+                    format!("{}, active", info.name)
+                } else {
+                    info.name.to_owned()
+                };
+                (line, label)
             }
             None => {
                 let is_open = !self.closed.contains(&key.section);
@@ -279,7 +308,7 @@ impl Sidebar {
                     .text_color(theme.muted_foreground)
                     .child(div().flex_1().min_w_0().truncate().child(label))
                     .child(quiet_icon(icon, cx).xsmall());
-                (line, label)
+                (line, label.to_owned())
             }
         };
         let item = ListItem::new(("row", position))
@@ -326,6 +355,19 @@ impl Sidebar {
             })
             .into_any_element()
     }
+}
+
+/// Returns the mark at a tool that has a connection.
+fn active_mark(tool: &'static str, cx: &App) -> impl IntoElement + use<> {
+    div()
+        .id(format!("active-{tool}"))
+        .test_support()
+        .role(Role::Image)
+        .aria_label("Active")
+        .flex_none()
+        .size(rems(ACTIVE_SIZE))
+        .rounded_full()
+        .bg(tone_color(Tone::Good, cx))
 }
 
 impl Render for Sidebar {

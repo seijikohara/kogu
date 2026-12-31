@@ -157,8 +157,17 @@ impl Shell {
         let info = tool.info();
         let page = self.pages.get(info.id).cloned().unwrap_or_else(|| {
             let page = cx.new(|cx| Page::new(tool, window, cx));
-            // The title bar shows the state of the page.
-            cx.observe(&page, |_, _, cx| cx.notify()).detach();
+            // The title bar and the sidebar show the state of the page.
+            cx.observe(&page, |this, page, cx| {
+                let (id, is_active) = {
+                    let page = page.read(cx);
+                    (page.tool().info().id, page.is_active(cx))
+                };
+                this.sidebar
+                    .update(cx, |sidebar, cx| sidebar.set_active(id, is_active, cx));
+                cx.notify();
+            })
+            .detach();
             cx.subscribe_in(&page, window, |this, _, event, window, cx| {
                 let PageEvent::Use(clipping) = event;
                 this.use_value(clipping.clone(), window, cx);
@@ -393,7 +402,9 @@ impl Shell {
             .on_action(move |_: &RunTool, window, cx| {
                 run.update(cx, |page, cx| page.run(window, cx));
             })
-            .on_action(move |_: &StopTool, _, cx| stop.update(cx, Page::stop))
+            .on_action(move |_: &StopTool, window, cx| {
+                stop.update(cx, |page, cx| page.stop(window, cx));
+            })
             .on_action(move |_: &LoadExample, window, cx| {
                 example.update(cx, |page, cx| page.load_example(window, cx));
             })
