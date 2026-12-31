@@ -33,8 +33,7 @@ kamadak-exif = "0.6.2"
 kogu_macos.workspace = true
 kogu_tool.workspace = true
 memchr = "2.8.4"
-# The crate `image` uses the same version.
-moxcms = "0.8.2"
+moxcms = "0.9.3"
 # The crate `image` writes only WebP files without loss.
 oxideav-webp = { version = "0.4.2", default-features = false }
 # The crate `image` writes no palette, so an image with few colors would become larger.
