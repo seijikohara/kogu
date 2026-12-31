@@ -209,3 +209,41 @@ fn a_finished_save_needs_no_question(cx: &mut TestAppContext) {
     assert_eq!(names(&folder), ["copy.bin", "data.bin"]);
     assert!(question.can_quit());
 }
+
+#[gpui_kit::test]
+fn the_last_request_decides_which_file_opens(cx: &mut TestAppContext) {
+    let (mut desk, folder, path) = Desk::hex(cx, b"abc");
+    let other = write(&folder, "other.bin", b"xyz");
+    let third = write(&folder, "third.bin", b"123");
+    let held = desk.cx.update(Held::install);
+    // The request for the present file keeps it.
+    desk.request(&other);
+    desk.fill("source", vec![path.clone()]);
+    desk.finish(&held);
+    assert_eq!(desk.bytes(), b"abc");
+    assert_eq!(desk.input().paths("source"), std::slice::from_ref(&path));
+
+    desk.request(&other);
+    desk.request(&third);
+    desk.finish(&held);
+    assert_eq!(desk.bytes(), b"123");
+    assert_eq!(desk.input().paths("source"), [third]);
+
+    // The same request does not start again.
+    desk.request(&other);
+    desk.request(&other);
+    assert_eq!(held.count(), 1);
+    desk.finish(&held);
+    assert_eq!(desk.bytes(), b"xyz");
+}
+
+#[gpui_kit::test]
+fn an_empty_form_ends_the_first_opening(cx: &mut TestAppContext) {
+    let (mut desk, _folder, path) = Desk::hex(cx, b"abc");
+    desk.press("shift-cmd-backspace");
+    let held = desk.cx.update(Held::install);
+    desk.edit_file(&path);
+    desk.press("shift-cmd-backspace");
+    desk.finish(&held);
+    assert!(!desk.has("hex-editor"));
+}

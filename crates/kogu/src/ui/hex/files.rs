@@ -56,13 +56,20 @@ impl HexView {
     /// Shows another file, or no file. If the present file has changes, the editor asks
     /// first, and keeps it until the answer.
     pub fn request(&mut self, path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        if path.as_deref() == self.path() {
-            return;
-        }
         let present = self.path().map(PathBuf::from);
         if self.is_opening() {
-            // The last request decides.
+            if self.opened_path() == path.as_deref() {
+                return;
+            }
+            // The last request decides, also if it asks for the present file.
             self.job = None;
+            if path == present {
+                cx.emit(HexEvent::Source(present.clone()));
+                cx.notify();
+            }
+        }
+        if path == present {
+            return;
         }
         if self.refuses_change(cx) {
             cx.emit(HexEvent::Source(present));
@@ -105,7 +112,7 @@ impl HexView {
     fn open(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let target = path.clone();
         self.begin(
-            JobKind::Open,
+            JobKind::Open(path.clone()),
             move |_| Document::open(&target),
             move |this, result, window, cx| match result {
                 Ok(document) => {

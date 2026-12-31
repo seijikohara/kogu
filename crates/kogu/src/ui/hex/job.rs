@@ -14,7 +14,8 @@ use crate::{
 /// What a job does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JobKind {
-    Open,
+    /// Reads the file with the path.
+    Open(PathBuf),
     /// Writes the file with the path.
     Save(PathBuf),
     Find,
@@ -26,12 +27,12 @@ impl JobKind {
     /// Returns whether the bytes must stay until the end of the job. A new file replaces
     /// the bytes without a question, so a change during [`Self::Open`] would disappear.
     fn needs_bytes(&self) -> bool {
-        matches!(self, Self::Open | Self::Save(_) | Self::Paste)
+        matches!(self, Self::Open(_) | Self::Save(_) | Self::Paste)
     }
 
     fn text(&self) -> &'static str {
         match self {
-            Self::Open => "Opening…",
+            Self::Open(_) => "Opening…",
             Self::Save(_) => "Saving…",
             Self::Find => "Searching…",
             Self::Paste => "Pasting…",
@@ -63,9 +64,15 @@ impl HexView {
 
     /// Returns whether another file replaces the present one soon.
     pub(super) fn is_opening(&self) -> bool {
-        self.job
-            .as_ref()
-            .is_some_and(|job| job.kind == JobKind::Open)
+        self.opened_path().is_some()
+    }
+
+    /// Returns the path of the file that a job opens now.
+    pub(super) fn opened_path(&self) -> Option<&Path> {
+        match &self.job.as_ref()?.kind {
+            JobKind::Open(path) => Some(path),
+            _ => None,
+        }
     }
 
     /// Returns whether a job on another thread writes the document.
