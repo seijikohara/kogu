@@ -1,6 +1,6 @@
 //! The page of a tool that stays active between two clicks.
 //!
-//! The view follows only [`Session`](kogu_tool::Session) and its events, so it has no
+//! The view follows only [`Session`] and its events, so it has no
 //! code for a single tool. An active tool continues while another page is visible.
 
 mod composer;
