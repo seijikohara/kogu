@@ -216,6 +216,13 @@ impl Tool for Lookup {
         (!text.contains(' ')).then(|| Input::new("").with("name", text))
     }
 
+    fn recognize(&self, clip: Clip<'_>) -> Option<Recognition> {
+        let Clip::Text(text) = clip else { return None };
+        let input = Input::new("").with("name", text);
+        let is_name = text.contains('.') && !text.contains(char::is_whitespace);
+        is_name.then(|| Recognition::new(Confidence::Likely, "A domain name", input))
+    }
+
     fn example(&self, mode: &'static str) -> Option<Input> {
         Some(Input::new(mode).with("name", "example.com"))
     }

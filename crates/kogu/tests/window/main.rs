@@ -10,6 +10,7 @@ mod real;
 mod runner;
 mod trash;
 
+mod start;
 use std::time::Duration;
 
 use gpui_kit::{

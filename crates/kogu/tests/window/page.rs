@@ -296,7 +296,7 @@ fn a_file_from_outside_shows_its_tools(cx: &mut TestAppContext) {
     let files = Clipping::Paths(vec!["/missing/a.txt".into()]);
     desk.shell(|shell, window, cx| shell.receive(files, window, cx));
     assert_eq!(desk.tool(), None);
-    desk.click("copies");
+    desk.click(("start-row", 0_usize));
     assert_eq!(desk.tool(), Some("copies"));
     assert_eq!(desk.input().paths("files").len(), 1);
 }

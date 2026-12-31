@@ -9,6 +9,8 @@ use gpui_kit::{
 pub const WINDOW_CONTEXT: &str = "Kogu";
 /// The key context of the list of the tools in the sidebar.
 pub const LIST_CONTEXT: &str = "KoguTools";
+/// The key context of a value in the place of the text on the start page.
+pub const VALUE_CONTEXT: &str = "KoguValue";
 
 /// The website of the project.
 pub const WEBSITE: &str = env!("CARGO_PKG_REPOSITORY");
@@ -42,6 +44,10 @@ actions!(
         FindTool,
         /// Shows the page for a value.
         ShowStart,
+        /// Shows the tools for the content of the clipboard.
+        FillFromClipboard,
+        /// Removes the value from the start page.
+        RemoveValue,
         /// Shows or hides the sidebar.
         ToggleSidebar,
         /// Moves the keyboard focus to the list of the tools.
@@ -110,6 +116,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-m", Minimize, window),
         KeyBinding::new("cmd-k", FindTool, window),
         KeyBinding::new("cmd-n", ShowStart, window),
+        KeyBinding::new("shift-cmd-v", FillFromClipboard, window),
         KeyBinding::new("cmd-\\", ToggleSidebar, window),
         KeyBinding::new("alt-cmd-f", FocusSidebar, window),
         KeyBinding::new("alt-cmd-w", ToggleWrap, window),
@@ -137,6 +144,16 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("enter", Confirm, list),
         KeyBinding::new("right", Expand, list),
         KeyBinding::new("left", Collapse, list),
+    ]);
+    let value = Some(VALUE_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("down", SelectNext, value),
+        KeyBinding::new("up", SelectPrevious, value),
+        KeyBinding::new("enter", Confirm, value),
+        KeyBinding::new("cmd-v", input::Paste, value),
+        KeyBinding::new("backspace", RemoveValue, value),
+        KeyBinding::new("delete", RemoveValue, value),
+        KeyBinding::new("escape", RemoveValue, value),
     ]);
     cx.set_menus(menus());
 }
@@ -186,6 +203,7 @@ fn menus() -> Vec<Menu> {
                 MenuItem::os_action("Cut", input::Cut, OsAction::Cut),
                 MenuItem::os_action("Copy", input::Copy, OsAction::Copy),
                 MenuItem::os_action("Paste", input::Paste, OsAction::Paste),
+                MenuItem::action("New Value from Clipboard", FillFromClipboard),
                 MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
                 MenuItem::separator(),
                 MenuItem::action("Copy Result", CopyResult),

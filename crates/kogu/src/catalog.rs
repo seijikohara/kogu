@@ -3,13 +3,17 @@
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::Arc,
+    time::Duration,
 };
 
-use gpui_kit::{Context, Task};
+use gpui_kit::{App, Context, Task};
 use kogu_tool::{Clipping, Group, Info, Recognition, Tool};
 use kogu_ui::assets::IconName;
 
 use crate::work;
+
+/// The time between a typed character and the question to the tools.
+const TYPING_DELAY: Duration = Duration::from_millis(50);
 
 /// All tools in the order of the sidebar.
 #[derive(Clone)]
@@ -141,18 +145,42 @@ impl Recognizer {
 
     /// Asks for another value. The earlier answer stays until the new one arrives.
     pub fn ask(&mut self, clipping: Clipping, cx: &mut Context<Self>) {
+        let answer = self.recognize(clipping, cx);
+        self.asking = Some(cx.spawn(async move |this, cx| {
+            let found = answer.await;
+            // The page can be closed.
+            let _ = this.update(cx, |this, cx| this.receive(found, cx));
+        }));
+        cx.notify();
+    }
+
+    /// Asks for a value that the user still types. Several calls in a short time ask the
+    /// tools once. `read` returns the value after the delay.
+    pub fn ask_later(
+        &mut self,
+        read: impl FnOnce(&App) -> Clipping + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.asking = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TYPING_DELAY).await;
+            let answer = this.update(cx, |this, cx| this.recognize(read(cx), cx));
+            let Ok(answer) = answer else { return };
+            let found = answer.await;
+            let _ = this.update(cx, |this, cx| this.receive(found, cx));
+        }));
+        cx.notify();
+    }
+
+    fn recognize(&self, clipping: Clipping, cx: &App) -> impl Future<Output = Vec<Found>> + use<> {
         let catalog = self.catalog.clone();
         let answer = work::perform(move || catalog.recognize(&clipping), cx);
-        self.asking = Some(cx.spawn(async move |this, cx| {
-            // `Catalog::recognize` handles the panic of a tool.
-            let found = answer.await.unwrap_or_default();
-            // The page can be closed.
-            let _ = this.update(cx, |this, cx| {
-                this.found = found;
-                this.asking = None;
-                cx.notify();
-            });
-        }));
+        // `Catalog::recognize` handles the panic of a tool.
+        async move { answer.await.unwrap_or_default() }
+    }
+
+    fn receive(&mut self, found: Vec<Found>, cx: &mut Context<Self>) {
+        self.found = found;
+        self.asking = None;
         cx.notify();
     }
 

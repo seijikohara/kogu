@@ -17,21 +17,22 @@ use gpui_kit::{
     px,
 };
 use kogu_tool::{Clipping, Input};
+use kogu_ui::notices;
 
 use super::{
     Page, dialogs,
     page::PageEvent,
     palette::{self, Purpose},
     sidebar::{Sidebar, SidebarEvent},
-    start::{Start, StartEvent},
+    start::{self, Start, StartEvent},
     trail::{Step, Trail, TrailEvent},
 };
 use crate::{
     actions::{
-        ClearForm, CloseWindow, CopyResult, FindTool, FocusSidebar, LargerText, LoadExample,
-        MatchSystem, Minimize, NextMode, PreviousMode, Quit, ResetTextSize, RunTool, ShowStart,
-        SmallerText, StopTool, ToggleFavorite, ToggleSidebar, ToggleWrap, UseDark, UseLight,
-        WINDOW_CONTEXT, Zoom,
+        ClearForm, CloseWindow, CopyResult, FillFromClipboard, FindTool, FocusSidebar, LargerText,
+        LoadExample, MatchSystem, Minimize, NextMode, PreviousMode, Quit, ResetTextSize, RunTool,
+        ShowStart, SmallerText, StopTool, ToggleFavorite, ToggleSidebar, ToggleWrap, UseDark,
+        UseLight, WINDOW_CONTEXT, Zoom,
     },
     catalog::Catalog,
     settings::{Appearance, Settings, Values},
@@ -84,8 +85,12 @@ impl Shell {
                 this.open_tool(id, None, window, cx);
             }),
             cx.subscribe_in(&start, window, |this, _, event, window, cx| {
-                let StartEvent::Open(id, input) = event.clone();
-                this.open_tool(id, Some(input), window, cx);
+                match event.clone() {
+                    // The user can open another tool before the answer for the value.
+                    _ if this.selected.is_some() => {}
+                    StartEvent::Open(id, input) => this.open_tool(id, input, window, cx),
+                    StartEvent::Choose(clipping) => this.use_value(clipping, window, cx),
+                }
             }),
             cx.subscribe_in(&trail, window, |this, _, event, window, cx| {
                 let TrailEvent(step) = event.clone();
@@ -246,6 +251,17 @@ impl Shell {
     /// before it closes. `loss` explains what the user loses, as a sentence, and `None`
     /// means that all changes are on the disk.
     pub fn set_unsaved(&mut self, tool: &'static str, loss: Option<String>) {
+    /// Shows the tools for the content of the clipboard.
+    fn fill_from_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let item = cx.read_from_clipboard();
+        if let Some(clipping) = item.and_then(|item| start::from_item(&item)) {
+            self.receive(clipping, window, cx);
+        } else {
+            let message = "Copy a text, a file, or an image first.";
+            notices::inform("The clipboard has no value", message, window, cx);
+        }
+    }
+
         match loss {
             Some(loss) => self.unsaved.insert(tool, loss),
             None => self.unsaved.remove(tool),
@@ -349,6 +365,9 @@ impl Shell {
                     .update(cx, |sidebar, cx| sidebar.focus(window, cx));
             }))
             .on_action(|_: &ToggleWrap, _, cx| {
+            .on_action(cx.listener(|this, _: &FillFromClipboard, window, cx| {
+                this.fill_from_clipboard(window, cx);
+            }))
                 Settings::update(cx, |values| values.wraps_lines = !values.wraps_lines);
             })
             .on_action(move |_: &MatchSystem, _, cx| system(cx))

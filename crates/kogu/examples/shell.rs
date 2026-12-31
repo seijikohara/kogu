@@ -27,7 +27,7 @@ use kogu::{
     ui::{Shell, page::trash::Trash},
     work::Held,
 };
-use kogu_tool::{Input, Progress, Tool};
+use kogu_tool::{Clipping, Input, Progress, Tool};
 use kogu_ui::{assets::Assets, theme};
 
 const WIDE: Size<Pixels> = size(px(1_200.), px(780.));
@@ -68,6 +68,15 @@ impl Scene<'_> {
         self.shell(|shell, window, cx| shell.open_tool(tool, Some(input), window, cx))
     }
 
+    /// Types a text at the focus.
+    fn write(&mut self, text: &str) -> Result<()> {
+        self.update(|window, cx| window.input(text, cx))
+    }
+
+    fn receive(&mut self, clipping: Clipping) -> Result<()> {
+        self.shell(|shell, window, cx| shell.receive(clipping, window, cx))
+    }
+
     /// Presses keys, such as `cmd-k`.
     fn press(&mut self, keys: &str) -> Result<()> {
         for key in keys.split_whitespace() {
@@ -90,6 +99,21 @@ impl Scene<'_> {
 
 const SCENES: &[(&str, Act)] = &[
     ("start", |_| Ok(())),
+    ("start-quick", |scene| {
+        for tool in ["letters", "compare", "copies", "lookup"] {
+            scene.open(tool, "")?;
+        }
+        scene.press("cmd-d cmd-n down down")
+    }),
+    ("start-found", |scene| scene.write("example.com")),
+    ("start-files", |scene| {
+        let files = ["report.pdf", "photo.png", "notes.txt", "old.zip"];
+        let files = files.map(|name| Path::new("/Users/ana/Documents").join(name));
+        scene.receive(Clipping::Paths(files.to_vec()))
+    }),
+    ("start-unknown", |scene| {
+        scene.receive(Clipping::Picture(vec![0; 24_000].into()))
+    }),
     ("side", |scene| scene.open("letters", "alt-cmd-e cmd-d")),
     ("stack", |scene| scene.open("compare", "alt-cmd-e")),
     ("above", |scene| scene.open("dice", "")),
@@ -129,6 +153,10 @@ const SCENES: &[(&str, Act)] = &[
         scene.press("cmd-w")
     }),
     ("palette", |scene| scene.press("cmd-k")),
+    ("real", |_| Ok(())),
+    ("real-found", |scene| {
+        scene.write(r#"{"name": "Kogu", "parts": 10, "length": 2.0}"#)
+    }),
 ];
 
 /// The size of the window, the size of the text, and the appearance of each picture.
@@ -146,14 +174,13 @@ fn main() -> Result<()> {
     let is_selected =
         |name: &str| names.is_empty() || names.iter().any(|part| name.contains(part.as_str()));
     let mut count = 0;
-    let real = ("real", (|_| Ok(())) as Act);
-    for (scene, act) in SCENES.iter().chain([&real]) {
+    for (scene, act) in SCENES {
         for (look, size, text_size, appearance) in LOOKS {
             let name = format!("{scene}-{look}");
             if !is_selected(&name) {
                 continue;
             }
-            let tools = if *scene == "real" {
+            let tools = if scene.starts_with("real") {
                 kogu::tools()
             } else {
                 tools::all()
