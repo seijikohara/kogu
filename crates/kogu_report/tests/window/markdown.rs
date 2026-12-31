@@ -53,6 +53,24 @@ fn a_short_cell_is_one_line_with_a_large_text(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn all_texts_follow_the_text_size(cx: &mut TestAppContext) {
+    let content = "# Title\n\nA text\n\n```\nlet lantern = 1;\n```\n\n| Cell |\n| --- |\n| One |\n";
+    let mut desk = Desk::with(report(content), cx);
+    let mut heights = |size| {
+        desk.act(|_, cx| Theme::update(cx, |theme| theme.font_size = size));
+        let texts = desk.act(|window, _| gpui_kit::base::test_support::texts(window));
+        ["Title", "A text", "let lantern = 1;", "One"].map(|content| {
+            let text = texts.iter().find(|text| text.text() == content).unwrap();
+            (content, text.bounds().size.height)
+        })
+    };
+    let (usual, large) = (heights(px(16.)), heights(px(22.)));
+    for ((content, usual), (_, large)) in usual.into_iter().zip(large) {
+        assert!(large > usual * 1.3, "{content}: {usual} {large}");
+    }
+}
+
+#[gpui_kit::test]
 fn html_and_images_are_texts(cx: &mut TestAppContext) {
     let content = "<script>alert(1)</script>\n\nA <b>bold</b> word.\n\n\
                    ![A lantern](https://example.com/a.png) and ![][ref]\n\n\
