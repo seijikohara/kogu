@@ -2,10 +2,14 @@
 
 use std::{
     ffi::CStr,
-    fs::{self, File, OpenOptions, Permissions},
+    fs::{self, File, FileTimes, OpenOptions, Permissions},
     io::{self, Write as _},
-    os::unix::fs::PermissionsExt as _,
+    os::{
+        macos::fs::{FileTimesExt as _, MetadataExt as _},
+        unix::fs::{MetadataExt as _, PermissionsExt as _, fchown},
+    },
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use tempfile::Builder;
@@ -16,15 +20,24 @@ const SECRET_FILE_MODE: u32 = 0o600;
 const FILE_MODE: u32 = 0o644;
 /// The part of the mode that contains the permissions.
 const PERMISSIONS: u32 = 0o7777;
+/// `UF_HIDDEN` of `sys/stat.h`. The Finder does not show the file.
+const HIDDEN: u32 = 0x8000;
+/// `UF_NODUMP` of `sys/stat.h`. A backup program can skip the file.
+const NO_BACKUP: u32 = 0x1;
 /// The attribute with the text encoding of the earlier content. TextEdit reads the name.
 const TEXT_ENCODING: &CStr = c"com.apple.TextEncoding";
+/// The part of the mode for the group: its permissions and the bit `S_ISGID`.
+const GROUP: u32 = 0o2070;
+/// The part of the mode for the other users.
+const OTHERS: u32 = 0o007;
 /// The largest number of symbolic links that point to each other. macOS has the same limit.
 const LINK_LIMIT: usize = 32;
 
 /// Writes a file, or replaces its content. A failure leaves the earlier content.
 ///
-/// The present file keeps its permissions, its extended attributes, and its access control
-/// list. A secret gets no access control list, because the list can let other users read.
+/// The present file keeps its permissions, its group, its creation date, its extended
+/// attributes, and its access control list. A secret gets no access control list, because
+/// the list can let other users read.
 ///
 /// # Errors
 ///
@@ -43,20 +56,17 @@ fn replace(
 ) -> io::Result<()> {
     let path = target_of(path)?;
     let present = Present::new(&path)?;
-    let mode = match &present {
-        _ if is_secret => SECRET_FILE_MODE,
-        Some(present) => present.mode,
-        None => FILE_MODE,
-    };
     let folder = path.parent().unwrap_or_else(|| Path::new("/"));
     let mut file = Builder::new()
         .prefix(".kogu-")
         .permissions(Permissions::from_mode(SECRET_FILE_MODE))
         .tempfile_in(folder)?;
     write(file.as_file_mut())?;
-    if let Some(present) = &present {
+    let mode = present.map_or(FILE_MODE, |present| {
         present.give_attributes(file.as_file(), is_secret);
-    }
+        present.give_group(file.as_file())
+    });
+    let mode = if is_secret { SECRET_FILE_MODE } else { mode };
     file.as_file()
         .set_permissions(Permissions::from_mode(mode))?;
     // The new content must be on the disk before the name leaves the earlier one.
@@ -81,6 +91,9 @@ fn target_of(path: &Path) -> io::Result<PathBuf> {
 /// The information about the file that gets a new content.
 struct Present {
     mode: u32,
+    group: u32,
+    flags: u32,
+    created: Option<SystemTime>,
     /// The file, or `None` if the user can only write into it.
     file: Option<File>,
 }
@@ -102,18 +115,28 @@ impl Present {
         OpenOptions::new().write(true).open(path)?;
         kogu_macos::check_removal(path)?;
         Ok(Some(Self {
-            mode: metadata.permissions().mode() & PERMISSIONS,
+            mode: metadata.mode() & PERMISSIONS,
+            group: metadata.gid(),
+            flags: metadata.st_flags() & (HIDDEN | NO_BACKUP),
+            created: metadata.created().ok(),
             file: File::open(path).ok(),
         }))
     }
 
-    /// Copies the extended attributes and the access control list to the new file. The
-    /// content is more important, so the function ignores a volume that cannot have them.
+    /// Copies the extended attributes, the access control list, the creation date, and the
+    /// flags to the new file. The content is more important, so the function ignores a
+    /// volume that cannot have them.
     ///
     /// The new file also gets `com.apple.quarantine`, the mark of a download. The new
     /// content can come from the same download, and macOS must still check it. macOS writes
     /// the current time into the copy of the mark, as for a copy with `cp -p`.
     fn give_attributes(&self, new: &File, is_secret: bool) {
+        if let Some(created) = self.created {
+            let _ = new.set_times(FileTimes::new().set_created(created));
+        }
+        if self.flags != 0 {
+            let _ = kogu_macos::set_file_flags(new, self.flags);
+        }
         let Some(file) = &self.file else {
             return;
         };
@@ -124,11 +147,31 @@ impl Present {
             let _ = kogu_macos::copy_access_list(file, new);
         }
     }
+
+    /// Gives the group of the earlier file to the new file, and returns the permissions for
+    /// the new file.
+    ///
+    /// macOS gives the group of the folder to a new file, and only a member of a group can
+    /// choose the group. The members of another group get the permissions of all other
+    /// users, because they were other users for the earlier file.
+    fn give_group(&self, new: &File) -> u32 {
+        let has_group = || new.metadata().is_ok_and(|new| new.gid() == self.group);
+        if has_group() {
+            return self.mode;
+        }
+        let _ = fchown(new, None, Some(self.group));
+        if has_group() {
+            self.mode
+        } else {
+            let others = self.mode & OTHERS;
+            self.mode & !GROUP | others << 3
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{os::unix::fs::symlink, process::Command};
+    use std::{os::unix::fs::symlink, process::Command, time::Duration};
 
     use super::*;
 
@@ -332,5 +375,59 @@ mod tests {
         assert_eq!(mode(&path), 0o200);
         set_mode(&path, 0o600);
         assert_eq!(fs::read(&path).unwrap(), b"second");
+    }
+
+    #[test]
+    fn a_file_keeps_its_creation_date_and_its_marks() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.txt");
+        fs::write(&path, "first").unwrap();
+        let created = SystemTime::UNIX_EPOCH + Duration::from_secs(1_500_000_000);
+        let file = File::options().write(true).open(&path).unwrap();
+        file.set_times(FileTimes::new().set_created(created).set_modified(created))
+            .unwrap();
+        kogu_macos::set_file_flags(&file, HIDDEN | NO_BACKUP).unwrap();
+        for is_secret in [false, true] {
+            write(&path, b"second", is_secret).unwrap();
+            let metadata = fs::metadata(&path).unwrap();
+            assert_eq!(metadata.created().unwrap(), created);
+            assert_eq!(metadata.st_flags(), HIDDEN | NO_BACKUP);
+            assert!(metadata.modified().unwrap() > created, "the content is new");
+        }
+    }
+
+    #[test]
+    fn a_file_keeps_its_group() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.txt");
+        fs::write(&path, "first").unwrap();
+        let first = fs::metadata(&path).unwrap().gid();
+        let groups = Command::new("/usr/bin/id").arg("-G").output().unwrap();
+        let groups = String::from_utf8(groups.stdout).unwrap();
+        let mut groups = groups.split_whitespace().map(|id| id.parse().unwrap());
+        let Some(group) = groups.find(|group: &u32| *group != first) else {
+            return;
+        };
+        std::os::unix::fs::chown(&path, None, Some(group)).unwrap();
+        set_mode(&path, 0o640);
+        write(&path, b"second", false).unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().gid(), group);
+        assert_eq!(mode(&path), 0o640);
+    }
+
+    /// A file gets the group of its folder. The group `wheel` of `/private/tmp` has only
+    /// the administrator `root` as a member.
+    #[test]
+    fn another_group_gets_no_more_access() {
+        let other = tempfile::tempdir_in("/private/tmp").unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.txt");
+        fs::write(other.path().join("a.txt"), "first").unwrap();
+        fs::rename(other.path().join("a.txt"), &path).unwrap();
+        set_mode(&path, 0o664);
+        let group = fs::metadata(&path).unwrap().gid();
+        write(&path, b"second", false).unwrap();
+        let has_same_group = fs::metadata(&path).unwrap().gid() == group;
+        assert_eq!(mode(&path), if has_same_group { 0o664 } else { 0o644 });
     }
 }
