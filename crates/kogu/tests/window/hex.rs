@@ -83,7 +83,7 @@ impl<'a> Desk<'a> {
     }
 
     /// Checks that the list of commands does not have a command.
-    fn hides(&mut self, command: &str) {
+    pub fn hides(&mut self, command: &str) {
         self.search(&command.to_lowercase());
         assert!(!self.lists(command), "{command}");
         // The first Escape removes the text of the search.
@@ -591,7 +591,7 @@ fn the_list_of_commands_operates_the_editor(cx: &mut TestAppContext) {
     assert_eq!(desk.view(HexView::bar), Some(Bar::GoTo));
 
     desk.open("letters");
-    for name in ["Save as…", "Find…", "Find next", "Find previous", "Go to…"] {
+    for name in ["Save as…", "Find next", "Find previous", "Go to…"] {
         desk.hides(name);
     }
 }

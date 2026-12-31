@@ -1,6 +1,6 @@
 //! Names and values.
 
-use gpui_kit::{TestAppContext, test::TestWindowExt as _};
+use gpui_kit::{TestAppContext, component::Theme, px, size, test::TestWindowExt as _};
 use kogu_report::ReportEvent;
 use kogu_tool::{Clipping, Fact, Report, Tone};
 
@@ -108,4 +108,34 @@ fn all_values_start_at_the_same_position(cx: &mut TestAppContext) {
     assert!(second.size.height > first.size.height * 2.);
     let section = desk.section(0).bounds();
     assert!(second.right() < section.right());
+}
+
+#[gpui_kit::test]
+fn a_long_value_continues_in_the_next_row_of_a_narrow_window(cx: &mut TestAppContext) {
+    // A digest and a token have no place for a line break.
+    let values = ["0123456789abcdef".repeat(16), "value ".repeat(60)];
+    let facts = values
+        .iter()
+        .map(|value| Fact::new("A name with several words", value.trim()).note("a note"));
+    let mut desk = Desk::with(Report::new().facts("", facts.collect()), cx);
+    let window = desk.window;
+    for width in [600., 360.] {
+        desk.cx
+            .simulate_window_resize(window, size(px(width), px(780.)));
+        // The app has a text size of 137 % for the user who needs large texts.
+        desk.act(|_, cx| Theme::update(cx, |theme| theme.font_size = px(22.)));
+        for row in 0..values.len() {
+            let (value, area) = desk.act(|window, _| {
+                let value = window.within(("fact", row)).find("value").bounds();
+                (value, window.find(("fact", row)).bounds())
+            });
+            let copy = desk.act(|window, _| window.within(("fact", row)).find("copy").bounds());
+            assert!(value.size.height > px(60.), "{width}: {value:?}");
+            assert!(value.right() <= copy.left(), "{width}: {value:?} {copy:?}");
+            assert!(
+                value.bottom() <= area.bottom(),
+                "{width}: {value:?} {area:?}"
+            );
+        }
+    }
 }

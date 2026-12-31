@@ -100,7 +100,7 @@ actions!(
         Save,
         /// Writes the content into another file.
         SaveAs,
-        /// Finds bytes in the file.
+        /// Finds rows or a text in the result, or bytes in the file.
         Find,
         /// Selects the next place of the search.
         FindNext,

@@ -1,7 +1,5 @@
 //! A text in an editor that the user cannot change.
 
-mod find;
-
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Render, SharedString, Styled as _, Window,
@@ -18,11 +16,10 @@ use gpui_kit::{
 use kogu_tool::{Language, Text};
 use kogu_ui::{assets::IconName, elements::icon_button, theme::BODY};
 
-use self::find::Find;
-use super::{facts::HIDDEN, viewer};
+use super::{facts::HIDDEN, find::Find, viewer};
 use crate::{
     actions::{copy_button, copy_text, save, save_button, use_button},
-    section::{Content as _, Header, Host, PartOf, Section},
+    section::{Content as _, Findable, Header, Host, PartOf, Section},
     view::text_name,
 };
 
@@ -138,6 +135,19 @@ impl Section for TextSection {
         viewer::height(self.rows, window)
     }
 
+    fn findable(&self, _: &App) -> Option<Findable> {
+        // The number of the matches would tell a part of a hidden secret.
+        self.editor.is_some().then_some(Findable::Text)
+    }
+
+    fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if viewer::is_large(&self.text.content) {
+            self.open_find(window, cx);
+        } else if let Some(editor) = &self.editor {
+            viewer::find(editor, window, cx);
+        }
+    }
+
     fn set_wrap(&mut self, is_on: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.is_wrapped = is_on;
         if let Some(editor) = &self.editor {
@@ -217,8 +227,12 @@ impl TextSection {
             Some(find) => find.clone(),
             None => {
                 let section = cx.weak_entity();
+                let on_close = move |window: &mut Window, cx: &mut App| {
+                    // A view without the section has no search.
+                    let _ = section.update(cx, |this, cx| this.close_find(window, cx));
+                };
                 let text = self.text.clone();
-                let find = cx.new(|cx| Find::new(text, editor, section, window, cx));
+                let find = cx.new(|cx| Find::new(text, editor, on_close, window, cx));
                 self.find = Some(find.clone());
                 find
             }

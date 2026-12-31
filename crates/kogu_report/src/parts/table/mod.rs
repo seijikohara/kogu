@@ -36,7 +36,7 @@ use self::{
 use crate::{
     actions::{copy_button, copy_text, create_text, save, save_button, use_button},
     parts::rows::{ROW_HEIGHT, scale},
-    section::{Content as _, Header, Host, PartOf, Section},
+    section::{Content as _, Findable, Header, Host, PartOf, Section},
 };
 
 /// A shorter table has no filter, because the user sees all rows.
@@ -53,6 +53,8 @@ pub struct TableSection {
     host: Host,
     grid: Entity<TableState<Delegate>>,
     filter: Entity<InputState>,
+    /// Whether the user asked for the filter of a short table.
+    shows_filter: bool,
     /// A new order replaces the task, so an old result cannot arrive late.
     task: Option<Task<()>>,
     _subscriptions: [Subscription; 3],
@@ -95,6 +97,7 @@ impl Section for TableSection {
             host,
             grid,
             filter,
+            shows_filter: false,
             task: None,
             _subscriptions: subscriptions,
         }
@@ -166,6 +169,19 @@ impl Section for TableSection {
         };
         (filter + HEADER_HEIGHT + ROW_HEIGHT * rows as f32) * scale(cx) + EXTRA_HEIGHT
     }
+
+    fn findable(&self, _: &App) -> Option<Findable> {
+        (!self.table.rows.is_empty()).then_some(Findable::Rows)
+    }
+
+    fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shows_filter = true;
+        self.filter.update(cx, |filter, cx| {
+            filter.focus(window, cx);
+            filter.select_all(window, cx);
+        });
+        cx.notify();
+    }
 }
 
 impl TableSection {
@@ -199,7 +215,9 @@ impl TableSection {
     }
 
     fn has_filter(&self, cx: &App) -> bool {
-        self.table.rows.len() >= FILTERED_ROWS || !self.filter.read(cx).value().is_empty()
+        self.shows_filter
+            || self.table.rows.len() >= FILTERED_ROWS
+            || !self.filter.read(cx).value().is_empty()
     }
 
     /// Changes the order from ascending to descending, and then to the order of the tool.

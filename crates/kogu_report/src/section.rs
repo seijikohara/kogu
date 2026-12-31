@@ -103,6 +103,15 @@ impl Header {
     }
 }
 
+/// What the user finds in a section. The view prefers the first variant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Findable {
+    /// The filter shows some of the rows.
+    Rows,
+    /// The search selects a part of the text.
+    Text,
+}
+
 /// The view of a part. The element of the view fills the space that it gets.
 pub trait Section: Render + Sized {
     type Content: Content;
@@ -131,6 +140,14 @@ pub trait Section: Render + Sized {
         px(0.)
     }
 
+    /// Returns what the user can find in the present content.
+    fn findable(&self, _cx: &App) -> Option<Findable> {
+        None
+    }
+
+    /// Moves the focus to the filter or to the search.
+    fn find(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
+
     /// Sets whether a long line continues in the next row.
     fn set_wrap(&mut self, _is_on: bool, _window: &mut Window, _cx: &mut Context<Self>) {}
 }
@@ -141,6 +158,8 @@ pub trait AnySection {
     fn header(&self, window: &mut Window, cx: &mut App) -> Header;
     fn is_large(&self) -> bool;
     fn content_height(&self, window: &Window, cx: &App) -> Pixels;
+    fn findable(&self, cx: &App) -> Option<Findable>;
+    fn find(&self, window: &mut Window, cx: &mut App);
     fn set_wrap(&self, is_on: bool, window: &mut Window, cx: &mut App);
     fn view(&self) -> AnyView;
 }
@@ -162,6 +181,14 @@ impl<T: Section> AnySection for Entity<T> {
 
     fn content_height(&self, window: &Window, cx: &App) -> Pixels {
         self.read(cx).content_height(window, cx)
+    }
+
+    fn findable(&self, cx: &App) -> Option<Findable> {
+        self.read(cx).findable(cx)
+    }
+
+    fn find(&self, window: &mut Window, cx: &mut App) {
+        Entity::update(self, cx, |section, cx| section.find(window, cx));
     }
 
     fn set_wrap(&self, is_on: bool, window: &mut Window, cx: &mut App) {

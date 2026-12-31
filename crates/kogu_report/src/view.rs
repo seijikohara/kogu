@@ -29,6 +29,9 @@ const HEIGHT_LIMIT: Pixels = px(420.);
 /// The least height of the only large part. The view scrolls if the window is too low.
 const LEAST_HEIGHT: Pixels = px(200.);
 
+/// The height of the header and the field for the search.
+const START_HEIGHT: Pixels = px(100.);
+
 /// What the user wants to do with a part of a result.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReportEvent {
@@ -151,6 +154,43 @@ impl ReportView {
         }
         copy_text(value, name, is_secret, window, cx);
         true
+    }
+
+    /// Returns whether the result has a table or a visible text.
+    pub fn can_find(&self, cx: &App) -> bool {
+        self.found_section(cx).is_some()
+    }
+
+    /// Moves the focus to the filter of the first table. A result without a table opens the
+    /// search in the first visible text. Returns `false` for a result without both.
+    pub fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(index) = self.found_section(cx) else {
+            return false;
+        };
+        self.sections[index].find(window, cx);
+        self.show_start(index);
+        cx.notify();
+        true
+    }
+
+    /// Returns the section for the command that finds something.
+    fn found_section(&self, cx: &App) -> Option<usize> {
+        let sections = self.sections.iter().enumerate();
+        let sections = sections.filter_map(|(index, it)| Some((it.findable(cx)?, index)));
+        sections.min().map(|(_, index)| index)
+    }
+
+    /// Scrolls to a section if its start is outside the view.
+    fn show_start(&self, index: usize) {
+        let view = self.scroll.bounds();
+        let section = self.scroll.bounds_for_item(index);
+        let is_visible = section.is_some_and(|section| {
+            let top = section.top() + self.scroll.offset().y;
+            top >= view.top() && top + START_HEIGHT <= view.bottom()
+        });
+        if !is_visible {
+            self.scroll.scroll_to_top_of_item(index);
+        }
     }
 
     /// Sets whether the texts continue a long line in the next row.
@@ -319,18 +359,14 @@ impl Render for ReportView {
             .relative()
             .size_full()
             .child(
-                div()
+                // The handle knows the positions of the direct children.
+                v_flex()
                     .id("report")
                     .test_support()
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .when(has_one_large, |this| this.min_h_full())
-                            .children(sections),
-                    ),
+                    .children(sections),
             )
             .vertical_scrollbar(&self.scroll)
     }

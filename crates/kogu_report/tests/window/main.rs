@@ -4,6 +4,7 @@ mod bytes;
 mod diff;
 mod facts;
 mod files;
+mod find;
 mod layout;
 mod markdown;
 mod marks;

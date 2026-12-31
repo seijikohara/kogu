@@ -8,6 +8,7 @@ mod diff;
 mod download;
 mod facts;
 mod files;
+mod find;
 mod markdown;
 mod marks;
 mod meter;

@@ -29,7 +29,7 @@ use super::{
 };
 use crate::{
     actions::{
-        About, ClearForm, CloseWindow, CopyResult, FillFromClipboard, FindTool, FocusSidebar,
+        About, ClearForm, CloseWindow, CopyResult, FillFromClipboard, Find, FindTool, FocusSidebar,
         LargerText, LoadExample, MatchSystem, Minimize, NextMode, PreviousMode, Quit,
         ResetTextSize, RunTool, ShowKeys, ShowSettings, ShowStart, SmallerText, StopTool,
         ToggleFavorite, ToggleSidebar, ToggleWrap, UseDark, UseLight, WINDOW_CONTEXT, Zoom,
@@ -462,6 +462,12 @@ impl Render for Shell {
                 let content = Self::add_tool_commands(this, page);
                 match page.read(cx).hex(cx) {
                     Some(hex) => hex::add_commands(content, hex),
+                    None if page.read(cx).can_find(cx) => {
+                        let page = page.clone();
+                        content.on_action(move |_: &Find, window, cx| {
+                            page.update(cx, |page, cx| page.find(window, cx));
+                        })
+                    }
                     None => content,
                 }
             })

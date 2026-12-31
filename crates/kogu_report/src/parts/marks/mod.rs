@@ -3,13 +3,14 @@
 mod areas;
 
 use gpui_kit::{
-    AnyElement, App, Context, Entity, Focusable as _, HighlightStyle, InteractiveElement as _,
-    IntoElement, MouseMoveEvent, ParentElement as _, Pixels, Point, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, UnderlineStyle, Window, anchored,
+    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, HighlightStyle,
+    InteractiveElement as _, IntoElement, MouseMoveEvent, ParentElement as _, Pixels, Point,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    UnderlineStyle, Window, anchored,
     base::{TestSupportExt as _, TestTextExt as _},
     component::{
         ActiveTheme as _, Theme, h_flex,
-        input::{EditorState, InputHitArea, TextDecoration, TextDecorationCollection},
+        input::{EditorState, InputHitArea, Search, TextDecoration, TextDecorationCollection},
         v_flex,
     },
     deferred, div, point,
@@ -23,10 +24,10 @@ use kogu_ui::{
 };
 
 use self::areas::{areas, legend, marks_at};
-use super::{rows::scale, viewer};
+use super::{find::Find, rows::scale, viewer};
 use crate::{
     actions::{copy_button, copy_text, save, save_button, use_button},
-    section::{Content as _, Header, Host, PartOf, Section},
+    section::{Content as _, Findable, Header, Host, PartOf, Section},
     view::text_name,
 };
 
@@ -51,6 +52,8 @@ pub struct MarksSection {
     marks: PartOf<Marks>,
     host: Host,
     editor: Entity<EditorState>,
+    /// The search in a large text. The editor searches in other texts.
+    find: Option<Entity<Find>>,
     colors: TextDecorationCollection,
     legend: Vec<(usize, SharedString)>,
     hovered: Option<Hovered>,
@@ -80,6 +83,7 @@ impl Section for MarksSection {
             _theme: cx.observe_global::<Theme>(|this, cx| this.show_colors(cx)),
             rows: viewer::lines(&editor, cx),
             editor,
+            find: None,
             colors,
             legend: Vec::new(),
             hovered: None,
@@ -94,6 +98,7 @@ impl Section for MarksSection {
         if old.content != self.marks.content {
             let position = self.editor.read(cx).scroll_offset();
             let content = self.marks.content.as_str();
+            self.find = None;
             if viewer::is_large(&old.content) || viewer::is_large(content) {
                 // The replacement of a large text is slower than a new editor.
                 let had_focus = self.editor.focus_handle(cx).is_focused(window);
@@ -143,6 +148,18 @@ impl Section for MarksSection {
         viewer::height(self.rows, window) + LEGEND_HEIGHT * scale(cx)
     }
 
+    fn findable(&self, _: &App) -> Option<Findable> {
+        Some(Findable::Text)
+    }
+
+    fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if viewer::is_large(&self.marks.content) {
+            self.open_find(window, cx);
+        } else {
+            viewer::find(&self.editor, window, cx);
+        }
+    }
+
     fn set_wrap(&mut self, is_on: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.is_wrapped = is_on;
         viewer::set_wrap(&self.editor, &self.marks.content, is_on, window, cx);
@@ -150,6 +167,27 @@ impl Section for MarksSection {
 }
 
 impl MarksSection {
+    /// Opens the search in a large text.
+    fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let find = self.find.clone().unwrap_or_else(|| {
+            let section = cx.weak_entity();
+            let on_close = move |window: &mut Window, cx: &mut App| {
+                // A view without the section has no search.
+                let _ = section.update(cx, |this, cx| {
+                    this.find = None;
+                    this.editor
+                        .update(cx, |editor, cx| editor.focus(window, cx));
+                    cx.notify();
+                });
+            };
+            let (marks, editor) = (self.marks.clone(), self.editor.clone());
+            cx.new(|cx| Find::new(marks, editor, on_close, window, cx))
+        });
+        self.find = Some(find.clone());
+        find.update(cx, |find, cx| find.focus(window, cx));
+        cx.notify();
+    }
+
     fn show_marks(&mut self, cx: &mut Context<Self>) {
         let legend = legend(&self.marks.marks).into_iter();
         self.legend = legend.map(|(color, label)| (color, label.into())).collect();
@@ -301,6 +339,12 @@ impl Render for MarksSection {
         let label = label.map(|hovered| self.render_label(hovered, cx));
         v_flex()
             .size_full()
+            .when(viewer::is_large(&self.marks.content), |this| {
+                this.on_action(cx.listener(|this, _: &Search, window, cx| {
+                    this.open_find(window, cx);
+                }))
+            })
+            .children(self.find.clone())
             .child(
                 div()
                     .id("marks")

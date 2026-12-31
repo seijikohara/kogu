@@ -206,7 +206,8 @@ impl Column {
 pub struct Cell {
     /// The text.
     pub text: String,
-    /// The number for the order of the rows. Without a number, the text decides.
+    /// The number for the order of the rows. The text decides between equal numbers, and
+    /// without a number.
     pub order: Option<f64>,
     /// The meaning.
     pub tone: Tone,

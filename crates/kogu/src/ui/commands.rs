@@ -34,6 +34,8 @@ enum Need {
     Modes,
     /// A text in the result.
     Text,
+    /// A table or a text in the result, or a file in the hex editor.
+    Find,
     /// A tool that runs now.
     Run,
     /// A file in the hex editor.
@@ -73,6 +75,7 @@ impl Command {
                 let report = page.report().read(cx).report();
                 is_session || report.is_some_and(|report| !report.first_text().is_empty())
             }
+            Need::Find => page.hex(cx).is_some() || page.can_find(cx),
             Need::Run => is_session || page.is_slow(cx),
             Need::Bytes | Need::Change | Need::Undo | Need::Redo => {
                 let hex = page.hex(cx).map(|hex| hex.read(cx));
@@ -106,6 +109,7 @@ pub const COMMANDS: &[Command] = commands![
     Tool: "Run", ["start"], Play, RunTool, Tool;
     Tool: "Stop", ["cancel"], CircleStop, StopTool, Run;
     Tool: "Copy result", ["clipboard"], Copy, CopyResult, Text;
+    Tool: "Find…", ["search", "filter", "rows", "text", "bytes"], Search, Find, Find;
     Tool: "Load example", ["sample"], Sparkles, LoadExample, Example;
     Tool: "Clear", ["remove", "reset"], X, ClearForm, Tool;
     Tool: "Next mode", [], ArrowDown, NextMode, Modes;
@@ -115,7 +119,6 @@ pub const COMMANDS: &[Command] = commands![
     Hex: "Save as…", ["write", "file"], Download, SaveAs, Bytes;
     Hex: "Undo", ["back"], Undo2, UndoBytes, Undo;
     Hex: "Redo", ["repeat"], Redo2, RedoBytes, Redo;
-    Hex: "Find…", ["search", "bytes"], Search, Find, Bytes;
     Hex: "Find next", ["search"], ArrowDown, FindNext, Bytes;
     Hex: "Find previous", ["search"], ArrowUp, FindPrevious, Bytes;
     Hex: "Go to…", ["position", "offset"], MapPin, GoTo, Bytes;

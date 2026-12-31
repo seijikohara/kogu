@@ -65,6 +65,14 @@ pub fn set_wrap(
     }
 }
 
+/// Opens the search of the editor. A large text needs [`Find`](super::find::Find).
+pub fn find(editor: &Entity<EditorState>, window: &mut Window, cx: &mut App) {
+    editor.update(cx, |editor, cx| {
+        editor.focus(window, cx);
+        editor.open_search(false, cx);
+    });
+}
+
 pub fn render(editor: &Entity<EditorState>, title: &str) -> Editor {
     let label = if title.is_empty() { "Text" } else { title };
     Editor::new(editor)

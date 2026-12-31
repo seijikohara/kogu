@@ -1,10 +1,12 @@
 //! The search in a large text. The search of the editor would block the window.
+//!
+//! The view of each part with a large text can have a [`Find`] above its editor.
 
-use std::{ops::Range, sync::Arc};
+use std::{ops::Range, rc::Rc, sync::Arc};
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Subscription, Task, WeakEntity, Window,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window,
     base::TestTextExt as _,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _, h_flex,
@@ -12,20 +14,38 @@ use gpui_kit::{
     },
     div,
 };
-use kogu_tool::{Text, format};
+use kogu_tool::{Marks, Text, format};
 use kogu_ui::{
     assets::IconName,
     elements::{caption, icon_button, quiet_icon},
 };
 use regex::RegexBuilder;
 
-use super::TextSection;
 use crate::section::PartOf;
 
+/// A part with a text. The search in the background shares it instead of a copy.
+pub trait Source: Send + Sync {
+    fn text(&self) -> &str;
+}
+
+impl Source for PartOf<Text> {
+    fn text(&self) -> &str {
+        &self.content
+    }
+}
+
+impl Source for PartOf<Marks> {
+    fn text(&self) -> &str {
+        &self.content
+    }
+}
+
+type OnClose = Rc<dyn Fn(&mut Window, &mut App)>;
+
 pub struct Find {
-    text: PartOf<Text>,
+    source: Arc<dyn Source>,
     editor: Entity<EditorState>,
-    section: WeakEntity<TextSection>,
+    on_close: OnClose,
     input: Entity<InputState>,
     /// `None` without a query and during a search.
     matches: Option<Arc<[Range<usize>]>>,
@@ -50,9 +70,9 @@ fn find_all(text: &str, query: &str) -> Vec<Range<usize>> {
 
 impl Find {
     pub fn new(
-        text: PartOf<Text>,
+        source: impl Source + 'static,
         editor: Entity<EditorState>,
-        section: WeakEntity<TextSection>,
+        on_close: impl Fn(&mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -63,9 +83,9 @@ impl Find {
             }
         });
         Self {
-            text,
+            source: Arc::new(source),
             editor,
-            section,
+            on_close: Rc::new(on_close),
             input,
             matches: None,
             current: 0,
@@ -86,8 +106,8 @@ impl Find {
         self.matches = None;
         self.current = 0;
         self.task = (!query.is_empty()).then(|| {
-            let text = self.text.clone();
-            let search = cx.background_spawn(async move { find_all(&text.content, &query).into() });
+            let source = self.source.clone();
+            let search = cx.background_spawn(async move { find_all(source.text(), &query).into() });
             cx.spawn(async move |this, cx| {
                 let matches: Arc<[Range<usize>]> = search.await;
                 // The user can close the search before its end.
@@ -124,10 +144,9 @@ impl Find {
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let section = self.section.clone();
-        window.defer(cx, move |window, cx| {
-            let _ = section.update(cx, |section, cx| section.close_find(window, cx));
-        });
+        let on_close = self.on_close.clone();
+        // The owner of the search removes it, so its update must be complete.
+        window.defer(cx, move |window, cx| on_close(window, cx));
     }
 
     fn state(&self) -> SharedString {

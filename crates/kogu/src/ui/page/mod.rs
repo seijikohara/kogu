@@ -384,15 +384,31 @@ impl Page {
             hex.update(cx, |hex, cx| hex.copy(window, cx));
             return;
         }
-        let report = if self.is_session() {
-            self.session.read(cx).report().clone()
-        } else {
-            self.report.clone()
-        };
+        let report = self.visible_report(cx).clone();
         let has_text = report.update(cx, |report, cx| report.copy_first(window, cx));
         if !has_text {
             notices::inform("The result has no text", "", window, cx);
         }
+    }
+
+    /// Returns the view of the result, or of the event that the user selected.
+    fn visible_report<'a>(&'a self, cx: &'a App) -> &'a Entity<ReportView> {
+        if self.is_session() {
+            self.session.read(cx).report()
+        } else {
+            &self.report
+        }
+    }
+
+    /// Returns whether the result has a table or a text for [`Self::find`].
+    pub fn can_find(&self, cx: &App) -> bool {
+        self.visible_report(cx).read(cx).can_find(cx)
+    }
+
+    /// Moves the focus to the filter of a table in the result, or to the search in a text.
+    pub fn find(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let report = self.visible_report(cx).clone();
+        report.update(cx, |report, cx| report.find(window, cx));
     }
 
     /// Moves the keyboard focus to the first field for a text.
