@@ -51,6 +51,13 @@ impl<T: Content> PartOf<T> {
     }
 }
 
+impl<T> PartOf<T> {
+    /// Returns whether both are the same part of the same report.
+    pub fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.report, &other.report) && self.index == other.index
+    }
+}
+
 impl<T: Content> Deref for PartOf<T> {
     type Target = T;
 

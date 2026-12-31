@@ -26,6 +26,9 @@ fn the_only_large_part_uses_the_remaining_height(cx: &mut TestAppContext) {
     let view = desk.act(|window, _| window.find("report").bounds());
     assert_eq!(note.bottom(), text.top());
     assert_eq!(text.bottom(), view.bottom());
+    // The view of the part fills the section, and not only the area around it.
+    let content = desk.act(|window, _| window.find("text").bounds());
+    assert_eq!(content.bottom(), view.bottom());
     assert!(!desk.has_label("Expand to the window"));
 }
 

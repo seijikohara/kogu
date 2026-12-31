@@ -3,16 +3,17 @@
 mod facts;
 mod layout;
 mod parts;
+mod table;
 mod text;
 
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, ClipboardItem, Context, ElementId, Entity, Subscription,
-    TestAppContext, Window,
+    AnyWindowHandle, App, AppContext as _, ClipboardItem, Context, ElementId, Entity, MouseButton,
+    Pixels, Point, Subscription, TestAppContext, Window,
     base::Root,
     component::{WindowExt as _, input::EditorState},
-    test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _},
+    test::{ElementSnapshot, TestEventExt as _, TestQueryExt as _, TestWindowExt as _},
 };
 use kogu_report::{ReportEvent, ReportView, SecretClipboard};
 use kogu_tool::Report;
@@ -114,6 +115,15 @@ impl<'a> Desk<'a> {
     /// Clicks an element in a scope, such as `("section", 0)`.
     fn click(&mut self, scope: (&'static str, usize), id: impl Into<ElementId>) {
         self.act(|window, cx| window.within(scope).click(id, cx));
+    }
+
+    /// Clicks a position, for an element without a unique identity.
+    fn click_at(&mut self, position: Point<Pixels>) {
+        self.act(|window, cx| {
+            window.pointer_move(position, None, cx);
+            window.pointer_down(position, MouseButton::Left, cx);
+            window.pointer_up(position, MouseButton::Left, cx);
+        });
     }
 
     fn elements(&mut self) -> Vec<ElementSnapshot> {

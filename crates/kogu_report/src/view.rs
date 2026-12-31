@@ -242,7 +242,16 @@ impl ReportView {
                 (false, _) => this.flex_none(),
             })
             // An element can be in the window only once.
-            .when(!is_expanded, |this| this.child(section.view()));
+            .when(!is_expanded, |this| {
+                if section.is_large() {
+                    // The view of a large part has no height of its own. The height of a flexible
+                    // element is known only to its absolute children.
+                    let fill = div().absolute().inset_0().child(section.view());
+                    this.relative().child(fill)
+                } else {
+                    this.child(section.view())
+                }
+            });
         v_flex()
             .id(("section", index))
             .test_support()

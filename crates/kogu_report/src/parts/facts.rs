@@ -4,8 +4,7 @@ use std::collections::HashSet;
 
 use gpui_kit::{
     AnyElement, Context, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, TextRun,
-    Window,
+    Pixels, Render, Role, StatefulInteractiveElement as _, Styled as _, Window,
     base::{TestSupportExt as _, TestTextExt as _},
     component::{
         ActiveTheme as _, Icon, Sizable as _, button::Button, h_flex, label::Label, v_flex,
@@ -23,6 +22,7 @@ use kogu_ui::{
 
 use crate::{
     actions::{copy_text, text_button},
+    parts::text_width,
     section::{Content as _, Header, Host, PartOf, Section},
 };
 
@@ -77,20 +77,11 @@ impl FactsSection {
 
     /// Returns the width of the longest name.
     fn name_width(&self, window: &Window) -> Pixels {
-        let style = window.text_style();
         let size = BODY.to_pixels(window.rem_size());
+        let font = window.text_style().font();
         let widths = self.facts.facts.iter().map(|fact| {
-            let name = SharedString::from(fact.name.replace('\n', " "));
-            let run = TextRun {
-                len: name.len(),
-                font: style.font(),
-                color: style.color,
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let line = window.text_system().shape_line(name, size, &[run], None);
-            line.width
+            let name = fact.name.replace('\n', " ");
+            text_width(name, size, font.clone(), window)
         });
         widths.fold(px(0.), Pixels::max).ceil()
     }

@@ -8,11 +8,12 @@ mod facts;
 mod meter;
 mod note;
 mod pending;
+mod table;
 mod text;
 
 use std::sync::Arc;
 
-use gpui_kit::{App, SharedString, Window};
+use gpui_kit::{App, Font, Hsla, Pixels, SharedString, TextRun, Window};
 use kogu_tool::{
     Bytes, Diff, Download, Facts, Files, Marks, Meter, Note, Part, Picture, Report, Table, Text,
     Tree,
@@ -101,7 +102,7 @@ pub fn create(
         Part::Meter(_) => section::<meter::MeterSection>,
         Part::Download(_) => section::<download::DownloadSection>,
         Part::Text(_) => section::<text::TextSection>,
-        Part::Table(_) => section::<pending::Pending<Table>>,
+        Part::Table(_) => section::<table::TableSection>,
         Part::Picture(_) => section::<pending::Pending<Picture>>,
         Part::Marks(_) => section::<pending::Pending<Marks>>,
         Part::Diff(_) => section::<pending::Pending<Diff>>,
@@ -111,4 +112,24 @@ pub fn create(
         Part::Files(_) => section::<pending::Pending<Files>>,
     };
     create(report, index, host, window, cx)
+}
+
+/// Returns the width of a text without a line break.
+pub fn text_width(
+    text: impl Into<SharedString>,
+    size: Pixels,
+    font: Font,
+    window: &Window,
+) -> Pixels {
+    let text = text.into();
+    let run = TextRun {
+        len: text.len(),
+        font,
+        color: Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let system = window.text_system();
+    system.shape_line(text, size, &[run], None).width
 }
