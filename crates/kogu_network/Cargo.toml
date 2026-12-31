@@ -22,7 +22,6 @@ hickory-proto = { version = "0.26.4", features = ["dnssec-ring"] }
 http-body-util = "0.1.5"
 hyper = { version = "1.13.1", features = ["client", "http1", "http2", "server"] }
 hyper-util = { version = "0.1.23", features = ["tokio"] }
-jiff.workspace = true
 kogu_security.workspace = true
 kogu_tool.workspace = true
 mime_guess = { version = "2.0.5", default-features = false }

@@ -68,44 +68,55 @@ fn unavailable(error: &Error) -> Problem {
     Problem::new(format!("Kogu could not prepare TLS. {error}."))
 }
 
-/// Accepts all certificates, and records the OCSP response of the server.
+/// The values that a server sent about its identity.
+#[derive(Clone, Debug, Default)]
+pub struct Presented {
+    /// The certificates in their order in the handshake. The first one belongs to the server.
+    pub chain: Vec<CertificateDer<'static>>,
+    /// The OCSP response. The value is empty if the server sent none.
+    pub ocsp_response: Vec<u8>,
+}
+
+/// Accepts all certificates, and records them.
 ///
 /// The server still proves that it has the private key of its certificate.
 #[derive(Debug)]
 pub struct AcceptAll {
-    ocsp_response: Mutex<Vec<u8>>,
+    presented: Mutex<Presented>,
 }
 
 impl AcceptAll {
-    /// Creates a check without a recorded response.
+    /// Creates a check without a record.
     pub fn new() -> Self {
         Self {
-            ocsp_response: Mutex::new(Vec::new()),
+            presented: Mutex::new(Presented::default()),
         }
     }
 
-    /// Returns the OCSP response of the last connection. The value is empty if the server
-    /// sent none.
-    pub fn ocsp_response(&self) -> Vec<u8> {
-        let response = self.ocsp_response.lock();
-        response.unwrap_or_else(PoisonError::into_inner).clone()
+    /// Returns the values of the last connection. The values are empty if the server sent
+    /// no certificate.
+    pub fn presented(&self) -> Presented {
+        let presented = self.presented.lock();
+        presented.unwrap_or_else(PoisonError::into_inner).clone()
     }
 }
 
 impl ServerCertVerifier for AcceptAll {
     fn verify_server_cert(
         &self,
-        _: &CertificateDer<'_>,
-        _: &[CertificateDer<'_>],
+        certificate: &CertificateDer<'_>,
+        others: &[CertificateDer<'_>],
         _: &ServerName<'_>,
         ocsp_response: &[u8],
         _: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
-        let mut response = self
-            .ocsp_response
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        *response = ocsp_response.to_vec();
+        let chain = std::iter::once(certificate).chain(others);
+        let presented = Presented {
+            chain: chain.map(|der| der.clone().into_owned()).collect(),
+            ocsp_response: ocsp_response.to_vec(),
+        };
+        let record = self.presented.lock();
+        *record.unwrap_or_else(PoisonError::into_inner) = presented;
         Ok(ServerCertVerified::assertion())
     }
 

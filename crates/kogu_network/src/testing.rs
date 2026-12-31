@@ -12,8 +12,10 @@ use rcgen::{
     date_time_ymd,
 };
 use rustls::{
-    ServerConfig,
+    RootCertStore, ServerConfig,
     pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer},
+    server::WebPkiClientVerifier,
+    version::TLS12,
 };
 
 use crate::trust;
@@ -112,18 +114,40 @@ impl Identity {
 
     /// Returns the settings of a server with the certificate.
     pub fn server(&self, protocols: &[&str]) -> Arc<ServerConfig> {
-        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(self.key.serialize_der()));
         let chain = vec![self.certificate.clone(), self.root.clone()];
         let mut server = ServerConfig::builder_with_provider(trust::provider().clone())
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_no_client_auth()
-            .with_single_cert(chain, key)
+            .with_single_cert(chain, self.private_key())
             .unwrap();
         server.alpn_protocols = protocols
             .iter()
             .map(|protocol| protocol.as_bytes().to_vec())
             .collect();
         Arc::new(server)
+    }
+
+    /// Returns the settings of a server with TLS 1.2 that requires a certificate from the
+    /// client.
+    pub fn server_for_clients_with_a_certificate(&self) -> Arc<ServerConfig> {
+        let mut roots = RootCertStore::empty();
+        roots.add(self.root.clone()).unwrap();
+        let provider = trust::provider();
+        let clients =
+            WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone())
+                .build()
+                .unwrap();
+        let server = ServerConfig::builder_with_provider(provider.clone())
+            .with_protocol_versions(&[&TLS12])
+            .unwrap()
+            .with_client_cert_verifier(clients)
+            .with_single_cert(vec![self.certificate.clone()], self.private_key())
+            .unwrap();
+        Arc::new(server)
+    }
+
+    fn private_key(&self) -> PrivateKeyDer<'static> {
+        PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(self.key.serialize_der()))
     }
 }

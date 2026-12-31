@@ -10,6 +10,7 @@ mod runtime;
 mod shell;
 #[cfg(test)]
 mod testing;
+mod tls;
 mod trust;
 mod webhook;
 mod websocket;
@@ -23,6 +24,7 @@ pub fn tools() -> Vec<Box<dyn Tool>> {
         Box::new(websocket::WebSocket),
         Box::new(webhook::Webhook),
         Box::new(dns::Dns),
+        Box::new(tls::Tls),
     ]
 }
 
