@@ -17,5 +17,7 @@ kogu_tool.workspace = true
 kogu_ui.workspace = true
 
 [dev-dependencies]
+anyhow.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
+image.workspace = true
 tempfile.workspace = true
