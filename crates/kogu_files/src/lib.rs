@@ -1,10 +1,14 @@
 //! The tools for files, folders, and disks.
 
+mod disk;
+mod folder_sizes;
+mod walk;
+
 use kogu_tool::Tool;
 
 /// Returns the tools of the crate in the order of the sidebar.
 pub fn tools() -> Vec<Box<dyn Tool>> {
-    Vec::new()
+    vec![Box::new(folder_sizes::FolderSizes)]
 }
 
 #[cfg(test)]
