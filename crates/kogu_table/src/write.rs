@@ -20,7 +20,7 @@ pub(crate) const HTML: Choice = Choice::new("html", "HTML");
 pub(crate) const SQL: Choice = Choice::new("sql", "SQL");
 
 /// The largest text in the window, in bytes.
-const TEXT_LIMIT: usize = 20_000_000;
+pub(crate) const TEXT_LIMIT: usize = 20_000_000;
 /// The name of the table in SQL if the field is empty.
 const TABLE_NAME: &str = "my_table";
 /// The number of rows between two checks for a cancellation.
@@ -35,9 +35,9 @@ pub(crate) fn table_field() -> Field {
 
 /// A text with some or all rows.
 #[derive(Debug, PartialEq, Eq)]
-struct Written {
+pub(crate) struct Written {
     text: String,
-    rows: usize,
+    pub rows: usize,
 }
 
 /// Adds the text with the rows to the report.
@@ -52,7 +52,25 @@ pub(crate) fn add_to(
     table: &str,
     control: &Control,
 ) -> Result<(Report, Fact), Problem> {
-    let (title, language) = match form {
+    let written = write(grid, form, table, TEXT_LIMIT, control)?;
+    if written.rows < grid.rows.len() {
+        report.push(Note {
+            tone: Tone::Caution,
+            text: format!(
+                "The {} text contains the first {} of {}, because it can have {} at most.",
+                title(form).0,
+                format::number(written.rows as u64),
+                format::count(grid.rows.len(), "row"),
+                format::bytes(TEXT_LIMIT as u64),
+            ),
+        });
+    }
+    Ok(add_written(report, grid, form, written))
+}
+
+/// Returns the name and the language of a form.
+fn title(form: &str) -> (&'static str, Language) {
+    match form {
         "csv" => ("CSV", Language::Csv),
         "tsv" => ("TSV", Language::Tsv),
         "json-lines" => ("JSON Lines", Language::JsonLines),
@@ -61,19 +79,17 @@ pub(crate) fn add_to(
         "html" => ("HTML", Language::Html),
         "sql" => ("SQL", Language::Sql),
         _ => ("JSON", Language::Json),
-    };
-    let written = write(grid, form, table, TEXT_LIMIT, control)?;
-    if written.rows < grid.rows.len() {
-        report.push(Note {
-            tone: Tone::Caution,
-            text: format!(
-                "The {title} text contains the first {} of {}, because it can have {} at most.",
-                format::number(written.rows as u64),
-                format::count(grid.rows.len(), "row"),
-                format::bytes(TEXT_LIMIT as u64),
-            ),
-        });
     }
+}
+
+/// Adds a text that is complete to the report.
+pub(crate) fn add_written(
+    mut report: Report,
+    grid: &Grid,
+    form: &str,
+    written: Written,
+) -> (Report, Fact) {
+    let (title, language) = title(form);
     if form == "sql" && has_backslash(grid) {
         report.push(Note {
             tone: Tone::Caution,
@@ -84,7 +100,7 @@ pub(crate) fn add_to(
     }
     let size = Fact::new("Size", format::bytes(written.text.len() as u64)).note(title);
     report.push(Text::new(title, written.text, language, "table"));
-    Ok((report, size))
+    (report, size)
 }
 
 fn has_backslash(grid: &Grid) -> bool {
@@ -100,7 +116,66 @@ fn write(
     limit: usize,
     control: &Control,
 ) -> Result<Written, Problem> {
-    let mut form: Box<dyn Form> = match form {
+    let mut writer = Writer::new(grid, form, table, limit);
+    for (index, row) in grid.rows.iter().enumerate() {
+        if index % CHECK_INTERVAL == 0 {
+            control.check()?;
+        }
+        if !writer.add(row) {
+            break;
+        }
+    }
+    Ok(writer.finish())
+}
+
+/// Writes one row after the other, up to a limit in bytes.
+pub(crate) struct Writer {
+    form: Box<dyn Form>,
+    text: String,
+    rows: usize,
+    limit: usize,
+}
+
+impl Writer {
+    /// Creates a writer for the columns of the grid. Only the form Markdown reads the rows
+    /// of the grid, because their widths align its columns.
+    pub fn new(grid: &Grid, form: &str, table: &str, limit: usize) -> Self {
+        let mut form = new_form(grid, form, table);
+        let mut text = String::new();
+        form.start(&mut text, grid);
+        Self {
+            form,
+            text,
+            rows: 0,
+            limit,
+        }
+    }
+
+    /// Adds a row. The function returns `false` if the row does not fit.
+    pub fn add(&mut self, row: &[Cell]) -> bool {
+        let end = self.text.len();
+        self.form.row(&mut self.text, self.rows, row);
+        let fits = self.text.len() <= self.limit;
+        if fits {
+            self.rows += 1;
+        } else {
+            self.text.truncate(end);
+        }
+        fits
+    }
+
+    /// Writes the end of the text.
+    pub fn finish(mut self) -> Written {
+        self.form.end(&mut self.text, self.rows);
+        Written {
+            text: self.text,
+            rows: self.rows,
+        }
+    }
+}
+
+fn new_form(grid: &Grid, form: &str, table: &str) -> Box<dyn Form> {
+    match form {
         "csv" => Box::new(Separated(',')),
         "tsv" => Box::new(Separated('\t')),
         "json-lines" => Box::new(JsonLines::new(grid)),
@@ -113,24 +188,7 @@ fn write(
             Box::new(sql::Insert::new(grid, table))
         }
         _ => Box::new(Json::new(grid)),
-    };
-    let mut text = String::new();
-    form.start(&mut text, grid);
-    let mut rows = 0;
-    for row in &grid.rows {
-        if rows % CHECK_INTERVAL == 0 {
-            control.check()?;
-        }
-        let end = text.len();
-        form.row(&mut text, rows, row);
-        if text.len() > limit {
-            text.truncate(end);
-            break;
-        }
-        rows += 1;
     }
-    form.end(&mut text, rows);
-    Ok(Written { text, rows })
 }
 
 /// Writes the parts of a text.

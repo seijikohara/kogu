@@ -19,9 +19,43 @@ const VALUE_COLUMN: &str = "value";
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Rows {
     /// Objects, or single values. The keys are the names of the columns.
-    Named(Grid),
+    Named(Grid, Duplicates),
     /// Arrays without names. The first one can contain the names.
     Arrays(Vec<Vec<Cell>>),
+}
+
+/// The keys that occur again in the same object. The row has only the last value.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Duplicates {
+    count: usize,
+    /// The first key and its line.
+    first: Option<(String, usize)>,
+}
+
+impl Duplicates {
+    fn add(&mut self, key: &str, value: &RawValue, text: &str) {
+        self.count += 1;
+        self.first.get_or_insert_with(|| {
+            // The value is a part of the text.
+            let start = value.get().as_ptr().addr() - text.as_ptr().addr();
+            let before = text.as_bytes().iter().take(start);
+            let line = 1 + before.filter(|byte| **byte == b'\n').count();
+            (key.to_owned(), line)
+        });
+    }
+
+    /// Returns a sentence about the keys.
+    pub fn caution(&self) -> Option<String> {
+        let (key, line) = self.first.as_ref()?;
+        let line = format::number(*line as u64);
+        let what = if self.count == 1 {
+            format!("The key {key} occurs again in the same object on line {line}.")
+        } else {
+            let keys = format::count(self.count, "key");
+            format!("{keys} occur again in the same object. The first one is {key} on line {line}.")
+        };
+        Some(what + " The result uses the last value.")
+    }
 }
 
 /// Reports whether the text starts as an array or as an object in JSON. The start of a
@@ -68,14 +102,15 @@ pub(crate) fn read(text: &str) -> Result<Rows, Problem> {
     };
     let (objects, arrays) = (count('{'), count('['));
     if objects == items.len() {
-        read_objects(&items).map(Rows::Named)
+        read_objects(&items, text)
     } else if arrays == items.len() {
         read_arrays(&items).map(Rows::Arrays)
     } else if objects == 0 && arrays == 0 {
-        Ok(Rows::Named(Grid {
+        let grid = Grid {
             names: vec![VALUE_COLUMN.to_owned()],
             rows: items.iter().map(|item| vec![cell(item)]).collect(),
-        }))
+        };
+        Ok(Rows::Named(grid, Duplicates::default()))
     } else {
         let start = if objects > arrays { '{' } else { '[' };
         let form = if start == '{' {
@@ -92,18 +127,29 @@ pub(crate) fn read(text: &str) -> Result<Rows, Problem> {
     }
 }
 
-fn read_objects(items: &[&RawValue]) -> Result<Grid, Problem> {
+/// Reads the objects. The items are parts of the text.
+fn read_objects(items: &[&RawValue], text: &str) -> Result<Rows, Problem> {
     let mut grid = Grid::default();
     let mut columns: HashMap<String, usize> = HashMap::new();
+    let mut duplicates = Duplicates::default();
+    // The number of the last item with the key of each column.
+    let mut last_items = Vec::new();
     let mut values = 0;
-    for item in items {
+    for (item, number) in items.iter().zip(1..) {
         let members: Members = serde_json::from_str(item.get()).map_err(|_| unreadable())?;
         let mut row = vec![Cell::Missing; grid.names.len()];
         for (key, value) in members.0 {
-            let index = *columns.entry(key).or_insert_with_key(|key| {
+            let index = if let Some(index) = columns.get(&key) {
+                *index
+            } else {
                 grid.names.push(key.clone());
+                last_items.push(0);
+                columns.insert(key, grid.names.len() - 1);
                 grid.names.len() - 1
-            });
+            };
+            if std::mem::replace(&mut last_items[index], number) == number {
+                duplicates.add(&grid.names[index], value, text);
+            }
             if index >= COLUMN_LIMIT {
                 return Err(too_many_columns(grid.names.len()));
             }
@@ -128,7 +174,7 @@ fn read_objects(items: &[&RawValue]) -> Result<Grid, Problem> {
     for row in &mut grid.rows {
         row.resize(grid.names.len(), Cell::Missing);
     }
-    Ok(grid)
+    Ok(Rows::Named(grid, duplicates))
 }
 
 fn read_arrays(items: &[&RawValue]) -> Result<Vec<Vec<Cell>>, Problem> {
@@ -246,7 +292,7 @@ mod tests {
 
     fn named(text: &str) -> Grid {
         match read(text).unwrap() {
-            Rows::Named(grid) => grid,
+            Rows::Named(grid, _) => grid,
             Rows::Arrays(rows) => panic!("{rows:?}"),
         }
     }

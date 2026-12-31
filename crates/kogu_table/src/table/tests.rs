@@ -235,3 +235,95 @@ fn regular_rows_are_recognized() {
         assert_eq!(describe(text), None, "{text}");
     }
 }
+
+/// The module `csv` of Python 3 writes the same values.
+#[test]
+fn a_separated_text_keeps_its_values() {
+    let text = "a,b,c,d\nTRUE, 5 ,1.50,\nFalse,6,2E+3, \n";
+    let input = source(text).with_choice("to", "csv");
+    let report = run(&TableTool, input.clone()).unwrap();
+    assert_eq!(report.first_text(), text);
+    let [rows, statistics] = tables(&report)[..] else {
+        panic!("{report:?}");
+    };
+    // The types decide only about the side and the order.
+    assert!(rows.columns[1].is_number);
+    assert_eq!(rows.rows[0][1].order, Some(5.0));
+    let texts: Vec<_> = rows.rows[0].iter().map(|cell| cell.text.as_str()).collect();
+    assert_eq!(texts, ["TRUE", " 5 ", "1.50", ""]);
+    let types: Vec<_> = statistics.rows.iter().map(|row| &row[1].text).collect();
+    assert_eq!(types, ["Boolean", "Integer", "Decimal", "Empty"]);
+    let report = run(&TableTool, input.with_choice("to", "tsv")).unwrap();
+    assert_eq!(report.first_text(), text.replace(',', "\t"));
+    let report = run(&TableTool, source(text).with_choice("to", "json-lines")).unwrap();
+    assert!(
+        report
+            .first_text()
+            .starts_with(r#"{"a":true,"b":5,"c":1.50,"#)
+    );
+}
+
+#[test]
+fn a_repeated_key_gives_a_caution() {
+    let report = report("[{\"a\": 1, \"b\": {\"c\": 1, \"c\": 2}},\n {\"a\": 1,\n \"a\": null}]");
+    assert_eq!(
+        notes(&report),
+        ["The key a occurs again in the same object on line 3. The result uses the last value."]
+    );
+    let report = self::report("{\"a\":1,\"a\":2,\"b\":1,\"b\":2,\"b\":3}\n{\"a\":1}");
+    assert_eq!(
+        notes(&report),
+        [
+            "3 keys occur again in the same object. The first one is a on line 1. The result uses \
+             the last value."
+        ]
+    );
+}
+
+#[test]
+fn a_formula_in_a_name_gives_a_caution() {
+    let expected = |column| {
+        format!(
+            "1 column name starts with =, +, -, or @. A spreadsheet can run such a name as a \
+             formula. The first one is column {column}. Kogu does not change the names."
+        )
+    };
+    let text = "a,\"=HYPERLINK(\"\"http://example.com\"\")\"\n1,2\n";
+    assert_eq!(notes(&report(text)), [expected(2)]);
+    assert_eq!(notes(&report("[{\"@a\": 1}]")), [expected(1)]);
+    let report = run(&TableTool, source("a,b\n1,2").with("columns", "b, a==1+1")).unwrap();
+    assert_eq!(notes(&report), [expected(2)]);
+    let report = run(&TableTool, source(text).with("columns", "a")).unwrap();
+    assert!(notes(&report).is_empty());
+}
+
+#[test]
+fn a_mark_at_the_start_does_not_hide_json() {
+    let report = report("\u{feff}[{\"a\": 1}]");
+    assert_eq!(report.fact("Form"), Some("JSON"));
+    assert_eq!(report.fact("Rows"), Some("1"));
+    let problem = run(&TableTool, source("\u{feff}[{\"a\" 1}]")).unwrap_err();
+    assert_eq!(problem.place, Some(9..10));
+    let recognition = TableTool.recognize(Clip::Text("\u{feff}[{\"a\": 1}]"));
+    assert_eq!(recognition.unwrap().description, "Table in JSON");
+    let recognition = TableTool.recognize(Clip::Text("\u{feff}a,b\n1,2"));
+    assert_eq!(recognition.unwrap().description, "CSV, 2 columns, 1 row");
+}
+
+/// The line below the header is in the section "Tables" of the specification of GitHub
+/// Flavored Markdown.
+#[test]
+fn code_and_markdown_are_no_separated_tables() {
+    for text in [
+        "let a = 1;\nlet b = 2;\nlet c = 3;",
+        "f(a, b);\r\ng(c, d);\r\n",
+        "| a | b |\n|---|:-:|\n| 1 | 2 |",
+        "a | b\n--- | ---\n1 | 2",
+        "| a, b |\n| --- |\n| c, d |",
+    ] {
+        assert_eq!(TableTool.recognize(Clip::Text(text)), None, "{text}");
+    }
+    for text in ["a;b\n1;\n2;", "a|b\n1|-", "a\tb\n-\t-\n1\t2", "a;b;\n1;2;"] {
+        assert!(TableTool.recognize(Clip::Text(text)).is_some(), "{text}");
+    }
+}

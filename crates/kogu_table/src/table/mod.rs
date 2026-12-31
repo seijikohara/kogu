@@ -9,7 +9,7 @@ use std::{borrow::Cow, collections::HashSet, path::Path};
 
 use kogu_tool::{
     Choice, Clip, Confidence, Content, Control, Fact, Field, Group, Info, Input, Language, Problem,
-    Recognition, Report, Tone, Tool, format,
+    Recognition, Report, Table, Tone, Tool, format,
 };
 
 use crate::{
@@ -132,10 +132,27 @@ impl Tool for TableTool {
                 );
             }
         }
-        source.cautions.extend(formulas(&source));
-        let grid = columns::select(source.grid, input.text("columns"))
+        source.grid = columns::select(source.grid, input.text("columns"))
             .map_err(|problem| problem.in_field("columns"))?;
         control.check()?;
+        source.cautions.extend(formula_names(&source.grid.names));
+        source.cautions.extend(formulas(&source));
+
+        let mut grid = source.grid;
+        let mut shown = grid.show("Rows", SHOWN_ROWS);
+        let form = input.choice("to");
+        let write =
+            |grid: &Grid| write::add_to(Report::new(), grid, form, input.text("table"), control);
+        let (written, size) = if source.has_types {
+            write(&grid)?
+        } else {
+            // CSV has no types, so its values keep their text.
+            let text = [write::CSV.id, write::TSV.id].contains(&form);
+            let text = text.then(|| write(&grid)).transpose()?;
+            columns::convert(&mut grid.rows, grid.names.len());
+            add_types(&mut shown, grid.show("", SHOWN_ROWS));
+            text.map_or_else(|| write(&grid), Ok)?
+        };
 
         let mut report = Report::new();
         if grid.rows.len() > SHOWN_ROWS {
@@ -148,9 +165,8 @@ impl Tool for TableTool {
         for caution in source.cautions {
             report = report.note(Tone::Caution, caution);
         }
-        report.push(grid.show("Rows", SHOWN_ROWS));
-        let form = input.choice("to");
-        let (mut report, size) = write::add_to(report, &grid, form, input.text("table"), control)?;
+        report.push(shown);
+        report.parts.extend(written.parts);
         let mut facts = vec![
             Fact::new("Rows", format::number(grid.rows.len() as u64)),
             Fact::new("Columns", format::number(grid.names.len() as u64)),
@@ -204,10 +220,22 @@ fn load(content: Content<'_>) -> Result<(Cow<'_, str>, Option<FileEncoding>), Pr
     }
 }
 
+/// Takes the side and the order of the values from a table with types. The texts stay.
+fn add_types(shown: &mut Table, typed: Table) {
+    shown.columns = typed.columns;
+    for (row, typed) in shown.rows.iter_mut().zip(typed.rows) {
+        for (cell, typed) in row.iter_mut().zip(typed) {
+            cell.order = typed.order;
+        }
+    }
+}
+
 /// The rows of the user with their positions.
 #[derive(Debug, Default)]
 struct Source {
     grid: Grid,
+    /// Whether the text has types, as JSON has.
+    has_types: bool,
     /// The line of each row, or the number of its item in JSON.
     positions: Vec<usize>,
     /// What the positions count, such as `line`.
@@ -229,29 +257,36 @@ fn read(
     {
         return Err(Problem::new("The text contains no row.").hint("Paste a table with values."));
     }
-    if separator.is_none() && json::is_json(text) {
-        let form = Fact::new("Form", "JSON");
-        return Ok(match json::read(text)? {
-            json::Rows::Named(grid) => Source {
-                positions: (1..=grid.rows.len()).collect(),
-                unit: "item",
-                facts: vec![form],
-                cautions: Vec::new(),
-                grid,
-            },
-            json::Rows::Arrays(rows) => {
-                let rows = rows.into_iter().zip(1..).map(|(row, item)| (item, row));
-                let mut source = arrange(rows.collect(), "item", has_header)?;
-                source.facts.push(form);
-                source
-            }
-        });
-    }
     // A pasted text can start with a mark too.
     let (text, offset) = match text.strip_prefix('\u{feff}') {
         Some(rest) => (rest, '\u{feff}'.len_utf8()),
         None => (text, 0),
     };
+    if separator.is_none() && json::is_json(text) {
+        let form = Fact::new("Form", "JSON");
+        let rows = json::read(text).map_err(|mut problem| {
+            let place = problem.place.take();
+            problem.place = place.map(|place| place.start + offset..place.end + offset);
+            problem
+        })?;
+        return Ok(match rows {
+            json::Rows::Named(grid, duplicates) => Source {
+                has_types: true,
+                positions: (1..=grid.rows.len()).collect(),
+                unit: "item",
+                facts: vec![form],
+                cautions: duplicates.caution().into_iter().collect(),
+                grid,
+            },
+            json::Rows::Arrays(rows) => {
+                let rows = rows.into_iter().zip(1..).map(|(row, item)| (item, row));
+                let mut source = arrange(rows.collect(), "item", has_header)?;
+                source.has_types = true;
+                source.facts.push(form);
+                source
+            }
+        });
+    }
     let found = separator.or_else(|| delimited::detect(text));
     let mut reader = Reader::new(text, found.unwrap_or(b','));
     reader.skip_directive();
@@ -286,8 +321,6 @@ fn read(
         let fact = Fact::new("Blank lines", number).note("They are no rows.");
         source.facts.push(fact);
     }
-    let width = source.grid.names.len();
-    columns::convert(&mut source.grid.rows, width);
     Ok(source)
 }
 
@@ -334,6 +367,7 @@ fn arrange(
     }
     Ok(Source {
         grid: Grid { names, rows },
+        has_types: false,
         positions,
         unit,
         facts: Vec::new(),
@@ -364,6 +398,17 @@ fn name_columns(header: &[Cell], width: usize) -> (Vec<String>, usize) {
         names.push(name);
     }
     (names, changes)
+}
+
+/// Describes the names of columns that a spreadsheet runs as a formula.
+fn formula_names(names: &[String]) -> Option<String> {
+    let count = names.iter().filter(|name| is_formula(name)).count();
+    let first = names.iter().position(|name| is_formula(name))? + 1;
+    Some(format!(
+        "{} with =, +, -, or @. A spreadsheet can run such a name as a formula. The first one is \
+         column {first}. Kogu does not change the names.",
+        subject(count, "column name", "starts", "start"),
+    ))
 }
 
 /// Describes the values that a spreadsheet runs as a formula.
@@ -438,16 +483,24 @@ fn too_many_values() -> Problem {
 
 /// Describes a text whose rows all have the same number of values.
 fn describe(text: &str) -> Option<(Confidence, String)> {
+    let text = text.trim_start_matches('\u{feff}');
     if json::is_json(text) {
-        let rest = text.strip_prefix('[')?.trim_start();
+        let rest = text.trim_start().strip_prefix('[')?.trim_start();
         // The tool for JSON is the first choice for such a text.
         return rest
             .starts_with(['{', '['])
             .then(|| (Confidence::Possible, "Table in JSON".to_owned()));
     }
+    if delimited::is_markdown(text) {
+        return None;
+    }
     let separator = delimited::detect(text)?;
     let shape = delimited::shape(text, separator);
     if shape.rows < 2 || shape.columns < 2 || shape.regular != shape.rows || shape.is_open {
+        return None;
+    }
+    // The semicolons of "let a = 1;" end the lines of a program.
+    if shape.is_ending {
         return None;
     }
     // "Hello, Ada" and "f(a, b)" have a space after each comma.

@@ -134,7 +134,8 @@ impl Iterator for Reader<'_> {
 }
 
 /// Returns the separator that gives each row the same number of values, or `None` if no
-/// separator divides the rows.
+/// separator divides the rows. A separator that fits the first row comes first, because
+/// a decimal comma divides only the other rows.
 pub(crate) fn detect(text: &str) -> Option<u8> {
     if let Some((separator, _)) = directive(text) {
         return Some(separator);
@@ -142,7 +143,8 @@ pub(crate) fn detect(text: &str) -> Option<u8> {
     let regularity = |separator| {
         let shape = shape(text, separator);
         let steps = (shape.regular * REGULARITY_STEPS + shape.rows / 2) / shape.rows.max(1);
-        (shape.columns > 1).then_some((steps, shape.columns))
+        let fits_header = shape.first == shape.columns && shape.regular * 2 > shape.rows;
+        (shape.columns > 1).then_some((fits_header, steps, shape.columns))
     };
     let mut best = None;
     for separator in SEPARATORS {
@@ -161,12 +163,16 @@ pub(crate) struct Shape {
     pub rows: usize,
     /// The usual number of values in a row.
     pub columns: usize,
+    /// The number of values in the first row.
+    pub first: usize,
     /// The rows with the usual number of values.
     pub regular: usize,
     /// Whether the start is the complete text.
     pub is_complete: bool,
     /// Whether a quotation mark in the start has no end.
     pub is_open: bool,
+    /// Whether the separator is only at the end of each row, as in many programs.
+    pub is_ending: bool,
 }
 
 /// Counts the values in the first rows of a text.
@@ -180,9 +186,14 @@ pub(crate) fn shape(text: &str, separator: u8) -> Shape {
     let mut reader = Reader::new(head, separator);
     reader.skip_directive();
     let mut counts = BTreeMap::new();
-    let mut rows = 0;
+    let (mut rows, mut first) = (0, 0);
+    let mut is_ending = true;
     for record in reader.by_ref().take(HEAD_ROWS) {
+        if rows == 0 {
+            first = record.values.len();
+        }
         rows += 1;
+        is_ending &= matches!(&record.values[..], [_, last] if last.is_empty());
         *counts.entry(record.values.len()).or_insert(0) += 1;
     }
     let usual = counts.into_iter().max_by_key(|(_, rows)| *rows);
@@ -190,10 +201,20 @@ pub(crate) fn shape(text: &str, separator: u8) -> Shape {
     Shape {
         rows,
         columns,
+        first,
         regular,
         is_complete: reader.position == text.len(),
         is_open: reader.open_quote.is_some(),
+        is_ending: is_ending && rows > 0,
     }
+}
+
+/// Reports whether the second line is the line below the header of a table in Markdown,
+/// such as `|---|:-:|`.
+pub(crate) fn is_markdown(text: &str) -> bool {
+    let line = text.lines().nth(1).unwrap_or_default();
+    let is_rule = |c: char| matches!(c, '-' | ':' | '|') || c.is_whitespace();
+    line.contains('|') && line.contains('-') && line.chars().all(is_rule)
 }
 
 /// Reads the line `sep=;` that Excel accepts at the start of a file. The function

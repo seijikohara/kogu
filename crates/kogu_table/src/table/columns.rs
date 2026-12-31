@@ -10,6 +10,9 @@ use crate::grid::{Cell, Grid, is_number};
 /// The most digits before the decimal point of a number. Many readers of JSON round a
 /// longer number, so a column with longer identifiers stays a text.
 const NUMBER_DIGITS: usize = 15;
+/// The most significant digits of a number with a fraction or with an exponent. A
+/// 64-bit number of IEEE 754 keeps no more digits.
+const SIGNIFICANT_DIGITS: usize = 17;
 /// The longest smallest or largest text in the statistics, in characters.
 const SHOWN_LENGTH: usize = 60;
 /// The most names in the text of a problem.
@@ -120,8 +123,19 @@ pub(crate) fn convert(rows: &mut [Vec<Cell>], width: usize) {
 }
 
 fn is_short_number(text: &str) -> bool {
-    let whole = text.split(['.', 'e', 'E']).next().unwrap_or_default();
-    is_number(text) && whole.trim_start_matches('-').len() <= NUMBER_DIGITS
+    let unsigned = text.trim_start_matches('-');
+    let (mantissa, exponent) = unsigned
+        .split_once(['e', 'E'])
+        .map_or((unsigned, None), |(mantissa, exponent)| {
+            (mantissa, Some(exponent))
+        });
+    let whole = mantissa.split('.').next().unwrap_or_default();
+    let digits = mantissa.trim_start_matches(['0', '.']);
+    let digits = digits.bytes().filter(u8::is_ascii_digit).count();
+    // "1E5" is often a code, and "1.5E5" and "1E+5" are numbers.
+    let is_code =
+        mantissa == whole && exponent.is_some_and(|exponent| !exponent.starts_with(['+', '-']));
+    is_number(text) && !is_code && whole.len() <= NUMBER_DIGITS && digits <= SIGNIFICANT_DIGITS
 }
 
 fn boolean(text: &str) -> Option<bool> {

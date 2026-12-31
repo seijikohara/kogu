@@ -122,3 +122,35 @@ fn a_wrong_column_has_its_name() {
     let input = complete(&TestData, Input::new(""));
     assert!(TestData.run(&input, &control).unwrap_err().is_canceled());
 }
+
+/// The text of a row has 50,000 letters, 49 commas, and a line break, so 20 MB have space
+/// for 399 rows and the header.
+#[test]
+fn the_rows_end_at_the_limit_of_the_text() {
+    let names: Vec<_> = (0..COLUMN_LIMIT).map(|index| format!("c{index}")).collect();
+    let columns: Vec<_> = names
+        .iter()
+        .map(|name| (name.as_str(), "pattern [a-z]{1000}"))
+        .collect();
+    let report = run(&TestData, input(&columns).with("rows", MOST_ROWS)).unwrap();
+    assert_eq!(report.first_text().lines().count(), 400);
+    assert_eq!(report.fact("Rows"), Some("399"));
+    let notes: Vec<_> = report
+        .parts
+        .iter()
+        .filter_map(|part| match part {
+            Part::Note(note) => Some((note.tone, note.text.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            (
+                Tone::Caution,
+                "The tool created 399 of 100,000 rows, because the text can have 20.0 MB at most."
+            ),
+            (Tone::Plain, "The table shows the first 200 of 399 rows."),
+        ]
+    );
+}

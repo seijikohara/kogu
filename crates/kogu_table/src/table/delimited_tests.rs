@@ -81,3 +81,18 @@ fn the_shape_describes_the_start_of_a_long_text() {
     assert!(!shape.is_complete);
     assert!(super::shape("a,b", b',').is_complete);
 }
+
+/// A decimal comma gives each row more values than the header. The header decides for a
+/// short text and for a long one.
+#[test]
+fn the_width_of_the_header_decides() {
+    for rows in [1, 5, 25, 150] {
+        let text = "a;b;c\n".to_owned() + &"0,5;1,5;2,5\n".repeat(rows);
+        assert_eq!(detect(&text), Some(b';'), "{rows}");
+        let text = "a,b,c\n".to_owned() + &"1;2,3;4,5;6\n".repeat(rows);
+        assert_eq!(detect(&text), Some(b','), "{rows}");
+    }
+    // A header that fits only one row does not decide.
+    let text = "a;b,c\n".to_owned() + &"1,2,3\n".repeat(9) + "1;2\n";
+    assert_eq!(detect(&text), Some(b','));
+}

@@ -35,9 +35,29 @@ fn a_column_gets_a_type_only_if_all_values_have_it() {
         ["true", "1"],
         ["", ""],
         ["1234567890123456", "1"],
+        // A code such as "1E5" is no number, although JSON accepts the syntax.
+        ["1E5", "12E3"],
+        ["1e5", "1"],
+        ["0.12345678901234567890123", "1"],
+        ["123456789.123456789", "1"],
         ["１", "２"],
     ] {
         assert_eq!(column(&texts), texts.map(Cell::text));
+    }
+}
+
+/// A 64-bit number keeps 17 significant digits at most, as in IEEE 754.
+#[test]
+fn a_number_with_an_exponent_or_a_fraction_keeps_its_value() {
+    for text in [
+        "1.5E5",
+        "1E+5",
+        "1e-7",
+        "-2.0e3",
+        "0.12345678901234567",
+        "0.00012345678901234567",
+    ] {
+        assert_eq!(column(&[text]), [Cell::number(text)]);
     }
 }
 

@@ -14,7 +14,7 @@ use kogu_tool::{
 
 use crate::{
     grid::{Cell, Grid},
-    write,
+    write::{self, TEXT_LIMIT, Writer, Written},
 };
 use kinds::{Kind, Place};
 use locale::Locale;
@@ -25,8 +25,6 @@ const DEFAULT_ROWS: i64 = 20;
 const MOST_ROWS: i64 = 100_000;
 /// The most columns. All rows with all columns stay in memory.
 const COLUMN_LIMIT: usize = 50;
-/// The number of rows between two checks for a cancellation.
-const CHECK_INTERVAL: usize = 1000;
 
 const NAMES: &[&str] = &[
     "id",
@@ -142,10 +140,22 @@ impl Tool for TestData {
         };
         let rows = usize::try_from(input.number("rows")).unwrap_or_default();
         let locale = Locale::of(input.choice("locale"));
-        let grid = create(columns, rows, locale, &seed, control)
+        let form = input.choice("to");
+        let writer = |grid: &Grid| Writer::new(grid, form, input.text("table"), TEXT_LIMIT);
+        let (grid, written) = create(columns, rows, locale, &seed, writer, control)
             .map_err(|problem| problem.in_field("columns"))?;
 
         let mut report = Report::new();
+        if written.rows < rows {
+            let created = format::number(written.rows as u64);
+            let all = format::count(rows, "row");
+            let limit = format::bytes(TEXT_LIMIT as u64);
+            let text = format!(
+                "The tool created {created} of {all}, because the text can have {limit} at most."
+            );
+            report = report.note(Tone::Caution, text);
+        }
+        let rows = written.rows;
         if rows > SHOWN_ROWS {
             let shown = format::number(SHOWN_ROWS as u64);
             let all = format::count(rows, "row");
@@ -153,8 +163,7 @@ impl Tool for TestData {
             report = report.note(Tone::Plain, text);
         }
         report.push(grid.show("Rows", SHOWN_ROWS));
-        let form = input.choice("to");
-        let (report, size) = write::add_to(report, &grid, form, input.text("table"), control)?;
+        let (report, size) = write::add_written(report, &grid, form, written);
         let facts = vec![
             Fact::new("Rows", format::number(rows as u64)),
             Fact::new("Seed", seed).note("Use the seed to create the same rows again."),
@@ -199,8 +208,8 @@ fn read(columns: &[(&str, &str)]) -> Result<Vec<(String, Kind)>, Problem> {
     columns.collect()
 }
 
-/// Creates the rows. A value depends on the seed, on its row, and on its column, so more
-/// rows do not change the first ones.
+/// Creates and writes the rows until the text reaches its limit. A value depends on the
+/// seed, on its row, and on its column, so more rows do not change the first ones.
 ///
 /// # Errors
 ///
@@ -210,17 +219,17 @@ fn create(
     rows: usize,
     locale: &'static Locale,
     seed: &str,
+    writer: impl FnOnce(&Grid) -> Writer,
     control: &Control,
-) -> Result<Grid, Problem> {
+) -> Result<(Grid, Written), Problem> {
     let (names, kinds): (Vec<_>, Vec<_>) = columns.into_iter().unzip();
     let mut grid = Grid {
         names,
-        rows: Vec::with_capacity(rows),
+        rows: Vec::new(),
     };
+    let mut writer = writer(&grid);
     for row in 0..rows {
-        if row % CHECK_INTERVAL == 0 {
-            control.check()?;
-        }
+        control.check()?;
         let cells = kinds.iter().enumerate().map(|(column, kind)| {
             kind.create(&Place {
                 seed,
@@ -229,9 +238,13 @@ fn create(
                 locale,
             })
         });
-        grid.rows.push(cells.collect::<Result<Vec<Cell>, _>>()?);
+        let cells = cells.collect::<Result<Vec<Cell>, _>>()?;
+        if !writer.add(&cells) {
+            break;
+        }
+        grid.rows.push(cells);
     }
-    Ok(grid)
+    Ok((grid, writer.finish()))
 }
 
 #[cfg(test)]
