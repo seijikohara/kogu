@@ -6,6 +6,7 @@
 mod clipboard;
 mod defaults;
 mod files;
+mod image_file;
 mod instance;
 mod services;
 mod termination;
@@ -14,6 +15,7 @@ mod window_frame;
 pub use clipboard::copy_secret;
 pub use defaults::{read_text, write_text};
 pub use files::{TrashFailure, file_from_url, move_to_trash, reveal_in_finder};
+pub use image_file::{ImageFailure, ImagePixels, image_count, read_image};
 pub use instance::show_earlier_instance;
 pub use services::{Shared, provide_services};
 pub use termination::ask_before_quit;

@@ -15,7 +15,25 @@ workspace = true
 log.workspace = true
 objc2.workspace = true
 objc2-app-kit.workspace = true
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "CFData",
+    "CFDictionary",
+    "CFNumber",
+    "CFString",
+    "alloc",
+] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+    "CGBitmapContext",
+    "CGColorSpace",
+    "CGContext",
+    "CGImage",
+] }
 objc2-foundation.workspace = true
+objc2-image-io = { version = "0.3.2", default-features = false, features = [
+    "CGImageProperties",
+    "CGImageSource",
+    "objc2-core-graphics",
+] }
 raw-window-handle.workspace = true
 
 [dev-dependencies]
