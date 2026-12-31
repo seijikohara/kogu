@@ -19,7 +19,11 @@ regex = "1.13"
 regex-syntax = "0.8"
 similar = { version = "3.3", default-features = false, features = ["std"] }
 unicode-normalization = "0.1"
+unicode-properties = "0.1"
+unicode-script = "0.5"
+unicode-security = "0.1"
 unicode-segmentation = "1.14"
+unicode_names2 = "4"
 
 [dev-dependencies]
 kogu_tool = { workspace = true, features = ["testing"] }

@@ -1,5 +1,6 @@
 //! The tools for texts and lists.
 
+mod characters;
 mod compare;
 mod letter_case;
 mod lists;
@@ -15,6 +16,7 @@ pub fn tools() -> Vec<Box<dyn Tool>> {
         Box::new(regex_tool::Regex),
         Box::new(letter_case::LetterCase),
         Box::new(lists::Lists),
+        Box::new(characters::Characters),
     ]
 }
 
