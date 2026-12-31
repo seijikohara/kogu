@@ -1,6 +1,9 @@
 //! The file of the editor: opening, saving, and the changes of other programs.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 use gpui_kit::{App, Context, PathPromptOptions, Window};
 use kogu_files::hex::{Document, Saved};
@@ -177,9 +180,11 @@ impl HexView {
 
     /// Writes the bytes into another file, and continues with it.
     pub fn save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(file) = self.file.as_ref().filter(|_| !self.is_busy()) else {
+        if self.refuses_change(cx) {
             return;
-        };
+        }
+        let Some(file) = &self.file else { return };
+        let document = Arc::clone(&file.document);
         let folder = file.path.parent().unwrap_or(&file.path).to_path_buf();
         let selection = cx.prompt_for_new_path(&folder, Some(&file.name()));
         cx.spawn_in(window, async move |this, cx| {
@@ -187,14 +192,34 @@ impl HexView {
             let Ok(Ok(Some(path))) = selection.await else {
                 return;
             };
-            let _ = this.update_in(cx, |this, window, cx| this.save_to(path, window, cx));
+            let _ = this.update_in(cx, |this, window, cx| {
+                // The panel does not block the window, so the user can open another file.
+                let file = this.file.as_ref();
+                let is_same = file.is_some_and(|file| Arc::ptr_eq(&file.document, &document));
+                if is_same && !this.is_busy() {
+                    this.save_to(document, path, window, cx);
+                    return;
+                }
+                let title = format!("Could not save {}", format::file_name(&path));
+                let reason = if is_same {
+                    "The editor was busy when the panel closed, so Kogu saved nothing."
+                } else {
+                    "The file changed while the panel was open, so Kogu saved nothing."
+                };
+                notices::show_error(title, reason, window, cx);
+            });
         })
         .detach();
     }
 
-    fn save_to(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(file) = &self.file else { return };
-        let (document, target) = (Arc::clone(&file.document), path.clone());
+    fn save_to(
+        &mut self,
+        document: Arc<Mutex<Document>>,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = path.clone();
         self.typing.digit = None;
         self.begin(
             JobKind::Save,

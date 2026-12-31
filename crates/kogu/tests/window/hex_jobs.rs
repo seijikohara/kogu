@@ -2,7 +2,7 @@
 
 use std::{fs, path::Path};
 
-use gpui_kit::{TestAppContext, test::TestWindowExt as _};
+use gpui_kit::{TestAppContext, component::WindowExt as _, test::TestWindowExt as _};
 use kogu::{ui::hex::HexView, work::Held};
 
 use super::{
@@ -101,4 +101,32 @@ fn the_bytes_stay_while_the_file_opens_again(cx: &mut TestAppContext) {
     desk.press("enter");
     desk.finish(&held);
     assert_eq!(desk.bytes(), b"other");
+}
+
+#[gpui_kit::test]
+fn another_file_never_gets_the_name_from_the_panel(cx: &mut TestAppContext) {
+    let (mut desk, folder, path) = Desk::hex(cx, b"abc");
+    let other = write(&folder, "other.bin", b"xyz");
+    let target = path.with_file_name("target.bin");
+    fs::write(&target, b"old").unwrap();
+    // The other file is open, or it still opens.
+    for is_open in [false, true] {
+        desk.request(&path);
+        desk.wait(DELAY);
+        desk.press("shift-cmd-s");
+        let held = desk.cx.update(Held::install);
+        desk.request(&other);
+        if is_open {
+            desk.finish(&held);
+        }
+        let chosen = target.clone();
+        desk.act(|window, cx| window.clear_notifications(cx));
+        desk.cx.simulate_new_path_selection(move |_| Some(chosen));
+        desk.wait(DELAY);
+        assert_eq!(desk.notices(), 1, "the user learns about the failure");
+        desk.finish(&held);
+        assert_eq!(fs::read(&target).unwrap(), b"old");
+        assert_eq!(desk.bytes(), b"xyz");
+        desk.cx.update(|cx| cx.remove_global::<Held>());
+    }
 }
