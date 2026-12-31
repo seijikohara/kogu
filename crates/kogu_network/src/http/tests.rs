@@ -402,16 +402,9 @@ fn a_long_answer_stops_at_the_limit() {
 
 #[test]
 fn a_failed_connection_has_a_reason() {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let problem = send(get(format!("http://127.0.0.1:{port}/"))).unwrap_err();
-    assert_eq!(
-        problem.message,
-        format!("127.0.0.1:{port} refused the connection.")
-    );
+    // macOS gives the servers of the parallel tests a port from 49152 to 65535.
+    let problem = send(get("http://127.0.0.1:1/")).unwrap_err();
+    assert_eq!(problem.message, "127.0.0.1:1 refused the connection.");
 
     let server = Server::with_texts(&["SSH-2.0-OpenSSH_10.0\r\n"]);
     let problem = send(get(format!("http://{}/", server.address))).unwrap_err();
