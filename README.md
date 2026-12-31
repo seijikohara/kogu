@@ -20,6 +20,7 @@
 </div>
 
 Kogu is an app with developer tools for Macs with Apple silicon.
+The name is the Japanese word 工具 (*kōgu*), which means "tool".
 
 - **Tools for a value:** Paste a text or an image, or drop a file. Kogu lists the tools that know the value, and describes the value, such as "JSON Web Token, expired 3 days ago".
 - **Next tool:** The button **Use in…** passes a result to another tool. A folding ruler at the bottom of the window shows the way of the value, and returns you to each earlier tool with its values.
@@ -250,7 +251,17 @@ Kogu treats a secret, such as a created password or a private key, differently f
 - **Markdown:** The preview shows no images, and shows HTML as text, because the text can come from an unknown source.
 - **Language:** The app is available only in English.
 
+## Prior art
+
+| Project | Idea |
+| --- | --- |
+| [CyberChef](https://github.com/gchq/CyberChef) | A recipe with several operations for one input, and the automatic detection of an encoding |
+| [DevToys](https://devtoys.app) | One app with the small tools of a developer, which finds the best tool for the content of the clipboard |
+
+Kogu is an independent project and contains no code from the listed projects.
+
 ## License
 
 - **Kogu:** [MIT license](LICENSE)
 - **Dependencies:** The app contains the licenses in `Contents/Resources/ThirdPartyLicenses.txt`.
+- **Names of the manufacturers:** The names come from the public registries of the [IEEE Registration Authority](https://standards.ieee.org/products-programs/regauth/). The app contains a shortened copy, so Kogu does not contact the IEEE.
