@@ -14,8 +14,8 @@ use super::{
 /// The largest number of steps for the search at one place.
 const STEPS_LIMIT: usize = 1_000_000;
 /// The largest product of the steps and the bytes of the text. One step can read the
-/// complete text, so a long text permits fewer steps. A thread after its deadline needs up
-/// to 4 seconds for the product on a Mac with an M processor.
+/// complete text, so a long text permits fewer steps. One search with the
+/// product needs 3 to 5 seconds on a Mac with an M2 Pro processor.
 const STEP_BYTES: usize = 2_000_000_000;
 /// The largest number of instructions in a pattern for the engine with backtracking.
 const INSTRUCTIONS_LIMIT: usize = 20_000;
