@@ -60,7 +60,7 @@ fn a_secret_stays_hidden_until_the_user_asks_for_it(cx: &mut TestAppContext) {
     assert!(desk.has_text("Copied Key") && !desk.has_text(SECRET));
     desk.click(("fact", 2), "use");
     let clipping = Clipping::Text {
-        text: SECRET.to_owned(),
+        text: SECRET.into(),
         is_secret: true,
     };
     assert_eq!(desk.events(), [ReportEvent::Use(clipping)]);

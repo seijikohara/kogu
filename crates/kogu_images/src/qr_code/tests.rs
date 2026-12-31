@@ -272,6 +272,6 @@ fn recognizes_a_picture_with_a_code() {
 
 #[test]
 fn a_text_of_another_tool_becomes_a_code() {
-    let input = QrCode.receive("abc").unwrap();
+    let input = QrCode.receive(&"abc".into()).unwrap();
     assert_eq!((input.mode(), input.text("source")), (CREATE, "abc"));
 }

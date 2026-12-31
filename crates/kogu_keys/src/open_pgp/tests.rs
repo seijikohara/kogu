@@ -499,7 +499,7 @@ fn a_start_line_of_a_key_is_certain() {
         assert_eq!(found.description, description);
         assert_eq!(found.input.mode(), READ);
         assert_eq!(found.input.text("source"), text);
-        assert!(OpenPgp.receive(text).is_some());
+        assert!(OpenPgp.receive(&text.into()).is_some());
     }
     for text in [
         "",
@@ -508,7 +508,7 @@ fn a_start_line_of_a_key_is_certain() {
         "PGP",
     ] {
         assert_eq!(OpenPgp.recognize(Clip::Text(text)), None, "{text}");
-        assert_eq!(OpenPgp.receive(text), None);
+        assert_eq!(OpenPgp.receive(&text.into()), None);
     }
 }
 

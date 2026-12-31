@@ -2,6 +2,8 @@
 
 mod render;
 
+use std::sync::Arc;
+
 use gpui_kit::{
     App, AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter,
     FocusHandle, ScrollHandle, Window,
@@ -60,6 +62,9 @@ enum Wish {
 pub struct Start {
     catalog: Catalog,
     editor: Entity<EditorState>,
+    /// The text that the page put into the editor, until the user changes it. The tools share
+    /// the text.
+    given: Option<Arc<str>>,
     /// A value that the editor cannot show. It has the place of the editor.
     held: Option<Clipping>,
     held_focus: FocusHandle,
@@ -97,6 +102,7 @@ impl Start {
             examples: examples(&catalog),
             catalog,
             editor,
+            given: None,
             held: None,
             held_focus: cx.focus_handle().tab_stop(true),
             recognizer,
@@ -114,6 +120,7 @@ impl Start {
                 is_secret: false,
             } => {
                 self.held = None;
+                self.given = Some(text.clone());
                 self.editor
                     .update(cx, |editor, cx| editor.replace_all(text, window, cx));
                 self.follow_text(cx);
@@ -154,10 +161,12 @@ impl Start {
     /// Asks the tools after a change of the text.
     fn follow_text(&mut self, cx: &mut Context<Self>) {
         self.wish = None;
+        let text = self.editor.read(cx).text();
+        self.given.take_if(|given| *text != **given);
         if self.has_value(cx) {
             self.cursor = Some(0);
-            let editor = self.editor.clone();
-            let read = move |cx: &App| Clipping::text(editor.read(cx).text().to_string());
+            let (editor, given) = (self.editor.clone(), self.given.clone());
+            let read = move |cx: &App| read_text(&editor, given, cx);
             self.recognizer
                 .update(cx, |this, cx| this.ask_later(read, cx));
         } else {
@@ -283,7 +292,7 @@ impl Start {
     fn choose(&mut self, cx: &mut Context<Self>) {
         let clipping = match &self.held {
             Some(clipping) => clipping.clone(),
-            None => Clipping::text(self.editor.read(cx).text().to_string()),
+            None => read_text(&self.editor, self.given.clone(), cx),
         };
         if matches!(clipping, Clipping::Text { .. }) {
             cx.emit(StartEvent::Choose(clipping));
@@ -296,6 +305,11 @@ impl Start {
             self.focus(window, cx);
         }
     }
+}
+
+/// Returns the text of the editor. Only a text that the user changed needs a copy.
+fn read_text(editor: &Entity<EditorState>, given: Option<Arc<str>>, cx: &App) -> Clipping {
+    Clipping::text(given.unwrap_or_else(|| editor.read(cx).text().to_string().into()))
 }
 
 /// Returns the content of the clipboard. A copied file also has a text with its name, so

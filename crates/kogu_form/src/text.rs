@@ -1,6 +1,6 @@
 //! The editors for long texts.
 
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle,
@@ -59,10 +59,10 @@ impl TextControl {
     }
 
     /// Replaces the text in one step that the user can undo.
-    fn replace(&mut self, text: &str, window: &mut Window, cx: &mut App) {
+    fn replace(&mut self, text: Arc<str>, window: &mut Window, cx: &mut App) {
         self.set_colors(text.len(), cx);
         self.state.update(cx, |state, cx| {
-            state.replace_all(text.to_owned(), window, cx);
+            state.replace_all(text, window, cx);
         });
     }
 
@@ -189,6 +189,10 @@ impl Form {
             _ => before.text(field.id) == text,
         };
         if !is_same {
+            let text = match self.input.value(field.id) {
+                Some(Value::Text(text)) => text.clone(),
+                _ => text.into(),
+            };
             control.reading = None;
             control.replace(text, window, cx);
         }
@@ -224,7 +228,7 @@ impl Form {
         if let Some(control) = self.text_control(id) {
             control.reading = None;
         }
-        self.change(id, Value::Text(text.to_string()), cx);
+        self.change(id, Value::Text(text.to_string().into()), cx);
     }
 
     fn follow_selection(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -241,13 +245,13 @@ impl Form {
     pub(crate) fn enter_text(
         &mut self,
         id: &'static str,
-        text: String,
+        text: Arc<str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(control) = self.text_control(id) {
             control.reading = None;
-            control.replace(&text, window, cx);
+            control.replace(text.clone(), window, cx);
             self.change(id, Value::Text(text), cx);
         }
     }
@@ -256,7 +260,7 @@ impl Form {
         let text = cx.read_from_clipboard().and_then(|item| item.text());
         match text.filter(|text| !text.is_empty()) {
             Some(text) => {
-                self.enter_text(id, text, window, cx);
+                self.enter_text(id, text.into(), window, cx);
                 self.go_to(id, None, window, cx);
             }
             None => notices::inform("The clipboard has no text", "", window, cx),
@@ -264,7 +268,7 @@ impl Form {
     }
 
     fn clear(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        self.enter_text(id, String::new(), window, cx);
+        self.enter_text(id, "".into(), window, cx);
         self.go_to(id, None, window, cx);
     }
 
@@ -276,8 +280,8 @@ impl Form {
         cx: &mut Context<Self>,
     ) {
         if let Some(control) = self.text_control(id) {
-            let text = control.state.read(cx).value().to_string();
-            self.change(id, Value::Text(text), cx);
+            let text = control.state.read(cx).value();
+            self.change(id, Value::Text(text.into()), cx);
             self.go_to(id, None, window, cx);
         }
     }

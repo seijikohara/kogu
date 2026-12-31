@@ -1,6 +1,6 @@
 //! The interface of a tool.
 
-use std::{collections::HashMap, path::PathBuf};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use crate::{
     Choice, Clip, Control, EventSink, Field, Info, Input, Kind, Problem, Recognition, Report,
@@ -116,10 +116,11 @@ pub trait Tool: Send + Sync {
     }
 
     /// Returns the input for a text from the result of another tool. `None` means that
-    /// the tool needs no text.
+    /// the tool needs no text. The window asks all tools with the same text, so a tool puts
+    /// the shared text into its input instead of a copy.
     ///
     /// The default is the first required text of the first mode.
-    fn receive(&self, text: &str) -> Option<Input> {
+    fn receive(&self, text: &Arc<str>) -> Option<Input> {
         let input = Input::new(self.first_mode());
         let fields = self.fields(&input);
         let field = fields.iter().find(|field| {

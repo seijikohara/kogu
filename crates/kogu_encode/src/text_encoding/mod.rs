@@ -3,7 +3,7 @@
 mod charset;
 mod mojibake;
 
-use std::{fs, io::Read as _, path::Path};
+use std::{fs, io::Read as _, path::Path, sync::Arc};
 
 use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE};
 use kogu_tool::{
@@ -124,7 +124,7 @@ impl Tool for TextEncoding {
     }
 
     /// A text from another tool has no bytes, so the function selects the mode `Write`.
-    fn receive(&self, text: &str) -> Option<Input> {
+    fn receive(&self, text: &Arc<str>) -> Option<Input> {
         Some(Input::new(WRITE).with("source", text))
     }
 
@@ -613,7 +613,7 @@ mod tests {
 
     #[test]
     fn a_text_from_another_tool_is_for_the_second_mode() {
-        let input = TextEncoding.receive("値").unwrap();
+        let input = TextEncoding.receive(&"値".into()).unwrap();
         assert_eq!((input.mode(), input.text("source")), ("write", "値"));
     }
 

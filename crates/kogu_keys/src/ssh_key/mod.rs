@@ -7,6 +7,8 @@ mod recognize;
 #[cfg(test)]
 mod tests;
 
+use std::sync::Arc;
+
 use kogu_tool::{
     Choice, Clip, Control, Field, Group, Info, Input, Language, Problem, Recognition, Report, Tool,
     Trigger,
@@ -94,7 +96,7 @@ impl Tool for SshKey {
         recognize::recognize(clip)
     }
 
-    fn receive(&self, text: &str) -> Option<Input> {
+    fn receive(&self, text: &Arc<str>) -> Option<Input> {
         let input = Input::new(READ).with("source", text);
         recognize::describe(text).map(|_| input)
     }

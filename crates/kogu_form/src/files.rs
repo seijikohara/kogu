@@ -3,6 +3,7 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use gpui_kit::{
@@ -218,7 +219,7 @@ impl Form {
             let text = match sorted.accepted.first() {
                 Some((path, _)) if is_text => {
                     let text = Content::File(path).text(TEXT_LIMIT);
-                    Some(text.map(|text| text.into_owned()))
+                    Some(text.map(Arc::from))
                 }
                 _ => None,
             };

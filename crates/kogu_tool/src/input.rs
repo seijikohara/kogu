@@ -47,8 +47,9 @@ impl fmt::Debug for Pair {
 /// The value of a field.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Value {
-    /// The text of a field with one or several lines.
-    Text(String),
+    /// The text of a field with one or several lines. A clone shares the text, because it
+    /// can have several megabytes.
+    Text(Arc<str>),
     /// The identifier of the selected choice.
     Choice(&'static str),
     /// The state of a switch.
@@ -81,13 +82,25 @@ impl fmt::Debug for Value {
 
 impl From<&str> for Value {
     fn from(text: &str) -> Self {
-        Self::Text(text.to_owned())
+        Self::Text(text.into())
     }
 }
 
 impl From<String> for Value {
     fn from(text: String) -> Self {
+        Self::Text(text.into())
+    }
+}
+
+impl From<Arc<str>> for Value {
+    fn from(text: Arc<str>) -> Self {
         Self::Text(text)
+    }
+}
+
+impl From<&Arc<str>> for Value {
+    fn from(text: &Arc<str>) -> Self {
+        Self::Text(text.clone())
     }
 }
 
@@ -472,6 +485,21 @@ mod tests {
         // Another mode can have a text with the same identifier.
         let text = [Field::text("folder", "Folder", Language::Plain)];
         assert_eq!(input.first_missing(&text), Some(&text[0]));
+    }
+
+    #[test]
+    fn two_inputs_share_a_text() {
+        let text: Arc<str> = Arc::from("long");
+        let shared = Input::new("").with("source", text.clone());
+        let Some(Value::Text(value)) = shared.value("source") else {
+            panic!("the value is no text");
+        };
+        assert!(Arc::ptr_eq(value, &text));
+        let borrowed = Input::new("").with("source", &text);
+        assert!(
+            matches!(borrowed.value("source"), Some(Value::Text(value)) if Arc::ptr_eq(value, &text))
+        );
+        assert_eq!(shared, Input::new("").with("source", "long".to_owned()));
     }
 
     #[test]

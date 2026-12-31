@@ -9,6 +9,8 @@ mod signature_tests;
 #[cfg(test)]
 mod tests;
 
+use std::sync::Arc;
+
 use kogu_tool::{
     Choice, Clip, Control, Field, Group, Info, Input, Language, Problem, Recognition, Report, Tool,
     Trigger,
@@ -85,7 +87,7 @@ impl Tool for OpenPgp {
         recognize::recognize(clip)
     }
 
-    fn receive(&self, text: &str) -> Option<Input> {
+    fn receive(&self, text: &Arc<str>) -> Option<Input> {
         recognize::describe(text).map(|_| Input::new(READ).with("source", text))
     }
 

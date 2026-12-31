@@ -591,7 +591,7 @@ fn import(command: &str) -> Input {
     let found = Http.recognize(Clip::Text(command));
     let found = found.unwrap_or_else(|| panic!("{command}"));
     assert_eq!(found.confidence, Confidence::Certain);
-    assert_eq!(Http.receive(command).as_ref(), Some(&found.input));
+    assert_eq!(Http.receive(&command.into()).as_ref(), Some(&found.input));
     found.input
 }
 

@@ -88,7 +88,10 @@ fn a_generated_command_decompresses_the_answer() {
     );
     let server = Server::new(vec![[head.as_bytes(), &body].concat()]);
     let command = format!("curl --compressed http://{}/", server.address);
-    let mut input = Http.receive(&command).unwrap().with_choice("to", "curl");
+    let mut input = Http
+        .receive(&command.as_str().into())
+        .unwrap()
+        .with_choice("to", "curl");
     input.set_mode(CODE);
     let report = testing::run(&Http, input).unwrap();
     assert_eq!(run_curl(report.first_text(), &[]), "hello hello hello");
@@ -125,7 +128,7 @@ fn a_pasted_command_sends_the_same_request() {
         };
         let command = format!("curl {options} 'http://{}/a?b={value}'", server.address);
         run_curl(&command, &[]);
-        let input = Http.receive(&command).unwrap();
+        let input = Http.receive(&command.as_str().into()).unwrap();
         assert_eq!(input.text("unsupported"), "", "{command}");
         testing::run(&Http, input).unwrap();
         let requests = server.requests();

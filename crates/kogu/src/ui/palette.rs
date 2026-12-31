@@ -239,7 +239,7 @@ impl Palette {
     fn change_query(&mut self, query: String, cx: &mut Context<Self>) {
         self.query = query;
         if matches!(self.purpose, Purpose::Find) {
-            let clipping = Clipping::text(&self.query);
+            let clipping = Clipping::text(self.query.as_str());
             self.recognizer
                 .update(cx, |this, cx| this.ask(clipping, cx));
         }

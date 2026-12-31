@@ -8,6 +8,8 @@ mod signature;
 #[cfg(test)]
 mod tests;
 
+use std::sync::Arc;
+
 use kogu_tool::{
     Choice, Clip, Confidence, Control, Field, Group, Info, Input, Language, Problem, Recognition,
     Report, Tool, Trigger,
@@ -177,7 +179,7 @@ impl Tool for Rsa {
         Some(Recognition::new(Confidence::Certain, description, input))
     }
 
-    fn receive(&self, text: &str) -> Option<Input> {
+    fn receive(&self, text: &Arc<str>) -> Option<Input> {
         Some(Input::new(ENCRYPT).with("source", text))
     }
 

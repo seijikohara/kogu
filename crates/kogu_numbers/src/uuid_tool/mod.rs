@@ -7,6 +7,8 @@ mod results;
 mod tests;
 mod ulid;
 
+use std::sync::Arc;
+
 use jiff::Timestamp;
 use kogu_tool::{
     Choice, Clip, Confidence, Control, Field, Group, Info, Input, Language, Problem, Recognition,
@@ -164,7 +166,7 @@ impl Tool for UuidTool {
         Some(Recognition::new(confidence, description, input))
     }
 
-    fn receive(&self, text: &str) -> Option<Input> {
+    fn receive(&self, text: &Arc<str>) -> Option<Input> {
         Some(Input::new(READ).with("source", text))
     }
 

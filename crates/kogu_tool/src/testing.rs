@@ -74,6 +74,7 @@ pub fn complete(tool: &dyn Tool, mut input: Input) -> Input {
 /// - Each mode has fields with different identifiers and with a label.
 /// - Each example runs without a problem if the tool only calculates.
 /// - Odd texts do not stop the app.
+/// - A text from another tool stays shared, because it can have several megabytes.
 /// - The input for an image follows the rules of [`check_recognition`].
 ///
 /// # Panics
@@ -96,7 +97,7 @@ pub fn check(tools: &[Box<dyn Tool>]) {
         }
         for text in ODD_TEXTS {
             let _ = tool.recognize(Clip::Text(text));
-            let _ = tool.receive(text);
+            check_received(tool.as_ref(), &Arc::from(*text));
         }
         let _ = tool.recognize(Clip::Paths(&[PathBuf::from("/missing/file.txt")]));
         let _ = tool.recognize(Clip::Picture(&Arc::from(*b"no picture")));
@@ -129,6 +130,23 @@ pub fn check_recognition(tool: &dyn Tool, recognition: &Recognition) {
             "{name}: {} takes no image",
             field.id
         );
+    }
+}
+
+/// Tests that a tool copies no text. A tool can change the text or refuse it.
+fn check_received(tool: &dyn Tool, text: &Arc<str>) {
+    let Some(input) = tool.receive(text) else {
+        return;
+    };
+    for field in tool.fields(&input) {
+        if let Some(Value::Text(value)) = input.value(field.id) {
+            assert!(
+                value != text || Arc::ptr_eq(value, text),
+                "{}: {} has a copy of the text",
+                tool.info().name,
+                field.id
+            );
+        }
     }
 }
 
@@ -318,13 +336,45 @@ mod tests {
         check(&[Box::new(Pictures { source })]);
     }
 
+    /// A tool that copies a received text.
+    struct Copies(Letters);
+
+    impl Tool for Copies {
+        fn info(&self) -> &'static Info {
+            self.0.info()
+        }
+
+        fn fields(&self, input: &Input) -> Vec<Field> {
+            self.0.fields(input)
+        }
+
+        fn run(&self, input: &Input, control: &Control) -> Result<Report, Problem> {
+            self.0.run(input, control)
+        }
+
+        fn receive(&self, text: &Arc<str>) -> Option<Input> {
+            Some(Input::new("").with("source", &**text))
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "source has a copy of the text")]
+    fn a_copy_of_a_received_text_fails() {
+        check(&[Box::new(Copies(Letters { info: &LETTERS }))]);
+    }
+
     #[test]
     fn a_tool_runs_with_its_defaults() {
         let tool = Letters { info: &LETTERS };
         let report = run(&tool, Input::new("").with("source", "abc")).unwrap();
         assert_eq!(report.first_text(), "ABC");
-        let received = tool.receive("abc").unwrap();
-        assert_eq!(received.text("source"), "abc");
+        let text = Arc::from("abc");
+        let received = tool.receive(&text).unwrap();
+        let value = received.value("source");
+        assert!(
+            matches!(value, Some(Value::Text(value)) if Arc::ptr_eq(value, &text)),
+            "the tool copies the text"
+        );
         check(&[Box::new(tool)]);
     }
 
