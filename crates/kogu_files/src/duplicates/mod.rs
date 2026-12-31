@@ -116,7 +116,7 @@ impl Tool for Duplicates {
             control,
         )?;
         let mut report = report(groups, input.choice("keeps"), &TimeZone::system());
-        skipped.report(&mut report, "Kogu did not compare their content.");
+        skipped.report(&mut report, "Kogu did not compare them.");
         Ok(report)
     }
 

@@ -224,7 +224,7 @@ impl Entry {
         } else if metadata.is_dir() {
             "Folder".to_owned()
         } else if disk::is_cloud_only(&metadata) {
-            format!("File in iCloud, {}", format::bytes(metadata.len()))
+            format!("File not on this Mac, {}", format::bytes(metadata.len()))
         } else if metadata.is_file() {
             format!("File, {}", format::bytes(metadata.len()))
         } else {

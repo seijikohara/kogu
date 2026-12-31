@@ -87,7 +87,7 @@ fn report(root: &Path, measured: &Measured, shows_hidden: bool) -> Report {
     let mut report = Report::new().facts("Total", facts);
     measured
         .skipped
-        .report(&mut report, "Their content uses no space on the disk.");
+        .report(&mut report, "They use no space on the disk.");
     let context = Context {
         measured,
         shows_hidden,

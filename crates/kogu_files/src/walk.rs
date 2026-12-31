@@ -1,7 +1,7 @@
 //! Visits the files and the folders below a folder.
 //!
 //! The walk follows no symbolic link, and it stays on the volume of the first folder. It
-//! does not open a folder that is only in iCloud, because macOS would download its list.
+//! does not open a folder whose list is not on this Mac, because macOS would download it.
 
 use std::{
     fs::{self, Metadata},
@@ -46,7 +46,7 @@ pub struct Skipped {
     pub first_unreadable: Option<PathBuf>,
     /// The folders of other volumes.
     pub volumes: usize,
-    /// The files and the folders that are only in iCloud.
+    /// The files and the folders whose contents are not on this Mac.
     pub cloud: usize,
 }
 
@@ -59,7 +59,7 @@ impl Skipped {
     }
 
     /// Adds a sentence for each reason. The parameter tells what the tool did with a
-    /// file in iCloud.
+    /// file without its content.
     pub fn report(&self, report: &mut Report, cloud: &str) {
         let mut add = |text: String| {
             *report = std::mem::take(report).note(Tone::Caution, text);
@@ -80,8 +80,9 @@ impl Skipped {
         }
         if self.cloud > 0 {
             let items = format::count(self.cloud, "item");
-            let verb = if self.cloud == 1 { "is" } else { "are" };
-            add(format!("{items} {verb} only in iCloud. {cloud}"));
+            add(format!(
+                "The contents of {items} are not on this Mac. {cloud}"
+            ));
         }
     }
 }
@@ -94,8 +95,8 @@ impl Skipped {
 ///
 /// # Errors
 ///
-/// Returns a problem if the folder is not readable, if it is only in iCloud, or if the user
-/// cancels the tool.
+/// Returns a problem if the folder is not readable, if its list is not on this Mac, or if
+/// the user cancels the tool.
 pub fn walk<T: Copy>(
     root: &Path,
     value: T,
@@ -119,7 +120,7 @@ fn walk_with<T: Copy>(
     let unreadable = |error| Problem::unreadable(root, &error);
     let metadata = fs::symlink_metadata(root).map_err(unreadable)?;
     if is_cloud_only(&metadata) {
-        return Err(disk::folder_only_in_cloud(root));
+        return Err(disk::folder_without_content(root));
     }
     let device = disk::device(&metadata);
     // A missing permission for the first folder is a problem, and not a small omission.
@@ -224,7 +225,7 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_that_is_only_in_icloud_stays_closed() {
+    fn a_folder_without_its_content_stays_closed() {
         let folder = tempfile::tempdir().unwrap();
         let cloud = folder.path().join("cloud");
         fs::create_dir(&cloud).unwrap();
@@ -235,6 +236,11 @@ mod tests {
         let (paths, skipped) = paths(folder.path(), is_cloud_only);
         assert_eq!(paths, ["0 cloud"]);
         assert_eq!(skipped.cloud, 1);
+        let mut report = Report::new();
+        skipped.report(&mut report, "Kogu left them out.");
+        let text = format!("{report:?}");
+        let expected = "The contents of 1 item are not on this Mac. Kogu left them out.";
+        assert!(text.contains(expected), "{text}");
         // The user can also choose such a folder.
         let mut visit = |_: &Entry, (): ()| panic!("The walk reads the folder");
         let control = Control::default();
@@ -247,7 +253,8 @@ mod tests {
             &mut visit,
             is_cloud_only,
         );
-        assert_eq!(result.unwrap_err().message, "cloud is only in iCloud.");
+        let expected = "The contents of cloud are not on this Mac.";
+        assert_eq!(result.unwrap_err().message, expected);
     }
 
     #[test]

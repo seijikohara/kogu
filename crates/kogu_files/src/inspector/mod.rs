@@ -79,7 +79,7 @@ impl Tool for FileInspector {
         let (target, metadata) = disk::file(path).ok()?;
         let size = format::bytes(metadata.len());
         let name = if disk::is_cloud_only(&metadata) {
-            "File in iCloud"
+            "File not on this Mac"
         } else {
             let (_, head) = head(&target, RECOGNIZED_HEAD).ok()?;
             kind::of(&head).map_or("File", |kind| kind.name)
@@ -109,8 +109,8 @@ fn inspect(path: &Path, zone: &TimeZone, control: &Control) -> Result<Report, Pr
     if disk::is_cloud_only(&metadata) {
         report = report.note(
             Tone::Caution,
-            "The content is only in iCloud, so Kogu did not read it. Download the file in the \
-             Finder first.",
+            "The contents of the file are not on this Mac, so Kogu did not read them. Download \
+             the file in the Finder first.",
         );
     } else {
         let (file, head) = head(&target, HEAD)?;

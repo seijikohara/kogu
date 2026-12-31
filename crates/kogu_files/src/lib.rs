@@ -13,6 +13,8 @@ mod path;
 pub mod removal;
 mod walk;
 
+pub use disk::is_cloud_only;
+
 use kogu_tool::Tool;
 
 /// Returns the tools of the crate in the order of the sidebar.

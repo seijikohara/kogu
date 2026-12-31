@@ -92,7 +92,7 @@ impl Document {
     /// # Errors
     ///
     /// Returns a problem if the path is not a readable file, if the file is too large,
-    /// or if the file is only in iCloud.
+    /// or if its content is not on this Mac.
     pub fn open(path: &Path) -> Result<Self, Problem> {
         Self::open_with(path, &std::env::temp_dir())
     }

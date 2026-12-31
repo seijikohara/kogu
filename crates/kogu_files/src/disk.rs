@@ -24,7 +24,8 @@ const HIDDEN: u32 = 0x8000;
 /// The unit of `st_blocks`, in bytes.
 const BLOCK: u64 = 512;
 
-/// Returns whether the content of a file or of a folder is only in iCloud.
+/// Returns whether the content of a file or of a folder is not on this Mac. iCloud or another
+/// service has the content.
 pub fn is_cloud_only(metadata: &Metadata) -> bool {
     has_cloud_flag(metadata.st_flags())
 }
@@ -113,11 +114,14 @@ impl Stamp {
 ///
 /// # Errors
 ///
-/// Returns an error if the path is not a readable file, or if the file is only in iCloud.
+/// Returns an error if the path is not a readable file, or if its content is not on
+/// this Mac.
 pub fn open(path: &Path) -> io::Result<(File, Metadata)> {
     // The access to the content would start a download.
     if is_cloud_only(&fs::symlink_metadata(path)?) {
-        return Err(io::Error::other("The file is only in iCloud"));
+        return Err(io::Error::other(
+            "The contents of the file are not on this Mac",
+        ));
     }
     let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
     let file = OpenOptions::new()
@@ -135,12 +139,12 @@ pub fn open(path: &Path) -> io::Result<(File, Metadata)> {
 ///
 /// # Errors
 ///
-/// Returns a problem if the path is not a readable file, or if the file is only in
-/// iCloud.
+/// Returns a problem if the path is not a readable file, or if its content is not on this
+/// Mac.
 pub fn local_file(path: &Path) -> Result<(PathBuf, Metadata), Problem> {
     let (target, metadata) = file(path)?;
     if is_cloud_only(&metadata) {
-        return Err(only_in_cloud(
+        return Err(without_content(
             path,
             "Download the file in the Finder first.",
         ));
@@ -148,18 +152,18 @@ pub fn local_file(path: &Path) -> Result<(PathBuf, Metadata), Problem> {
     Ok((target, metadata))
 }
 
-fn only_in_cloud(path: &Path, hint: &str) -> Problem {
+fn without_content(path: &Path, hint: &str) -> Problem {
     let name = kogu_tool::format::file_name(path);
-    Problem::new(format!("{name} is only in iCloud.")).hint(hint)
+    Problem::new(format!("The contents of {name} are not on this Mac.")).hint(hint)
 }
 
-/// Returns a problem for a folder whose list of entries is only in iCloud.
-pub fn folder_only_in_cloud(path: &Path) -> Problem {
-    only_in_cloud(path, "Open the folder in the Finder first.")
+/// Returns a problem for a folder whose list of entries is not on this Mac.
+pub fn folder_without_content(path: &Path) -> Problem {
+    without_content(path, "Open the folder in the Finder first.")
 }
 
 /// Returns the path without symbolic links, and the information about its file. The
-/// content can be only in iCloud.
+/// content can be missing on this Mac.
 ///
 /// # Errors
 ///
@@ -184,8 +188,8 @@ pub fn file(path: &Path) -> Result<(PathBuf, Metadata), Problem> {
 ///
 /// # Errors
 ///
-/// Returns a problem if the path is not a folder, or if its list of entries is only in
-/// iCloud.
+/// Returns a problem if the path is not a folder, or if its list of entries is not on
+/// this Mac.
 pub fn folder(path: &Path) -> Result<PathBuf, Problem> {
     let unreadable = |error| Problem::unreadable(path, &error);
     let target = fs::canonicalize(path).map_err(unreadable)?;
@@ -195,7 +199,7 @@ pub fn folder(path: &Path) -> Result<PathBuf, Problem> {
         return Err(Problem::new(format!("{name} is not a folder.")).hint("Choose a folder."));
     }
     if is_cloud_only(&metadata) {
-        return Err(folder_only_in_cloud(path));
+        return Err(folder_without_content(path));
     }
     Ok(target)
 }
@@ -219,10 +223,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_flag_of_a_file_in_icloud_is_dataless() {
+    fn the_flag_of_a_file_without_its_content_is_dataless() {
         // `SF_DATALESS` in the header `sys/stat.h` of the macOS SDK.
         assert!(has_cloud_flag(0x4000_0020));
         assert!(!has_cloud_flag(0x0000_8020));
+    }
+
+    #[test]
+    fn a_problem_names_no_service() {
+        let problem = folder_without_content(Path::new("/a/Photos"));
+        assert_eq!(
+            problem.message,
+            "The contents of Photos are not on this Mac."
+        );
+        assert_eq!(problem.hint, "Open the folder in the Finder first.");
     }
 
     #[test]
