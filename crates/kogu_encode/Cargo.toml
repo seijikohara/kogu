@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 brotli = "9.1.6"
+chardetng = "1.0.0"
 data-encoding = "2.12.0"
 encoding_rs.workspace = true
 entities = "1.0.1"

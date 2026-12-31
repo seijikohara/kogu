@@ -7,6 +7,7 @@ mod escape;
 mod kind;
 mod outcome;
 mod percent;
+mod text_encoding;
 mod url_tool;
 
 use kogu_tool::Tool;
@@ -18,6 +19,7 @@ pub fn tools() -> Vec<Box<dyn Tool>> {
         Box::new(url_tool::Url),
         Box::new(escape::Escape),
         Box::new(compress::Compress),
+        Box::new(text_encoding::TextEncoding),
     ]
 }
 
