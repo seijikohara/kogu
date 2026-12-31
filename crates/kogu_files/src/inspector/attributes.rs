@@ -85,7 +85,7 @@ impl Attributes {
     /// Returns the addresses of a downloaded file. The first one is the file, and the
     /// second one is the page with the link.
     pub fn origin(&self) -> Vec<String> {
-        let list = self.value(ORIGIN).and_then(|value| texts(value));
+        let list = self.value(ORIGIN).and_then(texts);
         let list = list.unwrap_or_default().into_iter();
         list.filter(|address| !address.is_empty()).collect()
     }

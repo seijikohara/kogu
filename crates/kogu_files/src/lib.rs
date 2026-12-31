@@ -1,5 +1,6 @@
 //! The tools for files, folders, and disks.
 
+mod archive;
 mod disk;
 mod duplicates;
 mod folder_sizes;
@@ -16,6 +17,7 @@ pub fn tools() -> Vec<Box<dyn Tool>> {
     vec![
         Box::new(inspector::FileInspector),
         Box::new(hex::HexEditor),
+        Box::new(archive::Archive),
         Box::new(folder_sizes::FolderSizes),
         Box::new(duplicates::Duplicates),
     ]
