@@ -247,3 +247,44 @@ fn an_empty_form_ends_the_first_opening(cx: &mut TestAppContext) {
     desk.finish(&held);
     assert!(!desk.has("hex-editor"));
 }
+
+#[gpui_kit::test]
+fn a_discard_during_a_save_loses_nothing(cx: &mut TestAppContext) {
+    let (mut desk, folder, path) = Desk::hex(cx, b"abc");
+    let other = write(&folder, "other.bin", b"xyz");
+    // The user closes the file, or opens another one.
+    for (next, name) in [(None, "first.bin"), (Some(&other), "second.bin")] {
+        desk.press("cmd-up");
+        desk.write_text(if next.is_none() { "41" } else { "42" });
+        let bytes = desk.bytes();
+        desk.press("shift-cmd-s");
+        match next {
+            Some(next) => desk.request(next),
+            None => desk.press("shift-cmd-backspace"),
+        }
+        assert!(desk.has_dialog());
+        // The save starts while the question is open.
+        let held = desk.cx.update(Held::install);
+        let target = path.with_file_name(name);
+        let chosen = target.clone();
+        desk.cx.simulate_new_path_selection(move |_| Some(chosen));
+        desk.wait(DELAY);
+        assert_eq!(held.count(), 1);
+        assert_eq!(desk.notices(), 0);
+        desk.click("perform");
+        assert!(!desk.has_dialog());
+        assert_eq!(desk.notices(), 1, "the user learns why the file stays");
+        assert_eq!(desk.bytes(), bytes);
+        assert_eq!(held.count(), 1, "no other file opens");
+
+        desk.finish(&held);
+        assert_eq!(fs::read(&target).unwrap(), bytes);
+        assert_eq!(desk.bytes(), bytes);
+        assert!(!desk.view(HexView::is_changed));
+        assert_eq!(desk.input().paths("source"), [target]);
+        desk.act(|window, cx| window.clear_notifications(cx));
+        desk.cx.update(|cx| cx.remove_global::<Held>());
+    }
+    let expected = ["data.bin", "first.bin", "other.bin", "second.bin"];
+    assert_eq!(names(&folder), expected);
+}

@@ -88,16 +88,24 @@ impl HexView {
         }
     }
 
+    /// Explains why the bytes cannot change now. `None` means that they can change.
+    pub(super) fn obstacle(&self) -> Option<&'static str> {
+        if self.is_opening() {
+            Some("Kogu opens a file. Select “Stop” to change the present one.")
+        } else if self.is_busy() {
+            Some("Wait until the editor finishes the present work.")
+        } else {
+            None
+        }
+    }
+
     /// Tells the user why the bytes cannot change now, and returns whether they stay.
     pub(super) fn refuses_change(&mut self, cx: &mut Context<Self>) -> bool {
-        let is_busy = self.is_busy();
-        if self.is_opening() {
-            let text = "Kogu opens a file. Select “Stop” to change the present one.";
+        let obstacle = self.obstacle();
+        if let Some(text) = obstacle {
             self.complain(text, cx);
-        } else if is_busy {
-            self.complain("Wait until the editor finishes the present work.", cx);
         }
-        is_busy
+        obstacle.is_some()
     }
 
     /// Runs a function in the background, and then continues with its result. A new job

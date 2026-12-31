@@ -98,7 +98,16 @@ impl HexView {
         Some((file.loss()?, file.name()))
     }
 
+    /// Shows another file, or no file, without a question. A job can start while the user
+    /// reads the question of [`Self::request`]. The present file then stays, because the
+    /// result of a save would disappear with it.
     fn replace(&mut self, path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(reason) = self.obstacle() {
+            let name = self.file.as_ref().map(OpenFile::name).unwrap_or_default();
+            // The end of the job replaces the message in the last line.
+            notices::inform(format!("Kogu did not close {name}"), reason, window, cx);
+            return;
+        }
         if let Some(path) = path {
             self.open(path, window, cx);
         } else {
@@ -319,7 +328,9 @@ impl HexView {
         let view = cx.weak_entity();
         let discard = move |window: &mut Window, cx: &mut App| {
             // The window can be closed.
-            let _ = view.update(cx, |view, cx| view.open(path.clone(), window, cx));
+            let _ = view.update(cx, |view, cx| {
+                view.replace(Some(path.clone()), window, cx);
+            });
         };
         let title = format!("Discard the changes in {name}?");
         dialogs::confirm(title, "Discard", loss, discard, window, cx);
