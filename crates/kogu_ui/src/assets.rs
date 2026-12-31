@@ -84,6 +84,7 @@ icons![
     Image,
     Info,
     KeyRound,
+    KeySquare,
     Keyboard,
     Languages,
     Layers,
