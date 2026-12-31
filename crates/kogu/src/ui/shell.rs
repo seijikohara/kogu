@@ -4,8 +4,8 @@ use std::{collections::BTreeMap, time::Duration};
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
-    StyleRefinement, Styled as _, Subscription, Task, Window,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, StyleRefinement, Styled as _,
+    Subscription, Task, Window,
     base::cached_unless_a11y,
     component::{
         ActiveTheme as _, WindowExt as _,
@@ -54,9 +54,6 @@ const SAVE_CHECK: Duration = Duration::from_millis(50);
 /// The content of the window.
 pub struct Shell {
     focus: FocusHandle,
-    /// Whether the last key pressed a button. If the button disappears, a second press must
-    /// not change the text of a field, or start the tool.
-    pressed_button: bool,
     catalog: Catalog,
     sidebar: Entity<Sidebar>,
     start: Entity<Start>,
@@ -125,7 +122,6 @@ impl Shell {
         start.update(cx, |start, cx| start.focus(window, cx));
         Self {
             focus,
-            pressed_button: false,
             catalog,
             sidebar,
             start,
@@ -213,6 +209,7 @@ impl Shell {
     fn focus_content(&self, window: &mut Window, cx: &mut Context<Self>) {
         // The commands need a focus in the window if the tool has no field for a text.
         self.focus.focus(window, cx);
+        repeats::forget_button(cx);
         if let Some(page) = self.page() {
             page.update(cx, |page, cx| page.focus(window, cx));
         } else {
@@ -224,7 +221,7 @@ impl Shell {
     /// other fields, and a button can disappear after a click.
     fn restore_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         if !window.has_active_dialog(cx) {
-            if self.pressed_button {
+            if repeats::has_pressed_button(cx) {
                 self.focus.focus(window, cx);
             } else {
                 self.focus_content(window, cx);
@@ -526,10 +523,7 @@ impl Render for Shell {
             .size_full()
             .bg(background)
             .text_color(foreground)
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                let is_press = matches!(event.keystroke.key.as_str(), "enter" | "space");
-                this.pressed_button = is_press && !window.has_focused_input(cx);
-            }))
+            .capture_any_mouse_down(|_, _, cx| repeats::forget_press(cx))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.receive(Clipping::Paths(paths.paths().to_vec()), window, cx);
             }));

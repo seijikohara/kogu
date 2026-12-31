@@ -127,6 +127,17 @@ impl<'a> Desk<'a> {
         panic!("Tab does not reach {label}");
     }
 
+    /// Presses Tab until the element with an ID has the focus.
+    fn tab_to_id(&mut self, id: &'static str) {
+        for _ in 0..40 {
+            self.press("tab");
+            if self.start(|window, _| window.find(id).focused()) == Some(true) {
+                return;
+            }
+        }
+        panic!("Tab does not reach {id}");
+    }
+
     fn click(&mut self, id: impl Into<ElementId>) {
         self.act(|window, cx| window.click(id, cx));
     }

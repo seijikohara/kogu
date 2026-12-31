@@ -138,9 +138,7 @@ fn a_held_return_in_the_list_of_the_commands_runs_the_command_only(cx: &mut Test
 fn a_held_key_does_not_press_the_button_that_gets_the_focus(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.open("dice");
-    while desk.start(|window, _| window.find("run").focused()) != Some(true) {
-        desk.press("tab");
-    }
+    desk.tab_to_id("run");
     let before = desk.throws();
     desk.press("cmd-k");
     desk.write("Larger text");
