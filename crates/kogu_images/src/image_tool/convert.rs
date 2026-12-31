@@ -174,7 +174,7 @@ pub fn convert(
         control.check()?;
         let mut image = with_standard_colors(resized);
         if target == Target::Jpeg && has_alpha {
-            image = write::on_white(image);
+            image = picture::on_white(image);
             let text = "A JPEG has no transparency. The background of the new image is white.";
             notes.push((Tone::Caution, text.to_owned()));
         }

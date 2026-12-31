@@ -3,8 +3,8 @@
 use std::io::Cursor;
 
 use image::{
-    ColorType, DynamicImage, ImageDecoder as _, ImageError, ImageFormat, ImageReader, Limits,
-    RgbaImage, metadata::Orientation,
+    ColorType, DynamicImage, ImageDecoder as _, ImageError, ImageFormat, ImageReader, Limits, Rgb,
+    RgbImage, RgbaImage, metadata::Orientation,
 };
 use kogu_macos::ImageFailure;
 use kogu_tool::{Problem, format};
@@ -40,7 +40,6 @@ pub struct Loaded {
     pub profile: Option<Vec<u8>>,
 }
 
-#[cfg(test)]
 impl Loaded {
     /// Returns the image as the user sees it.
     pub fn upright(mut self) -> DynamicImage {
@@ -94,6 +93,14 @@ pub fn format_name(content: &[u8]) -> Option<&'static str> {
     content
         .starts_with(b"\0\0\0\x0cjP  \r\n\x87\n")
         .then_some("JPEG 2000")
+}
+
+/// Reads the width and the height without the pixels. Returns `None` if only macOS knows the
+/// format.
+pub fn size(content: &[u8]) -> Option<(u32, u32)> {
+    let format = known_format(content)?;
+    let reader = ImageReader::with_format(Cursor::new(content), format);
+    reader.into_dimensions().ok()
 }
 
 /// Decodes the first image of a file. `name` is the name of the file for the messages.
@@ -253,6 +260,21 @@ fn damaged(name: &str) -> Problem {
         .hint("Copy or export the image again.")
 }
 
+/// Puts the image on a white background.
+pub fn on_white(image: DynamicImage) -> DynamicImage {
+    let pixels = image.into_rgba8();
+    RgbImage::from_fn(pixels.width(), pixels.height(), |x, y| {
+        let [red, green, blue, alpha] = pixels[(x, y)].0;
+        let mix = |color: u8| {
+            let (color, alpha) = (u32::from(color), u32::from(alpha));
+            let mixed = (color * alpha + 255 * (255 - alpha) + 127) / 255;
+            u8::try_from(mixed).unwrap_or(u8::MAX)
+        };
+        Rgb([red, green, blue].map(mix))
+    })
+    .into()
+}
+
 /// Returns a size such as `1,600 × 900`.
 pub fn dimensions(width: u32, height: u32) -> String {
     let (width, height) = (u64::from(width), u64::from(height));
@@ -262,7 +284,7 @@ pub fn dimensions(width: u32, height: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::{GrayImage, Rgb, RgbImage};
+    use image::GrayImage;
 
     pub const HEIC: &[u8] = include_bytes!("../testdata/camera.heic");
     pub const JPEG: &[u8] = include_bytes!("../testdata/camera.jpg");

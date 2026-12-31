@@ -34,9 +34,9 @@ use crate::picture;
 const FILES_LIMIT: usize = 200;
 /// The longest file that the tool converts without a click, in bytes.
 const LIVE_LIMIT: u64 = 20_000_000;
-/// The longest file for a new AVIF without a click, in bytes. The encoder needs more time
-/// than all others.
-const LIVE_AVIF_LIMIT: u64 = 1_000_000;
+/// The longest file for a new AVIF without a click, in bytes. The encoder needs about a
+/// second for a million pixels, and a photo of that size has some 200 KB.
+const LIVE_AVIF_LIMIT: u64 = 200_000;
 /// The part of a file that contains its format.
 const START_BYTES: u64 = 64;
 /// The largest number for a side. A JPEG allows no more pixels.

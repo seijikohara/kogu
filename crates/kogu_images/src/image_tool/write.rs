@@ -3,7 +3,7 @@
 use std::io::Cursor;
 
 use image::{
-    ColorType, DynamicImage, ExtendedColorType, ImageEncoder, Rgb, RgbImage, RgbaImage,
+    ColorType, DynamicImage, ExtendedColorType, ImageEncoder, RgbaImage,
     codecs::{
         avif::AvifEncoder,
         bmp::BmpEncoder,
@@ -228,21 +228,6 @@ fn icon_images(image: &DynamicImage) -> Result<Vec<DynamicImage>, Failure> {
         Ok(square.into())
     });
     images.collect()
-}
-
-/// Puts the image on a white background.
-pub fn on_white(image: DynamicImage) -> DynamicImage {
-    let pixels = image.into_rgba8();
-    RgbImage::from_fn(pixels.width(), pixels.height(), |x, y| {
-        let [red, green, blue, alpha] = pixels[(x, y)].0;
-        let mix = |color: u8| {
-            let (color, alpha) = (u32::from(color), u32::from(alpha));
-            let mixed = (color * alpha + 255 * (255 - alpha) + 127) / 255;
-            u8::try_from(mixed).unwrap_or(u8::MAX)
-        };
-        Rgb([red, green, blue].map(mix))
-    })
-    .into()
 }
 
 /// Removes alpha values without an effect. They make a file larger.
