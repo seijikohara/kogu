@@ -10,6 +10,7 @@ use crate::{
     choice::{ListControl, SegmentControl, has_segments, position},
     line::LineControl,
     number::NumberControl,
+    pairs::PairsControl,
     paths::PathsControl,
     text::TextControl,
 };
@@ -27,8 +28,7 @@ pub(crate) enum Control {
     Switch(FocusHandle),
     Number(NumberControl),
     Paths(PathsControl),
-    /// The value alone describes the field.
-    Stateless,
+    Pairs(PairsControl),
 }
 
 impl Control {
@@ -70,7 +70,7 @@ impl Control {
                     .update(cx, |state, cx| state.focus(window, cx));
             }
             Self::Paths(control) => control.focus(window, cx),
-            Self::Stateless => {}
+            Self::Pairs(control) => control.focus(window, cx),
         }
     }
 }
@@ -99,7 +99,9 @@ impl Form {
                 minimum, maximum, ..
             } => Control::Number(self.create_number(field, (minimum, maximum), window, cx)),
             Kind::Paths { .. } => Control::Paths(PathsControl::new(cx)),
-            _ => Control::Stateless,
+            Kind::Pairs { names, values } => {
+                Control::Pairs(self.create_pairs(field.id, [names, values], window, cx))
+            }
         }
     }
 
@@ -118,10 +120,12 @@ impl Form {
             Control::Line(control) => self.renew_line(control, shown, field, before, window, cx),
             Control::List(control) => control.set(self.input.choice(field.id), window, cx),
             Control::Number(control) => self.renew_number(control, field, before, window, cx),
-            Control::Segments { .. }
-            | Control::Switch(_)
-            | Control::Paths(_)
-            | Control::Stateless => {}
+            Control::Pairs(control) => {
+                if let Kind::Pairs { names, values } = field.kind {
+                    self.renew_pairs(control, field, [names, values], before, window, cx);
+                }
+            }
+            Control::Segments { .. } | Control::Switch(_) | Control::Paths(_) => {}
         }
     }
 }

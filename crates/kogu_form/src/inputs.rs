@@ -120,6 +120,7 @@ impl Form {
             (Control::Paths(control), Kind::Paths { wants }) => {
                 Some(self.render_paths(field, *wants, control, cx))
             }
+            (Control::Pairs(control), _) => Some(self.render_pairs(field, control, cx)),
             _ => None,
         }
     }

@@ -29,7 +29,7 @@ fn dropped_files_get_into_the_list(cx: &mut TestAppContext) {
     let (folder, [a, b, c]) = disk();
     let mut desk = Desk::new(files, cx);
     desk.drop_on("files-field", &[a.clone(), folder.path().to_owned()]);
-    assert_eq!(desk.input().paths("files"), [a.clone()]);
+    assert_eq!(desk.input().paths("files"), std::slice::from_ref(&a));
     assert_eq!(
         desk.notices(),
         1,
@@ -50,7 +50,7 @@ fn a_dropped_folder_replaces_the_earlier_one(cx: &mut TestAppContext) {
     let mut desk = Desk::new(folder, cx);
     desk.drop_on("folder-field", std::slice::from_ref(&first));
     desk.drop_on("folder-field", std::slice::from_ref(&second));
-    assert_eq!(desk.input().paths("folder"), [second.clone()]);
+    assert_eq!(desk.input().paths("folder"), std::slice::from_ref(&second));
 
     desk.drop_on("folder-field", &[file]);
     assert_eq!(desk.notices(), 1);
