@@ -274,6 +274,7 @@ impl Render for SessionView {
                     }
                 });
             })
+            .child(div().track_focus(&self.marker))
             .child(self.render_fields(cx))
             .child(self.render_state(cx))
             .children(problem)

@@ -234,6 +234,38 @@ fn the_user_sends_texts(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_message_field_gets_the_focus_after_a_start_with_the_keyboard(cx: &mut TestAppContext) {
+    let (mut desk, _remote) = Desk::chat(cx);
+    desk.fill("url", "chat://example.com");
+    desk.tab_to("Connect");
+    desk.press("enter");
+    assert_eq!(desk.phase(), Phase::Active);
+    desk.type_text("hello");
+    assert_eq!(desk.draft(), "hello");
+}
+
+#[gpui_kit::test]
+fn a_late_start_leaves_the_focus_in_a_dialog_and_in_another_tool(cx: &mut TestAppContext) {
+    for is_dialog in [true, false] {
+        let (mut desk, _remote) = Desk::chat(cx);
+        let held = desk.cx.update(Held::install);
+        desk.fill("url", "chat://example.com");
+        desk.press("cmd-enter");
+        if is_dialog {
+            desk.act(|window, cx| window.dispatch_action(Box::new(kogu::actions::About), cx));
+        } else {
+            // The tool has no field for a text.
+            desk.open("copies");
+        }
+        let before = desk.start(|window, cx| window.focused(cx));
+        assert!(held.run_next());
+        desk.wait(DELAY);
+        assert_eq!(desk.start(|window, cx| window.focused(cx)), before);
+        desk.cx.update(|cx| cx.remove_global::<Held>());
+    }
+}
+
+#[gpui_kit::test]
 fn an_event_after_the_end_disappears(cx: &mut TestAppContext) {
     let (mut desk, remote) = Desk::connected(cx);
     desk.click("stop-session");
