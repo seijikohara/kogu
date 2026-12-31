@@ -1,0 +1,28 @@
+[package]
+name = "kogu_data"
+description = "The tools of Kogu for structured data"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+granit-parser = "3.1"
+jaq-core = "3.2"
+jaq-json = { version = "2.0", default-features = false, features = ["std"] }
+jaq-std = "3.0"
+jsonschema = { version = "0.68", default-features = false }
+kogu_tool.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+serde_json_path = "0.7"
+toml_edit = "0.25"
+unicode-ident = "1.0"
+
+[dev-dependencies]
+kogu_tool = { workspace = true, features = ["testing"] }
+tempfile.workspace = true

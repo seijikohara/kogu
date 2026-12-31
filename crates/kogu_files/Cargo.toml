@@ -1,0 +1,53 @@
+[package]
+name = "kogu_files"
+description = "The tools of Kogu for files, folders, and disks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The portable code needs no C compiler.
+blake3 = { version = "1.8.9", default-features = false, features = ["pure", "std"] }
+bzip2 = "0.6.1"
+chardetng = "1.0.0"
+encoding_rs.workspace = true
+flate2 = "1.2.0"
+globset = { version = "0.4.22", default-features = false }
+imagesize = "0.15.0"
+jiff.workspace = true
+kogu_macos.workspace = true
+kogu_tool.workspace = true
+lzma-rust2 = { version = "0.27.0", default-features = false, features = [
+    "optimization",
+    "std",
+    "xz",
+] }
+memchr = "2.8.4"
+notify = "9.0.1"
+objc2.workspace = true
+objc2-foundation.workspace = true
+plist = { version = "1.11.1", default-features = false }
+rustix = { version = "1.1.7", features = ["fs"] }
+ruzstd = "0.9.1"
+# The tool reads only the list of an archive. The feature lets the crate report encrypted
+# names.
+sevenz-rust2 = { version = "0.30.0", default-features = false, features = ["aes256"] }
+tar = { version = "0.4.47", default-features = false }
+tempfile.workspace = true
+uzers = { version = "0.12.2", default-features = false }
+xattr = "1.7.0"
+# The tool decompresses only the targets of symbolic links.
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
+
+[dev-dependencies]
+kogu_tool = { workspace = true, features = ["testing"] }
+sevenz-rust2 = { version = "0.30.0", default-features = false, features = [
+    "aes256",
+    "compress",
+] }

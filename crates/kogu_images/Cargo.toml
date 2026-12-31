@@ -1,0 +1,49 @@
+[package]
+name = "kogu_images"
+description = "The tools of Kogu for images and codes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+encoding_rs.workspace = true
+# The function `resize` of the crate `image` gives transparent edges a wrong color.
+fast_image_resize = { version = "6.2.0", features = ["image"] }
+# The crate `image` does not read the number of repetitions, and its animations keep the
+# transparent pixels of the previous frame.
+gif = "0.14.2"
+# The encoder of AVIF uses no assembler, so the build needs no other compiler.
+image = { workspace = true, features = [
+    "avif",
+    "bmp",
+    "gif",
+    "ico",
+    "jpeg",
+    "rayon",
+    "tiff",
+    "webp",
+] }
+kamadak-exif = "0.6.2"
+kogu_macos.workspace = true
+kogu_tool.workspace = true
+memchr = "2.8.4"
+moxcms = "0.9.3"
+# The crate `image` writes only WebP files without loss.
+oxideav-webp = { version = "0.4.2", default-features = false }
+# The crate `image` writes no palette, so an image with few colors would become larger.
+png = "0.18.1"
+qrcode = { version = "0.15.0", default-features = false }
+rqrr = { version = "0.11.0", default-features = false }
+unicode-normalization = "0.1.26"
+# The images in an archive are already compressed.
+zip = { version = "9.10.1", default-features = false }
+
+[dev-dependencies]
+kogu_tool = { workspace = true, features = ["testing"] }
+tempfile.workspace = true

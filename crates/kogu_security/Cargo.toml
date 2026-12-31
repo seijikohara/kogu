@@ -1,0 +1,43 @@
+[package]
+name = "kogu_security"
+description = "The tools of Kogu for tokens, certificates, checksums, and passwords"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
+bcrypt = { version = "0.19.3", default-features = false, features = ["alloc"] }
+# The feature `pure` excludes the C code of the crate.
+blake3 = { version = "1.8.9", default-features = false, features = ["pure", "std"] }
+crc32fast = "1.5.6"
+data-encoding = "2.12.0"
+ed25519-dalek = { version = "3.0.0", features = ["pem", "pkcs8"] }
+getrandom = "0.4.4"
+hmac = "0.13.0"
+jiff.workspace = true
+kogu_tool.workspace = true
+md-5 = "0.11.0"
+p256 = { version = "0.14.0", features = ["ecdsa", "pem", "pkcs8"] }
+p384 = { version = "0.14.0", features = ["ecdsa", "pem", "pkcs8"] }
+p521 = { version = "0.14.1", features = ["ecdsa", "pem", "pkcs8"] }
+rsa = { version = "0.10.0", features = ["pkcs1v15"] }
+scrypt = "0.12.0"
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+sha3 = "0.12.0"
+unicode-normalization = "0.1.26"
+x509-parser = "0.18.1"
+zxcvbn = "3.1.2"
+
+[dev-dependencies]
+kogu_tool = { workspace = true, features = ["testing"] }
+tempfile.workspace = true

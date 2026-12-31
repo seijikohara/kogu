@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Two folding rulers form the brackets of source code. -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="#23282C"/>
+  <g transform="translate(252 512) rotate(55)">
+    <rect x="-52" y="-52" width="382" height="104" rx="52" fill="#D49B00"/>
+    <path d="M50 52V12M82 52V26M114 52V26M146 52V12M178 52V26M210 52V26M242 52V12" stroke="#33290A" stroke-width="11"/>
+  </g>
+  <g transform="translate(252 512) rotate(-55)">
+    <rect x="-52" y="-52" width="382" height="104" rx="52" fill="#FFC91A"/>
+    <path d="M50 -52V-12M82 -52V-26M114 -52V-26M146 -52V-12M178 -52V-26M210 -52V-26M242 -52V-12" stroke="#33290A" stroke-width="11"/>
+  </g>
+  <circle cx="252" cy="512" r="25" fill="#23282C"/>
+  <circle cx="252" cy="512" r="12" fill="#FFF3C4"/>
+  <g transform="translate(772 512) rotate(125)">
+    <rect x="-52" y="-52" width="382" height="104" rx="52" fill="#D49B00"/>
+    <path d="M50 -52V-12M82 -52V-26M114 -52V-26M146 -52V-12M178 -52V-26M210 -52V-26M242 -52V-12" stroke="#33290A" stroke-width="11"/>
+  </g>
+  <g transform="translate(772 512) rotate(235)">
+    <rect x="-52" y="-52" width="382" height="104" rx="52" fill="#FFC91A"/>
+    <path d="M50 52V12M82 52V26M114 52V26M146 52V12M178 52V26M210 52V26M242 52V12" stroke="#33290A" stroke-width="11"/>
+  </g>
+  <circle cx="772" cy="512" r="25" fill="#23282C"/>
+  <circle cx="772" cy="512" r="12" fill="#FFF3C4"/>
+  <circle cx="512" cy="512" r="40" fill="#F4F5F6"/>
+</svg>

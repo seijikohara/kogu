@@ -1,0 +1,14 @@
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  // Shared policy: https://github.com/seijikohara/renovate-config
+  extends: ["github>seijikohara/renovate-config:default.json5"],
+  packageRules: [
+    {
+      // The objc2 framework crates share the types of objc2, block2, and dispatch2.
+      description: "Update the Objective-C bindings in one PR",
+      groupName: "objc2",
+      matchManagers: ["cargo"],
+      matchPackageNames: ["objc2", "objc2-*", "block2", "dispatch2"],
+    },
+  ],
+}

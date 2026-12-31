@@ -1,0 +1,4 @@
+# Keys for the tests and the examples of Kogu. Do not use the keys for another purpose.
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGlwDqgITe8BWAWtf5S53JYqAjL0iT5+IU9z7mqAWtHr alice@example.com
+restrict,command="/usr/bin/uptime" ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBM1ixgJ2t7f4+kg8iWQPJQta1mgtSnzjL+lANCy7M6a5p4kCSg+8Uu6bee6Cr4Mt0MBnIxbKKu0pcrXXP/UjiPc= backup@example.com
+ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAAgQCnMOPqLe8eTLPDfVRj2uP6eEmZeLXLxG4VMupTFCe2Vy6rYAYBB6pYGyG5YC8sFsmAwbdmQjQt73o0Fh4OxaHxcoqKqQuWE+nevj0GlwujVKXFE+aYUdiGIWZZIyR959+jCM8TboLxfiDrLcu8om/LHEceH+uCsI10QoOGyAs8aQ== old@example.com

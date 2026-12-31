@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+#
+# Builds target/bundle/Kogu.app.
+#
+# Environment variables:
+#   KOGU_VERSION     The version, such as "2026.12.28-1". The text before the
+#                      hyphen becomes CFBundleShortVersionString. Default: the
+#                      version in Cargo.toml.
+#   KOGU_BUILD       The build in the dialog About Kogu. Default: none.
+#   BUILD_NUMBER       The value of CFBundleVersion. Default: 1.
+#   CODESIGN_IDENTITY  The signing identity. Default: "-", an ad hoc signature.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+readonly app="target/bundle/Kogu.app"
+readonly contents="$app/Contents"
+readonly iconset="target/bundle/AppIcon.iconset"
+readonly plist="$contents/Info.plist"
+
+# The compiler and Info.plist must agree on the oldest supported system.
+MACOSX_DEPLOYMENT_TARGET="$(plutil -extract LSMinimumSystemVersion raw resources/Info.plist)"
+export MACOSX_DEPLOYMENT_TARGET
+
+cargo build --release --locked --package kogu
+
+rm -rf "$app" "$iconset"
+mkdir -p "$contents/MacOS" "$contents/Resources" "$iconset"
+cp target/release/kogu "$contents/MacOS/kogu"
+
+for size in 16 32 128 256 512; do
+    for scale in 1 2; do
+        pixels=$((size * scale))
+        suffix=""
+        if ((scale == 2)); then suffix="@2x"; fi
+        sips --setProperty format png --resampleHeightWidth "$pixels" "$pixels" \
+            resources/AppIcon.svg --out "$iconset/icon_${size}x${size}${suffix}.png" >/dev/null
+    done
+done
+iconutil --convert icns --output "$contents/Resources/AppIcon.icns" "$iconset"
+
+cp LICENSE "$contents/Resources/LICENSE.txt"
+script/third-party-licenses >"$contents/Resources/ThirdPartyLicenses.txt"
+
+version="${KOGU_VERSION:-$(cargo metadata --format-version 1 --no-deps --locked |
+    plutil -extract packages.0.version raw -)}"
+cp resources/Info.plist "$plist"
+plutil -replace CFBundleShortVersionString -string "${version%%-*}" "$plist"
+plutil -replace CFBundleVersion -string "${BUILD_NUMBER:-1}" "$plist"
+
+codesign --force --sign "${CODESIGN_IDENTITY:--}" "$app"
+codesign --verify --strict "$app"
+
+echo "Built $app"
