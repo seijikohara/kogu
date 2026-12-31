@@ -5,7 +5,7 @@ pub mod dialogs;
 pub mod hex;
 pub mod page;
 pub mod palette;
-pub(crate) mod repeats;
+pub mod repeats;
 pub mod session;
 pub mod shell;
 pub mod sidebar;

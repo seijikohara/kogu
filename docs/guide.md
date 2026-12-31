@@ -77,7 +77,7 @@ Press <kbd>⌥⌘E</kbd> to fill the fields with an example. A tool or a mode th
 | Long work, or use of the network | The tool runs after a click on its button, such as **Send**. |
 | Connection or watch | The tool runs from **Connect** or **Start** until **Disconnect** or **Stop**. |
 
-- **Keys:** <kbd>⌘⏎</kbd> runs a tool, and <kbd>⌘.</kbd> stops a tool.
+- **Keys:** <kbd>⌘⏎</kbd> runs a tool, and <kbd>⌘.</kbd> stops a tool. A tool runs only once while you hold the keys.
 - **Changed fields:** If you change a field after a click, the result becomes faint. A message tells you that the result belongs to earlier values, and its button runs the tool again.
 - **Files as input:** Drop a file on a field, or select **Open…**. A field that shows the text of the file accepts files up to 10 MB, and colors the text up to 1 MB.
 

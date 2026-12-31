@@ -45,7 +45,7 @@ The workspace separates the tools from the window:
 | `kogu_reference` | Subnet, IP Address, MAC Address, HTTP Status, and MIME Type | No network access |
 | `kogu_files` | The tools for files, folders, and disks | No dependency on GPUI |
 | `kogu_images` | Image and QR Code | No dependency on GPUI |
-| `kogu_macos` | The clipboard for secrets, the Trash, the user defaults, the services, and the image formats of macOS | All `unsafe` code of the app |
+| `kogu_macos` | The clipboard for secrets, the Trash, the user defaults, the services, the pressed key, and the image formats of macOS | All `unsafe` code of the app |
 | `kogu_ui` | The colors, the icons, and the shared elements of the window | No code for one tool |
 | `kogu_form` | Draws the fields of a tool | No code for one tool |
 | `kogu_report` | Draws the result of a tool, and copies and saves results | No code for one tool |
@@ -83,7 +83,7 @@ flowchart TD
 | `crates/kogu/src/actions.rs` | The commands, the keys, and the menus |
 | `crates/kogu/src/ui/commands.rs` | The names of the commands in the search and in the list of the keys |
 | `crates/kogu/src/ui` | Draws the window |
-| `crates/kogu/src/ui/repeats.rs` | Ignores the repeats of a held key that moved the focus |
+| `crates/kogu/src/ui/repeats.rs` | Decides which repeats of a held key have an effect |
 | `crates/kogu/tests/window` | Operates the window like a user, with invented tools and with all tools of the app |
 | `crates/kogu_files/src/removal.rs` | Moves files to the Trash after a second check |
 | `crates/kogu_ui/src/assets.rs` | The icons of the app |

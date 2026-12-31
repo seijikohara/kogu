@@ -245,6 +245,21 @@ fn the_message_field_gets_the_focus_after_a_start_with_the_keyboard(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn a_held_run_key_starts_the_tool_and_sends_no_earlier_draft(cx: &mut TestAppContext) {
+    let (mut desk, remote) = Desk::connected(cx);
+    desk.type_text("draft");
+    desk.press("cmd-.");
+    desk.press_down("cmd-enter", false);
+    desk.repeat("cmd-enter");
+    assert_eq!(desk.phase(), Phase::Active);
+    assert_eq!(desk.draft(), "draft");
+    assert!(remote.sent().is_empty());
+    desk.press_down("cmd-enter", false);
+    desk.repeat("cmd-enter");
+    assert_eq!(remote.sent(), ["draft"]);
+}
+
+#[gpui_kit::test]
 fn a_late_start_leaves_the_focus_in_a_dialog_and_in_another_tool(cx: &mut TestAppContext) {
     for is_dialog in [true, false] {
         let (mut desk, _remote) = Desk::chat(cx);

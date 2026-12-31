@@ -213,7 +213,6 @@ impl Shell {
     fn focus_content(&self, window: &mut Window, cx: &mut Context<Self>) {
         // The commands need a focus in the window if the tool has no field for a text.
         self.focus.focus(window, cx);
-        repeats::move_focus(cx);
         if let Some(page) = self.page() {
             page.update(cx, |page, cx| page.focus(window, cx));
         } else {
@@ -486,7 +485,9 @@ impl Shell {
             (page.clone(), page.clone(), page.clone(), page.clone());
         element
             .on_action(move |_: &RunTool, window, cx| {
-                run.update(cx, |page, cx| page.run(window, cx));
+                if !repeats::is_repeat(cx) {
+                    run.update(cx, |page, cx| page.run(window, cx));
+                }
             })
             .on_action(move |_: &StopTool, window, cx| {
                 stop.update(cx, |page, cx| page.stop(window, cx));
@@ -517,7 +518,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (background, foreground, accent) = (theme.background, theme.foreground, theme.primary);
-        let content = repeats::watch(v_flex())
+        let content = v_flex()
             .id("window")
             .group(DROP_GROUP)
             .key_context(WINDOW_CONTEXT)
