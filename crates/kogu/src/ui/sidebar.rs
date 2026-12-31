@@ -1,23 +1,31 @@
 //! The list with the favorites and all tools.
 
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, HashSet},
-    ops::Range,
+    rc::Rc,
     sync::Arc,
 };
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, EventEmitter, FocusHandle, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Role, ScrollStrategy, StatefulInteractiveElement as _,
-    Styled as _, UniformListScrollHandle, Window,
-    base::TestSupportExt as _,
+    App, Bounds, ClickEvent, Context, ElementId, EventEmitter, FocusHandle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window,
+    base::{ElementExt as _, TestSupportExt as _},
     component::{
-        ActiveTheme as _, Icon, Sizable as _, StyledExt as _, button::Button, h_flex, kbd::Kbd,
-        list::ListItem, scroll::Scrollbar, tooltip::Tooltip, v_flex,
+        ActiveTheme as _, Collapsible, Icon, Sizable as _,
+        button::Button,
+        h_flex,
+        kbd::Kbd,
+        sidebar::{
+            Sidebar as SidebarView, SidebarGroup, SidebarItem, SidebarMenu, SidebarMenuItem,
+        },
+        tooltip::Tooltip,
+        v_flex,
     },
     div,
     prelude::FluentBuilder as _,
-    px, rems, uniform_list,
+    px, rems, transparent_black,
 };
 use kogu_tool::{Group, Tone, Tool};
 use kogu_ui::{
@@ -27,10 +35,7 @@ use kogu_ui::{
 };
 
 use crate::{
-    actions::{
-        Collapse, Confirm, Expand, FindTool, LIST_CONTEXT, SelectNext, SelectPrevious,
-        WINDOW_CONTEXT, dispatch,
-    },
+    actions::{FindTool, WINDOW_CONTEXT, dispatch},
     catalog::{Catalog, icon_of},
     settings::Settings,
 };
@@ -59,33 +64,38 @@ pub enum Activity {
 
 /// A part of the list that the user can close.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Section {
+enum Section {
     Favorites,
     Tools(Group),
 }
 
-/// Identifies a row. A favorite tool has two rows.
+/// Identifies the row of a tool. A favorite tool has two rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Key {
-    pub section: Section,
-    /// `None` is the title of the section.
-    pub tool: Option<&'static str>,
+struct Key {
+    section: Section,
+    tool: &'static str,
 }
 
-struct Row {
-    key: Key,
-    tool: Option<Arc<dyn Tool>>,
-}
+/// The sections without visible tools in the last drawing.
+///
+/// The component keeps the state of a section, but forgets it with the identity of the menu.
+type Closed = Rc<RefCell<HashSet<Section>>>;
 
 pub struct Sidebar {
     catalog: Catalog,
-    focus: FocusHandle,
-    closed: HashSet<Section>,
-    /// The row for the arrow keys.
-    cursor: Option<Key>,
+    /// The place before the menu in the order of the Tab key.
+    before_menu: FocusHandle,
+    /// The row that the user selected last.
+    chosen: Option<Key>,
     /// The row of the open tool.
     shown: Option<Key>,
-    scroll: UniformListScrollHandle,
+    /// Counts the changes of the open tool from other parts of the window.
+    visits: usize,
+    closed: Closed,
+    /// Whether the next drawing scrolls to the open tool.
+    wants_reveal: bool,
+    /// Whether the menu gets the focus after the next drawing.
+    wants_focus: bool,
     /// The tools that work in the background.
     active: BTreeMap<&'static str, Activity>,
 }
@@ -106,11 +116,13 @@ impl Sidebar {
         cx.observe_global::<Settings>(|_, cx| cx.notify()).detach();
         Self {
             catalog,
-            focus: cx.focus_handle(),
-            closed: HashSet::new(),
-            cursor: None,
+            before_menu: cx.focus_handle(),
+            chosen: None,
             shown: None,
-            scroll: UniformListScrollHandle::new(),
+            visits: 0,
+            closed: Closed::default(),
+            wants_reveal: false,
+            wants_focus: false,
             active: BTreeMap::new(),
         }
     }
@@ -133,43 +145,43 @@ impl Sidebar {
 
     /// Marks the open tool, or no tool on the start page.
     pub fn mark(&mut self, tool: Option<&'static str>, cx: &mut Context<Self>) {
-        let shown = tool.and_then(|id| {
-            // A favorite keeps the mark if the user opened it from the favorites.
-            let cursor = self.cursor.filter(|cursor| cursor.tool == Some(id));
-            let group = self.catalog.find(id)?.info().group;
-            let in_group = Key {
-                section: Section::Tools(group),
-                tool: Some(id),
-            };
-            Some(cursor.unwrap_or(in_group))
+        // A favorite keeps the mark if the user opened it from the favorites.
+        let chosen = self.chosen.take().filter(|key| Some(key.tool) == tool);
+        if chosen.is_none() {
+            self.visits += 1;
+            self.wants_reveal = true;
+        }
+        self.shown = chosen.or_else(|| {
+            let info = self.catalog.find(tool?)?.info();
+            Some(Key {
+                section: Section::Tools(info.group),
+                tool: info.id,
+            })
         });
-        self.shown = shown;
-        self.cursor = shown.or(self.cursor);
-        self.show_cursor(cx);
         cx.notify();
     }
 
     /// Moves the keyboard focus to the list.
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.focus.focus(window, cx);
-        if self.cursor.is_none() {
-            self.cursor = self.rows(cx).first().map(|row| row.key);
+        // A hidden sidebar needs a drawing first.
+        self.wants_focus = !self.before_menu.is_rendered(window);
+        if self.wants_focus {
+            cx.notify();
+        } else {
+            // The menu gives no access to its focus. Its row is the next one for the Tab key.
+            self.before_menu.focus(window, cx);
+            window.focus_next(cx);
         }
-        cx.notify();
     }
 
-    /// Returns the visible rows from the top to the bottom.
-    pub fn keys(&self, cx: &App) -> Vec<Key> {
-        self.rows(cx).iter().map(|row| row.key).collect()
+    fn open(&mut self, key: Key, cx: &mut Context<Self>) {
+        self.chosen = Some(key);
+        cx.emit(SidebarEvent::Open(key.tool));
     }
 
-    /// Returns the row for the arrow keys.
-    pub fn cursor(&self) -> Option<Key> {
-        self.cursor
-    }
-
-    fn rows(&self, cx: &App) -> Vec<Row> {
-        let favorites = Settings::get(cx)
+    /// Returns the sections with at least one tool.
+    fn sections(&self, cx: &App) -> Vec<(Section, Vec<Arc<dyn Tool>>)> {
+        let favorites: Vec<_> = Settings::get(cx)
             .favorites
             .iter()
             .filter_map(|id| self.catalog.find(id).cloned())
@@ -178,195 +190,135 @@ impl Sidebar {
             let tools = self.catalog.of_group(group).cloned().collect();
             (Section::Tools(group), tools)
         });
-        let sections: [(Section, Vec<Arc<dyn Tool>>); 1] = [(Section::Favorites, favorites)];
-        let mut rows = Vec::new();
-        for (section, tools) in sections.into_iter().chain(groups) {
-            if tools.is_empty() {
-                continue;
-            }
-            let key = |tool| Key { section, tool };
-            rows.push(Row {
-                key: key(None),
-                tool: None,
-            });
-            if !self.closed.contains(&section) {
-                rows.extend(tools.into_iter().map(|tool| Row {
-                    key: key(Some(tool.info().id)),
-                    tool: Some(tool),
-                }));
-            }
-        }
-        rows
+        std::iter::once((Section::Favorites, favorites))
+            .chain(groups)
+            .filter(|(_, tools)| !tools.is_empty())
+            .collect()
     }
 
-    fn position(&self, cx: &App) -> Option<usize> {
-        let cursor = self.cursor?;
-        self.rows(cx).iter().position(|row| row.key == cursor)
-    }
-
-    fn show_cursor(&self, cx: &App) {
-        if let Some(position) = self.position(cx) {
-            self.scroll
-                .scroll_to_item(position, ScrollStrategy::Nearest);
-        }
-    }
-
-    fn step(&mut self, is_down: bool, cx: &mut Context<Self>) {
-        let rows = self.rows(cx);
-        let last = rows.len().saturating_sub(1);
-        let position = match self.position(cx) {
-            Some(position) if is_down => (position + 1).min(last),
-            Some(position) => position.saturating_sub(1),
-            None => 0,
-        };
-        self.cursor = rows.get(position).map(|row| row.key);
-        self.show_cursor(cx);
-        cx.notify();
-    }
-
-    /// Opens a tool, or opens and closes a section.
-    fn activate(&mut self, key: Key, cx: &mut Context<Self>) {
-        self.cursor = Some(key);
-        match key.tool {
-            Some(tool) => cx.emit(SidebarEvent::Open(tool)),
-            None => self.set_open(key.section, self.closed.contains(&key.section), cx),
-        }
-        cx.notify();
-    }
-
-    fn set_open(&mut self, section: Section, is_open: bool, cx: &mut Context<Self>) {
-        if is_open {
-            self.closed.remove(&section);
-        } else {
-            self.closed.insert(section);
-        }
-        cx.notify();
-    }
-
-    fn expand(&mut self, cx: &mut Context<Self>) {
-        if let Some(Key {
-            section,
-            tool: None,
-        }) = self.cursor
-        {
-            self.set_open(section, true, cx);
-        }
-    }
-
-    /// Goes from a tool to the title of its section, and closes a section.
-    fn collapse(&mut self, cx: &mut Context<Self>) {
-        let Some(cursor) = self.cursor else { return };
-        if cursor.tool.is_none() {
-            self.set_open(cursor.section, false, cx);
-        }
-        self.cursor = Some(Key {
-            tool: None,
-            ..cursor
-        });
-        self.show_cursor(cx);
-        cx.notify();
-    }
-
-    fn render_row(
+    fn render_section(
         &self,
-        position: usize,
-        row: &Row,
-        window: &Window,
+        section: Section,
+        tools: &[Arc<dyn Tool>],
+        wants_reveal: bool,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = cx.theme();
-        let key = row.key;
-        let is_shown = self.shown == Some(key);
-        let has_cursor = self.cursor == Some(key) && self.focus.is_focused(window);
-        let line = h_flex().size_full().min_w_0().gap_2().pr_2().pl_2();
-        let (content, label) = match &row.tool {
-            Some(tool) => {
-                let info = tool.info();
-                let activity = self.active.get(info.id).copied();
-                let icon = Icon::new(icon_of(info)).small();
-                let line = line
-                    .text_size(BODY)
-                    .child(if is_shown {
-                        icon
-                    } else {
-                        icon.text_color(theme.muted_foreground)
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .when(is_shown, |this| this.font_medium())
-                            .child(info.name),
-                    )
-                    .children(activity.map(|activity| activity_mark(info.id, activity, cx)));
-                let label = match activity {
-                    Some(Activity::Active) => format!("{}, active", info.name),
-                    Some(Activity::Running) => format!("{}, running", info.name),
-                    None => info.name.to_owned(),
-                };
-                (line, label)
-            }
-            None => {
-                let is_open = !self.closed.contains(&key.section);
-                let icon = if is_open {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                };
-                let label = key.section.label();
-                let line = line
-                    .text_size(CAPTION)
-                    .font_medium()
-                    .text_color(theme.muted_foreground)
-                    .child(div().flex_1().min_w_0().truncate().child(label))
-                    .child(quiet_icon(icon, cx).xsmall());
-                (line, label.to_owned())
-            }
+    ) -> SidebarMenuItem {
+        let label = section.label();
+        let tools: Vec<_> = tools
+            .iter()
+            .map(|tool| self.render_tool(section, tool, wants_reveal, cx))
+            .collect();
+        let quiet = cx.theme().muted_foreground;
+        SidebarMenuItem::new(label)
+            .id(label)
+            .default_open(!self.closed.borrow().contains(&section))
+            .click_to_toggle(true)
+            .text_size(CAPTION)
+            .text_color(quiet)
+            .children(tools)
+    }
+
+    fn render_tool(
+        &self,
+        section: Section,
+        tool: &Arc<dyn Tool>,
+        wants_reveal: bool,
+        cx: &mut Context<Self>,
+    ) -> SidebarMenuItem {
+        let info = tool.info();
+        let key = Key {
+            section,
+            tool: info.id,
         };
-        let item = ListItem::new(("row", position))
-            .w_full()
-            .h_full()
-            .p_0()
-            .rounded(theme.radius)
-            .selected(is_shown)
+        let is_shown = self.shown == Some(key);
+        let icon = Icon::new(icon_of(info)).small();
+        let icon = if is_shown {
+            icon
+        } else {
+            icon.text_color(cx.theme().muted_foreground)
+        };
+        let mark = if is_shown {
+            ruler_color(cx)
+        } else {
+            transparent_black()
+        };
+        let activity = self.active.get(info.id).copied();
+        let label = match activity {
+            Some(Activity::Active) => format!("{}, active", info.name),
+            Some(Activity::Running) => format!("{}, running", info.name),
+            None => info.name.to_owned(),
+        };
+        let closed = self.closed.clone();
+        SidebarMenuItem::new(info.name)
+            .id(info.id)
+            .icon(icon)
             .accessibility_label(label)
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.focus.focus(window, cx);
-                this.activate(key, cx);
-            }))
-            .child(content);
-        div()
-            .relative()
-            .w_full()
-            .h(rems(ROW_HEIGHT))
-            .px_2()
-            .child(item)
-            .when(is_shown, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_1()
-                        .bottom_1()
-                        .w(px(MARK_WIDTH))
-                        .bg(ruler_color(cx)),
-                )
+            .active(is_shown)
+            .text_size(BODY)
+            .border_l(px(MARK_WIDTH))
+            .border_color(mark)
+            .suffix(move |_, cx| {
+                // The menu draws the suffix only for a tool in an open section.
+                closed.borrow_mut().remove(&section);
+                div()
+                    .children(activity.map(|activity| activity_mark(info.id, activity, cx)))
+                    .when(is_shown && wants_reveal, |this| {
+                        this.on_prepaint(|bounds, window, _| {
+                            window.request_autoscroll(row_around(bounds, window));
+                        })
+                    })
             })
-            .when(has_cursor, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left_2()
-                        .right_2()
-                        .rounded(theme.radius)
-                        .border_1()
-                        .border_color(theme.ring),
-                )
-            })
-            .into_any_element()
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open(key, cx)))
+    }
+}
+
+/// Returns the bounds of the row around its suffix.
+fn row_around(suffix: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
+    let height = rems(ROW_HEIGHT).to_pixels(window.rem_size());
+    let mut row = suffix;
+    row.origin.y = suffix.center().y - height / 2.;
+    row.size.height = height;
+    row
+}
+
+/// The menu with the tools, and with an own identity after each visit.
+///
+/// The menu remembers the last row with the focus. After the user opened another tool from
+/// another part of the window, the Return key would open the tool of the remembered row.
+#[derive(Clone)]
+struct Tools {
+    menu: SidebarMenu,
+    visits: usize,
+    sections: Vec<Section>,
+    closed: Closed,
+}
+
+impl Collapsible for Tools {
+    fn is_collapsed(&self) -> bool {
+        self.menu.is_collapsed()
+    }
+
+    fn collapsed(mut self, collapsed: bool) -> Self {
+        self.menu = self.menu.collapsed(collapsed);
+        self
+    }
+}
+
+impl SidebarItem for Tools {
+    fn render(
+        self,
+        id: impl Into<ElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement {
+        // The rows of the open sections remove their section during the drawing.
+        self.closed.replace(self.sections.into_iter().collect());
+        let visit = SharedString::from(self.visits.to_string());
+        self.menu.render(
+            ElementId::NamedChild(Arc::new(id.into()), visit),
+            window,
+            cx,
+        )
     }
 }
 
@@ -394,11 +346,24 @@ fn activity_mark(tool: &'static str, activity: Activity, cx: &App) -> impl IntoE
 
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let count = self.rows(cx).len();
-        let theme = cx.theme();
+        let sections = self.sections(cx);
+        let wants_reveal = std::mem::take(&mut self.wants_reveal);
+        if std::mem::take(&mut self.wants_focus) {
+            cx.defer_in(window, Self::focus);
+        }
+        let items: Vec<_> = sections
+            .iter()
+            .map(|(section, tools)| self.render_section(*section, tools, wants_reveal, cx))
+            .collect();
+        let tools = Tools {
+            menu: SidebarMenu::new().gap_1().children(items),
+            visits: self.visits,
+            sections: sections.into_iter().map(|(section, _)| section).collect(),
+            closed: self.closed.clone(),
+        };
         v_flex()
             .size_full()
-            .bg(theme.sidebar)
+            .bg(cx.theme().sidebar)
             .child(
                 div().flex_none().p_2().child(
                     Button::new("find-tool")
@@ -421,44 +386,15 @@ impl Render for Sidebar {
                         .on_click(dispatch(FindTool)),
                 ),
             )
+            .child(div().track_focus(&self.before_menu))
             .child(
-                div()
-                    .id("tools")
-                    .relative()
+                SidebarView::new("tools")
+                    .collapsible(false)
+                    .w_full()
                     .flex_1()
                     .min_h_0()
-                    .track_focus(&self.focus)
-                    .tab_stop(true)
-                    .key_context(LIST_CONTEXT)
-                    .role(Role::List)
-                    .aria_label("Tools")
-                    .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.step(true, cx)))
-                    .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.step(false, cx)))
-                    .on_action(cx.listener(|this, _: &Expand, _, cx| this.expand(cx)))
-                    .on_action(cx.listener(|this, _: &Collapse, _, cx| this.collapse(cx)))
-                    .on_action(cx.listener(|this, _: &Confirm, _, cx| {
-                        if let Some(cursor) = this.cursor {
-                            this.activate(cursor, cx);
-                        }
-                    }))
-                    .child(
-                        uniform_list(
-                            "rows",
-                            count,
-                            cx.processor(|this, range: Range<usize>, window, cx| {
-                                let rows = this.rows(cx);
-                                range
-                                    .filter_map(|position| {
-                                        let row = rows.get(position)?;
-                                        Some(this.render_row(position, row, window, cx))
-                                    })
-                                    .collect()
-                            }),
-                        )
-                        .track_scroll(&self.scroll)
-                        .size_full(),
-                    )
-                    .child(Scrollbar::vertical(&self.scroll)),
+                    .border_0()
+                    .child(SidebarGroup::new("Tools").child(tools)),
             )
     }
 }

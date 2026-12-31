@@ -4,8 +4,8 @@ use std::{collections::BTreeMap, time::Duration};
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    Task, Window,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, StyleRefinement, Styled as _,
+    Subscription, Task, Window,
     component::{
         ActiveTheme as _, WindowExt as _,
         dialog::DialogId,
@@ -400,6 +400,9 @@ impl Shell {
         if Settings::get(cx).hides_sidebar {
             return page.into_any_element();
         }
+        // The list has many rows, and most changes of the window leave it as it is.
+        let sidebar = self.sidebar.clone();
+        let sidebar = sidebar.cached(StyleRefinement::default().size_full());
         h_resizable("columns")
             .with_state(&self.columns)
             .child(
@@ -407,7 +410,7 @@ impl Shell {
                     .size(px(SIDEBAR_WIDTH))
                     .size_range(px(SIDEBAR_WIDTHS.0)..px(SIDEBAR_WIDTHS.1))
                     .fixed()
-                    .child(self.sidebar.clone()),
+                    .child(sidebar),
             )
             .child(resizable_panel().child(page))
             .into_any_element()
