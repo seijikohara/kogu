@@ -15,7 +15,7 @@ use kogu_tool::{
     Recognition, Report, Tone, Tool, format,
 };
 
-use crate::outcome::{self, BYTE_ORDER_MARK, ROWS_LIMIT, sentence_list};
+use crate::outcome::{self, ROWS_LIMIT, sentence_list};
 use lines::{End, Line, Options};
 
 static INFO: Info = Info {
@@ -155,9 +155,10 @@ fn report(
     deadline: Instant,
     control: &Control,
 ) -> Result<Report, Problem> {
-    let mark = |text: &str| text.starts_with(BYTE_ORDER_MARK);
-    let left = lines::split(first.trim_start_matches(BYTE_ORDER_MARK));
-    let right = lines::split(second.trim_start_matches(BYTE_ORDER_MARK));
+    let (first, first_mark) = outcome::split_mark(first);
+    let (second, second_mark) = outcome::split_mark(second);
+    let left = lines::split(first);
+    let right = lines::split(second);
     let comparison = lines::compare(&left, &right, options, deadline, control)?;
     let mut rows = comparison.rows;
 
@@ -181,7 +182,7 @@ fn report(
         let texts = left.iter().map(|line| line.text);
         texts.eq(right.iter().map(|line| line.text))
     };
-    let ends = end_notes(&left, &right, mark(first), mark(second));
+    let ends = end_notes(&left, &right, first_mark, second_mark);
     report = if places > 0 {
         let places = format::count(places, "place");
         report.note(Tone::Plain, format!("The texts differ in {places}."))
@@ -202,18 +203,12 @@ fn report(
              as changes.",
         );
     }
-    let patch = patch::unified(&rows, &left, &right, options, name);
+    let patch = {
+        let marks = (first_mark, second_mark);
+        patch::unified(&rows, &left, &right, options, marks, name)
+    };
     if places > 0 {
         let number = |count: usize| format::number(count as u64);
-        report = report.facts(
-            "Lines",
-            vec![
-                Fact::new("Added", number(added)),
-                Fact::new("Removed", number(removed)),
-                Fact::new("Changed", number(changed)),
-                Fact::new("Equal", number(equal)),
-            ],
-        );
         if rows.len() > ROWS_LIMIT {
             rows.truncate(ROWS_LIMIT);
             let limit = number(ROWS_LIMIT);
@@ -225,6 +220,15 @@ fn report(
             right: "Second text".to_owned(),
             rows,
         });
+        report = report.facts(
+            "Lines",
+            vec![
+                Fact::new("Added", number(added)),
+                Fact::new("Removed", number(removed)),
+                Fact::new("Changed", number(changed)),
+                Fact::new("Equal", number(equal)),
+            ],
+        );
     }
     if !patch.is_empty() {
         outcome::push_text(&mut report, "Patch", patch, Language::Diff, "changes");

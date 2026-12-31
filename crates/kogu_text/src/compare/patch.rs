@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use kogu_tool::DiffRow;
 
 use super::lines::{End, Line, Options};
+use crate::outcome::BYTE_ORDER_MARK;
 
 /// The number of equal lines around a change, as in `diff -u` and `git diff`.
 const CONTEXT: usize = 3;
@@ -22,6 +23,18 @@ enum Sign {
 struct Entry<'a> {
     sign: Sign,
     line: Line<'a>,
+    /// Whether a byte order mark is before the line.
+    has_mark: bool,
+}
+
+impl<'a> Entry<'a> {
+    fn new(sign: Sign, line: Line<'a>) -> Self {
+        Self {
+            sign,
+            line,
+            has_mark: false,
+        }
+    }
 }
 
 impl Entry<'_> {
@@ -37,12 +50,14 @@ impl Entry<'_> {
 /// Returns the patch in the unified format, or an empty text without a change.
 ///
 /// `git apply` and `patch` accept the result. A difference that the comparison ignores is
-/// no change, so the lines of the first text stay.
+/// no change, so the lines of the first text stay. The value `marks` tells which text has
+/// a byte order mark before its first line.
 pub fn unified(
     rows: &[DiffRow],
     left: &[Line<'_>],
     right: &[Line<'_>],
     options: Options,
+    marks: (bool, bool),
     file_name: &str,
 ) -> String {
     let mut entries = Vec::with_capacity(rows.len());
@@ -58,23 +73,15 @@ pub fn unified(
         };
         if is_context {
             entries.append(&mut added);
-            entries.extend(old.map(|line| Entry {
-                sign: Sign::Context,
-                line,
-            }));
+            entries.extend(old.map(|line| Entry::new(Sign::Context, line)));
         } else {
-            entries.extend(old.map(|line| Entry {
-                sign: Sign::Removed,
-                line,
-            }));
-            added.extend(new.map(|line| Entry {
-                sign: Sign::Added,
-                line,
-            }));
+            entries.extend(old.map(|line| Entry::new(Sign::Removed, line)));
+            added.extend(new.map(|line| Entry::new(Sign::Added, line)));
         }
     }
     entries.append(&mut added);
     finish_lines(&mut entries);
+    add_marks(&mut entries, marks);
     write(&entries, file_name)
 }
 
@@ -93,17 +100,59 @@ fn finish_lines(entries: &mut Vec<Entry<'_>>) {
                 end: End::Lf,
                 ..entry.line
             };
-            let sign = Sign::Added;
+            let added = Entry::new(Sign::Added, line);
             if entry.sign == Sign::Context {
                 entries[index].sign = Sign::Removed;
-                entries.insert(index + 1, Entry { sign, line });
+                entries.insert(index + 1, added);
                 last_new += 1;
                 index += 1;
             } else {
-                entries[index] = Entry { sign, line };
+                entries[index] = added;
             }
         }
         index += 1;
+    }
+}
+
+/// Puts the byte order mark before the first line of each text with a mark. A context line
+/// is in both texts, so it becomes a change if only one of the texts has the mark there.
+fn add_marks(entries: &mut Vec<Entry<'_>>, (old_mark, new_mark): (bool, bool)) {
+    // A file with only a mark has one line without a line end.
+    const EMPTY: Line<'_> = Line {
+        text: "",
+        end: End::None,
+    };
+    if old_mark && !entries.iter().any(Entry::is_old) {
+        entries.insert(0, Entry::new(Sign::Removed, EMPTY));
+    }
+    if new_mark && !entries.iter().any(Entry::is_new) {
+        entries.push(Entry::new(Sign::Added, EMPTY));
+    }
+    let old = entries.iter().position(Entry::is_old);
+    let new = entries.iter().position(Entry::is_new);
+    // The larger index is the last one, so a new entry moves no other first line.
+    for index in [old.min(new), old.max(new)].into_iter().flatten() {
+        let has_old = old_mark && old == Some(index);
+        let has_new = new_mark && new == Some(index);
+        let entry = entries[index];
+        if entry.sign != Sign::Context || has_old == has_new {
+            entries[index].has_mark = has_old || has_new;
+            continue;
+        }
+        entries[index] = Entry {
+            sign: Sign::Added,
+            has_mark: has_new,
+            ..entry
+        };
+        let removed = Entry {
+            sign: Sign::Removed,
+            has_mark: has_old,
+            ..entry
+        };
+        // The removed lines are before the added lines.
+        let place = if old == Some(index) { 0 } else { index };
+        entries.insert(place, removed);
+        break;
     }
 }
 
@@ -143,6 +192,9 @@ fn write(entries: &[Entry<'_>], file_name: &str) -> String {
                 Sign::Removed => '-',
                 Sign::Added => '+',
             });
+            if entry.has_mark {
+                patch.push(BYTE_ORDER_MARK);
+            }
             patch.push_str(entry.line.text);
             patch.push_str(match entry.line.end {
                 End::Lf => "\n",

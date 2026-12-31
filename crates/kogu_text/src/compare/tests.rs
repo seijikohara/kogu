@@ -74,6 +74,19 @@ fn different_lines_show_their_words() {
     assert_eq!(report.fact("Equal"), Some("2"));
     let expected = (Tone::Plain, "The texts differ in 2 places.");
     assert_eq!(notes(&report), [expected]);
+    // The changes are the answer, so the numbers follow them.
+    let kinds: Vec<_> = report
+        .parts
+        .iter()
+        .map(|part| match part {
+            Part::Note(_) => "note",
+            Part::Diff(_) => "diff",
+            Part::Facts(_) => "facts",
+            Part::Text(_) => "text",
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(kinds, ["note", "diff", "facts", "text"]);
 }
 
 #[test]
@@ -227,6 +240,75 @@ fn git_and_patch_accept_each_patch() {
         let patch = report.first_text();
         for program in ["git", "patch"] {
             assert_eq!(apply(program, &first, patch), second, "{program}\n{patch}");
+        }
+    }
+}
+
+/// The four combinations of two texts with and without a byte order mark.
+const MARKS: [(&str, &str); 4] = [
+    ("\u{feff}", "\u{feff}"),
+    ("\u{feff}", ""),
+    ("", "\u{feff}"),
+    ("", ""),
+];
+
+#[test]
+fn a_patch_keeps_the_byte_order_mark() {
+    let texts = [
+        ("a\nb\n", "a\nc\n"),
+        ("a\nb\n", "c\nb\n"),
+        ("a\nb\n", "a\nb\n"),
+        ("a\nb\n", "new\na\nb\n"),
+        ("old\na\nb\n", "a\nb\n"),
+        ("a\r\n", "a"),
+        ("", "a\n"),
+        ("a\n", ""),
+        ("", ""),
+        ("1\n2\n3\n4\n5\n6\n", "1\n2\n3\n4\n5\nsix\n"),
+    ];
+    let mut random = fastrand::Rng::with_seed(5);
+    let mut random = || (random_text(&mut random), random_text(&mut random));
+    let mut texts: Vec<_> = texts
+        .map(|(first, second)| (first.to_owned(), second.to_owned()))
+        .to_vec();
+    texts.extend((0..10).map(|_| random()));
+    for (first, second) in texts {
+        for (first_mark, second_mark) in MARKS {
+            let first = format!("{first_mark}{first}");
+            let second = format!("{second_mark}{second}");
+            if first == second {
+                continue;
+            }
+            // A file can be empty, but `run` of the tests accepts no empty text.
+            let report = Compare.run(&input(&first, &second), &Control::default());
+            let report = report.unwrap();
+            let patch = report.first_text();
+            for program in ["git", "/usr/bin/patch"] {
+                assert_eq!(apply(program, &first, patch), second, "{program}\n{patch}");
+            }
+        }
+    }
+    // The output of `diff -u`, except for the names.
+    let report = compared("\u{feff}a\nb\n", "\u{feff}a\nc\n");
+    let patch = "--- a/text.txt\n+++ b/text.txt\n@@ -1,2 +1,2 @@\n \u{feff}a\n-b\n+c\n";
+    assert_eq!(report.first_text(), patch);
+    let report = compared("\u{feff}a\nb\n", "a\nb\n");
+    let patch = "--- a/text.txt\n+++ b/text.txt\n@@ -1,2 +1,2 @@\n-\u{feff}a\n+a\n b\n";
+    assert_eq!(report.first_text(), patch);
+}
+
+#[test]
+fn an_ignored_difference_stays_next_to_a_byte_order_mark() {
+    for (first_mark, second_mark) in MARKS {
+        let first = format!("{first_mark}\na  b\nC\n");
+        let second = format!("{second_mark}a b\nD\n");
+        let input = input(&first, &second)
+            .with("ignores_spaces", true)
+            .with("ignores_blank_lines", true);
+        let report = run(&Compare, input).unwrap();
+        for program in ["git", "/usr/bin/patch"] {
+            let changed = apply(program, &first, report.first_text());
+            assert_eq!(changed, format!("{second_mark}\na  b\nD\n"));
         }
     }
 }
