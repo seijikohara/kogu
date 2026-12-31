@@ -65,6 +65,13 @@ impl Form {
         cx.notify();
     }
 
+    /// Returns whether the form has the field of a problem. The page shows all other
+    /// problems.
+    pub fn shows(&self, problem: &Problem) -> bool {
+        let has_field = |id| self.fields.iter().any(|field| field.id == id);
+        problem.field.is_some_and(has_field)
+    }
+
     /// Focuses a field, and selects the bytes in its text.
     pub fn go_to(
         &mut self,
