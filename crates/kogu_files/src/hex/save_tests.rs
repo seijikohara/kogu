@@ -3,6 +3,7 @@ use std::{
     os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink},
     path::{Path, PathBuf},
     process::Command,
+    sync::Arc,
 };
 
 use kogu_tool::Control;
@@ -181,6 +182,55 @@ fn a_protected_file_stays() {
 }
 
 #[test]
+fn a_locked_file_can_change_after_its_unlock() {
+    // The Finder sets the first flag. A log can have the second one.
+    for flag in ["uchg", "uappnd"] {
+        let (_folder, path, _) = document(b"0123");
+        run("/usr/bin/chflags", &[flag], &path);
+        let document = Document::open(&path);
+        let problem = document.and_then(|mut document| {
+            document.overwrite(0, b"a")?;
+            let problem = save(&mut document).unwrap_err();
+            Ok((document, problem))
+        });
+        run("/usr/bin/chflags", &[&format!("no{flag}")], &path);
+        let (mut document, problem) = problem.unwrap();
+        assert_eq!(problem.message, "data.bin is locked.");
+        assert!(!document.is_outdated());
+        save(&mut document).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"a123");
+        assert_eq!(names(&path), ["data.bin"]);
+    }
+}
+
+#[test]
+fn a_document_without_a_copy_can_have_another_name_after_an_unlock() {
+    let (_folder, path, _) = document(b"0123");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    run("/usr/bin/chflags", &["uchg"], &path);
+    let document = Document::open_with(&path, &path.with_file_name("missing"));
+    run("/usr/bin/chflags", &["nouchg"], &path);
+    let mut document = document.unwrap();
+    document.overwrite(0, b"a").unwrap();
+    assert!(document.is_outdated());
+    let present = document.save_as(&path, &Control::default());
+    for problem in [save(&mut document), present].map(Result::unwrap_err) {
+        assert_eq!(
+            problem.message,
+            "Kogu cannot check whether another program changed data.bin."
+        );
+        assert_eq!(problem.hint, "Save the document with another name.");
+    }
+    assert_eq!(fs::read(&path).unwrap(), b"0123");
+    let copy = path.with_file_name("copy.bin");
+    document.save_as(&copy, &Control::default()).unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), b"a123");
+    // The copy of a private file is also private.
+    assert_eq!(fs::metadata(&copy).unwrap().mode() & 0o777, 0o600);
+    assert_eq!(names(&path), ["copy.bin", "data.bin"]);
+}
+
+#[test]
 fn a_file_that_nobody_can_delete_stays() {
     let (_folder, path, mut document) = document(b"0123");
     document.overwrite(0, b"a").unwrap();
@@ -331,28 +381,32 @@ fn new_information_about_the_file_is_no_change() {
 
 #[test]
 fn a_document_without_a_copy_writes_no_mixed_content() {
-    for is_secret in [false, true] {
-        let (_folder, path, mut document) = document_without_a_copy(b"AAAAAAAAAA");
-        document.overwrite(0, b"xy").unwrap();
-        if is_secret {
-            change_secretly(&path, b"BBBBBBBBBB");
-        } else {
-            fs::write(&path, b"BBBBBBBBBB").unwrap();
-        }
-        let copy = path.with_file_name("copy.bin");
-        let problem = document.save_as(&copy, &Control::default()).unwrap_err();
-        assert_eq!(
-            problem.message,
-            "Another program changed data.bin while it was open, so Kogu no longer has the old \
-             content."
-        );
-        fs::write(&copy, b"other").unwrap();
-        assert!(document.save_as(&copy, &Control::default()).is_err());
-        assert!(document.save_as(&path, &Control::default()).is_err());
-        assert_eq!(fs::read(&copy).unwrap(), b"other");
-        assert_eq!(fs::read(&path).unwrap(), b"BBBBBBBBBB");
-        assert_eq!(names(&path), ["copy.bin", "data.bin"]);
-    }
+    let (_folder, path, mut document) = document_without_a_copy(b"AAAAAAAAAA");
+    document.overwrite(0, b"xy").unwrap();
+    fs::write(&path, b"BBBBBBBBBB").unwrap();
+    let copy = path.with_file_name("copy.bin");
+    let problem = document.save_as(&copy, &Control::default()).unwrap_err();
+    assert_eq!(
+        problem.message,
+        "Another program changed data.bin while it was open, so Kogu no longer has the old \
+         content."
+    );
+    fs::write(&copy, b"other").unwrap();
+    assert!(document.save_as(&copy, &Control::default()).is_err());
+    assert!(document.save_as(&path, &Control::default()).is_err());
+    assert_eq!(fs::read(&copy).unwrap(), b"other");
+    assert_eq!(fs::read(&path).unwrap(), b"BBBBBBBBBB");
+    assert_eq!(names(&path), ["copy.bin", "data.bin"]);
+}
+
+#[test]
+fn a_document_without_a_copy_does_not_replace_a_secret_change() {
+    let (_folder, path, mut document) = document_without_a_copy(b"AAAAAAAAAA");
+    document.overwrite(0, b"xy").unwrap();
+    change_secretly(&path, b"BBBBBBBBBB");
+    assert!(save(&mut document).is_err());
+    assert!(document.save_as(&path, &Control::default()).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"BBBBBBBBBB");
 }
 
 #[test]
@@ -384,10 +438,44 @@ fn no_copy_of_the_file_stays_in_the_temporary_folder() {
     document.overwrite(0, b"a").unwrap();
     save(&mut document).unwrap();
     assert!(is_empty());
-    // A clone of a locked file is also locked, so nobody could remove it.
-    run("/usr/bin/chflags", &["uchg"], &path);
+    // A clone of a locked file is also locked, and the app must unlock it first.
+    run("/usr/bin/chflags", &["uchg,uappnd"], &path);
     let document = Document::open_with(&path, temporary.path());
-    run("/usr/bin/chflags", &["nouchg"], &path);
-    assert_eq!(all(&document.unwrap()), b"a123");
+    run("/usr/bin/chflags", &["nouchg,nouappnd"], &path);
+    let document = document.unwrap();
+    assert!(document.base.is_clone);
+    assert_eq!(all(&document), b"a123");
     assert!(is_empty());
+}
+
+#[test]
+fn an_unreadable_copy_of_a_locked_file_does_not_stay() {
+    let (_folder, path, _) = document(b"0123");
+    let temporary = tempfile::tempdir().unwrap();
+    let file = Arc::new(fs::File::open(&path).unwrap());
+    // The copy has the same permissions, so the app cannot open it.
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    run("/usr/bin/chflags", &["uchg"], &path);
+    let base = base::Base::new(&file, &file.metadata().unwrap(), temporary.path());
+    run("/usr/bin/chflags", &["nouchg"], &path);
+    assert!(!base.is_clone);
+    assert!(fs::read_dir(temporary.path()).unwrap().next().is_none());
+}
+
+#[test]
+fn a_locked_file_with_a_compression_has_a_copy() {
+    let (_folder, path, _) = document(&[b'a'; 200_000]);
+    let compressed = path.with_file_name("compressed.bin");
+    let output = Command::new("/usr/bin/ditto")
+        .arg("--hfsCompression")
+        .args([&path, &compressed])
+        .output();
+    assert!(output.unwrap().status.success());
+    run("/usr/bin/chflags", &["uchg"], &compressed);
+    let document = Document::open(&compressed);
+    run("/usr/bin/chflags", &["nouchg"], &compressed);
+    let document = document.unwrap();
+    assert!(document.base.is_clone);
+    assert_eq!(all(&document), [b'a'; 200_000]);
+    assert!(!document.is_outdated());
 }

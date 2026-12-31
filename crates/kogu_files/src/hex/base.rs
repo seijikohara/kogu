@@ -16,9 +16,14 @@ use tempfile::Builder;
 
 use crate::disk;
 
-/// `UF_IMMUTABLE`, `UF_APPEND`, `SF_IMMUTABLE`, and `SF_APPEND` of `sys/stat.h`. The
-/// Finder calls such a file locked.
-pub(super) const LOCKED: u32 = 0x2 | 0x4 | 0x0002_0000 | 0x0004_0000;
+/// `UF_IMMUTABLE` and `UF_APPEND` of `sys/stat.h`. The owner of the file can remove them.
+const LOCKED_BY_OWNER: u32 = 0x2 | 0x4;
+/// `SF_IMMUTABLE` and `SF_APPEND`. Only an administrator can remove them.
+const LOCKED_BY_SYSTEM: u32 = 0x0002_0000 | 0x0004_0000;
+/// The flags of a file that nobody can change. The Finder calls such a file locked.
+pub(super) const LOCKED: u32 = LOCKED_BY_OWNER | LOCKED_BY_SYSTEM;
+/// `SF_NOUNLINK`. The name of the file must stay.
+const NAME_STAYS: u32 = 0x0010_0000;
 /// The number of bytes that a comparison reads at once.
 const BLOCK: usize = 1 << 20;
 
@@ -34,11 +39,12 @@ pub(super) struct Base {
 
 impl Base {
     /// Clones a file into the folder `temporary`, and removes the name of the clone. A file
-    /// on another volume and a locked file have no clone, so the app reads the file itself.
+    /// on another volume has no clone, so the app reads the file itself. The same applies to
+    /// a file that only an administrator can unlock.
     pub fn new(file: &Arc<File>, metadata: &Metadata, temporary: &Path) -> Self {
-        // A clone of a locked file is also locked, and the app could not remove its name.
-        let is_locked = metadata.st_flags() & LOCKED != 0;
-        let clone = (!is_locked).then(|| clone(file, temporary).ok()).flatten();
+        // The clone has the same flags, and the app could not remove its name.
+        let would_stay = metadata.st_flags() & (LOCKED_BY_SYSTEM | NAME_STAYS) != 0;
+        let clone = (!would_stay).then(|| clone(file, temporary).ok()).flatten();
         match clone {
             Some((file, length)) => Self {
                 file: Arc::new(file),
@@ -78,11 +84,26 @@ impl Base {
 fn clone(file: &File, temporary: &Path) -> io::Result<(File, u64)> {
     let clone = Builder::new().prefix(".kogu-").make_in(temporary, |path| {
         rustix::fs::fclonefileat(file, CWD, path, CloneFlags::empty())?;
-        disk::open(path).inspect_err(|_| {
+        open_unlocked(path).inspect_err(|_| {
+            // Nobody can remove a locked file.
+            if let Ok(metadata) = fs::symlink_metadata(path) {
+                let flags = metadata.st_flags() & !LOCKED_BY_OWNER;
+                let _ = kogu_macos::set_file_flags_at(path, flags);
+            }
             let _ = fs::remove_file(path);
         })
     })?;
     let ((file, metadata), path) = clone.into_parts();
     path.close()?;
     Ok((file, metadata.len()))
+}
+
+/// Opens the clone of a file, and removes the lock that it has from the file.
+fn open_unlocked(path: &Path) -> io::Result<(File, Metadata)> {
+    let (file, metadata) = disk::open(path)?;
+    let flags = metadata.st_flags();
+    if flags & LOCKED_BY_OWNER != 0 {
+        kogu_macos::set_file_flags(&file, flags & !LOCKED_BY_OWNER)?;
+    }
+    Ok((file, metadata))
 }

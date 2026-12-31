@@ -22,6 +22,7 @@ use super::{
     Document,
     base::{Base, LOCKED},
     content::unreadable,
+    document::State,
 };
 use crate::disk::{self, Stamp};
 
@@ -71,9 +72,9 @@ impl Document {
     ///
     /// # Errors
     ///
-    /// Returns a problem if another program changed the file, if the file is locked, if
-    /// the app cannot write into the folder, or if the user cancels the save. The file
-    /// then has its old content.
+    /// Returns a problem if another program changed the file, or if the app cannot check a
+    /// change. The function also fails if the file is locked, if the app cannot write into
+    /// the folder, or if the user cancels the save. The file then has its old content.
     pub fn save(&mut self, control: &Control) -> Result<Saved, Problem> {
         let path = self.path().to_path_buf();
         self.check_state()?;
@@ -109,7 +110,8 @@ impl Document {
         let failed = |error| cannot_write(path, &error);
         if path.try_exists().map_err(failed)? {
             let (target, metadata) = disk::local_file(path)?;
-            if target == self.path() && !self.is_outdated() {
+            // The save fails if the app cannot check the content of the present file.
+            if target == self.path() && self.state() != State::Changed {
                 return self.save(control);
             }
             self.check_old_content()?;
@@ -140,7 +142,7 @@ impl Document {
         let metadata = self.file.metadata().ok();
         // The new file could not change if it had the protection of the present file.
         let metadata = metadata.filter(|metadata| {
-            !self.is_outdated() && check_permission(self.path(), metadata).is_ok()
+            self.state() != State::Changed && check_permission(self.path(), metadata).is_ok()
         });
         let template = metadata.map(|metadata| Template {
             file: &self.file,
@@ -149,7 +151,7 @@ impl Document {
             is_base: true,
         });
         let mut new = self.write(&target, template.as_ref(), control)?;
-        if template.is_some() && self.is_outdated() {
+        if template.is_some() && self.state() == State::Changed {
             // The template can contain bytes of the other program.
             new = self.write(&target, None, control)?;
         }
@@ -164,16 +166,22 @@ impl Document {
     }
 
     fn check_state(&self) -> Result<(), Problem> {
-        if self.is_outdated() {
-            let name = format::file_name(self.path());
-            let hint = if self.has_old_content() {
-                "Save the document with another name, or open the file again."
-            } else {
-                LOST_HINT
-            };
-            return Err(Problem::new(format!("Another program changed {name}.")).hint(hint));
+        let name = format::file_name(self.path());
+        match self.state() {
+            State::Same => Ok(()),
+            State::Unknown => Err(Problem::new(format!(
+                "Kogu cannot check whether another program changed {name}."
+            ))
+            .hint("Save the document with another name.")),
+            State::Changed => {
+                let hint = if self.has_old_content() {
+                    "Save the document with another name, or open the file again."
+                } else {
+                    LOST_HINT
+                };
+                Err(Problem::new(format!("Another program changed {name}.")).hint(hint))
+            }
         }
-        Ok(())
     }
 
     fn check_old_content(&self) -> Result<(), Problem> {

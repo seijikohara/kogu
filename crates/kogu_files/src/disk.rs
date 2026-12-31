@@ -96,7 +96,7 @@ impl Stamp {
 
     /// Returns whether the content is probably the same. Only the information about the
     /// file can differ. A program that restores the time of a changed file deceives the
-    /// function, so nothing that writes or removes a file relies on it alone.
+    /// function, so nothing that replaces or removes the file relies on it alone.
     pub fn has_same_time(&self, other: &Self) -> bool {
         let Self { changed, .. } = *other;
         Self { changed, ..*self } == *other

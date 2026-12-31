@@ -3,7 +3,7 @@
 use std::{
     cell::Cell,
     collections::VecDeque,
-    fs::{self, File},
+    fs::{self, File, Metadata},
     io,
     ops::Range,
     path::{Path, PathBuf},
@@ -53,6 +53,16 @@ impl Step {
     }
 }
 
+/// How the file on the disk differs from the state that the document knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum State {
+    Same,
+    /// Only the information about the file is new, such as its permissions or its tags. The
+    /// app has no clone, so it cannot compare the content.
+    Unknown,
+    Changed,
+}
+
 /// A file in the hex editor. An edit changes only the memory. [`Document::save`] writes
 /// the file.
 #[derive(Debug)]
@@ -76,8 +86,8 @@ pub struct Document {
 impl Document {
     /// Opens a file with up to 1 GB. The function reads no content. The document keeps the
     /// present content of the file, also if another program changes the file later. Only a
-    /// file on another volume than the temporary files, and a locked file, have no such
-    /// protection.
+    /// file on another volume than the temporary files, and a file that only an administrator
+    /// can unlock, have no such protection.
     ///
     /// # Errors
     ///
@@ -134,11 +144,17 @@ impl Document {
     }
 
     /// Returns whether another program changed or removed the file after the app opened
-    /// it. [`Document::save`] then fails.
+    /// it. [`Document::save`] then fails. The function also returns `true` if the app cannot
+    /// check the content.
     ///
     /// The function compares the complete content if only the information about the file is
     /// new, such as its permissions or its tags. It therefore runs on a background thread.
     pub fn is_outdated(&self) -> bool {
+        self.state() != State::Same
+    }
+
+    /// Compares the file on the disk with the state that the document knows.
+    pub(super) fn state(&self) -> State {
         let states = || {
             // The path can point to another file, and the open file can have a new content.
             let at_path = Stamp::new(&fs::symlink_metadata(self.path()).ok()?);
@@ -146,34 +162,34 @@ impl Document {
             (at_path == open).then_some(open)
         };
         let Some(present) = states() else {
-            return true;
+            return State::Changed;
         };
         if present == self.stamp.get() {
-            return false;
+            return State::Same;
         }
-        let is_equal = self.base.is_clone
-            && present.has_same_time(&self.stamp.get())
-            && self.base.is_equal(&self.file).unwrap_or(false)
+        if !present.has_same_time(&self.stamp.get()) {
+            return State::Changed;
+        }
+        if !self.base.is_clone {
+            return State::Unknown;
+        }
+        let is_equal = self.base.is_equal(&self.file).unwrap_or(false)
             // The file can change during the comparison.
             && states() == Some(present);
-        if is_equal {
-            self.stamp.set(present);
+        if !is_equal {
+            return State::Changed;
         }
-        !is_equal
+        self.stamp.set(present);
+        State::Same
     }
 
     /// Returns whether the app can still read the bytes from the start of the document.
+    /// Without a clone, the size and the time of the last change must be the same.
     pub(super) fn has_old_content(&self) -> bool {
-        if self.base.is_clone {
-            return true;
-        }
-        let Ok(open) = self.file.metadata().map(|metadata| Stamp::new(&metadata)) else {
-            return false;
-        };
-        let at_path = fs::symlink_metadata(self.path());
-        let is_at_path = at_path.is_ok_and(|metadata| Stamp::new(&metadata).is_same_file(&open));
-        // A removed, moved, or replaced file has new information, but its old content.
-        open == self.stamp.get() || !is_at_path && open.has_same_time(&self.stamp.get())
+        // The open file keeps its content if a program removes, moves, or replaces it.
+        let has_same_time =
+            |metadata: Metadata| Stamp::new(&metadata).has_same_time(&self.stamp.get());
+        self.base.is_clone || self.file.metadata().is_ok_and(has_same_time)
     }
 
     /// Returns the ranges that differ from the file on the disk, in the order of the
