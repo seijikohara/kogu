@@ -12,7 +12,13 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+chardetng = "1.0"
+encoding_rs.workspace = true
+jiff.workspace = true
 kogu_tool.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+unicode-width = "0.2"
 
 [dev-dependencies]
 kogu_tool = { workspace = true, features = ["testing"] }
