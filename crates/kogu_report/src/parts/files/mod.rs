@@ -24,7 +24,7 @@ use gpui_kit::{
 use kogu_tool::{Files, Tone, format};
 use kogu_ui::{
     assets::IconName,
-    elements::caption,
+    elements::{caption, strip},
     theme::{BODY, tone_color},
 };
 
@@ -39,12 +39,19 @@ use crate::{
 
 /// The height of the row with the commands.
 const BAR_HEIGHT: Pixels = px(44.);
-/// The height of the warning about a complete group.
-const WARNING_HEIGHT: Pixels = px(32.);
+/// The height of the text in the warning about a complete group.
+const WARNING_LINE: Pixels = px(20.);
+/// The space above and below the text of the warning, and its line.
+const WARNING_EDGES: Pixels = px(17.);
 /// The lines between the areas, and the lines that show the focus.
 const LINES: Pixels = px(4.);
 /// The folder of the user has a short name in a path.
 static HOME: LazyLock<Option<std::path::PathBuf>> = LazyLock::new(std::env::home_dir);
+
+/// Returns the height of the warning about a complete group.
+fn warning_height(cx: &App) -> Pixels {
+    WARNING_LINE * scale(cx) + WARNING_EDGES
+}
 
 pub struct FilesSection {
     files: PartOf<Files>,
@@ -125,11 +132,11 @@ impl Section for FilesSection {
     fn content_height(&self, _: &Window, cx: &App) -> Pixels {
         let rows = ROW_HEIGHT * self.list.rows().len().max(1) as f32;
         let warning = if self.complete_groups() > 0 {
-            WARNING_HEIGHT
+            warning_height(cx)
         } else {
             px(0.)
         };
-        (rows + BAR_HEIGHT + warning) * scale(cx) + LINES
+        (rows + BAR_HEIGHT) * scale(cx) + warning + LINES
     }
 }
 
@@ -282,29 +289,12 @@ impl FilesSection {
             _ => "The groups keep no file.",
         };
         let groups = format::count(groups, "group");
-        let text = SharedString::from(format!("All files of {groups} are selected. {end}"));
-        let color = tone_color(Tone::Caution, cx);
-        let warning = h_flex()
-            .id("warning")
-            .test_support()
-            .role(Role::Alert)
-            .aria_label(text.clone())
-            .flex_none()
-            .h(WARNING_HEIGHT * scale(cx))
-            .gap_2()
-            .px_4()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .bg(color.opacity(0.08))
-            .text_size(BODY)
-            .child(Icon::new(IconName::TriangleAlert).small().text_color(color))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child(text.clone())
-                    .test_text(text),
-            );
+        let text = format!("All files of {groups} are selected. {end}");
+        // A narrow list cuts the text, because the height of the area is constant.
+        let warning = strip("warning", Tone::Caution, text)
+            .h(warning_height(cx))
+            .whitespace_nowrap()
+            .text_ellipsis();
         Some(warning.into_any_element())
     }
 

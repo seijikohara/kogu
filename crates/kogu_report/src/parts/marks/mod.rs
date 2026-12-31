@@ -376,7 +376,7 @@ impl Render for MarksSection {
                     this.open_find(window, cx);
                 }))
             })
-            .children(self.shown.render_note(&self.marks.content, cx))
+            .children(self.shown.render_note(&self.marks.content))
             .children(self.find.clone())
             .child(
                 div()

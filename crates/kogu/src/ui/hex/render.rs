@@ -20,7 +20,7 @@ use gpui_kit::{
 use kogu_tool::{Tone, format};
 use kogu_ui::{
     assets::IconName,
-    elements::{caption, icon_button, quiet_icon},
+    elements::{alert, caption, icon_button, quiet_icon},
     theme::{BODY, CAPTION, tone_color},
 };
 
@@ -239,16 +239,8 @@ impl HexView {
             Bar::Find => self.render_find(cx),
             Bar::GoTo => self.render_go_to(cx),
         };
-        let problem = self.search.problem.clone().map(|problem| {
-            div()
-                .id("hex-bar-problem")
-                .test_support()
-                .role(Role::Alert)
-                .aria_label(problem.clone())
-                .text_size(CAPTION)
-                .text_color(tone_color(Tone::Bad, cx))
-                .child(problem)
-        });
+        let problem = self.search.problem.clone();
+        let problem = problem.map(|problem| alert("hex-bar-problem", Tone::Bad, problem));
         let bar = v_flex()
             .id("hex-bar")
             .test_support()
@@ -274,6 +266,8 @@ impl HexView {
     }
 
     /// Shows why the file and the view differ, and the possible next steps.
+    ///
+    /// The component `Alert` accepts only a text, and the buttons here are the next steps.
     fn render_trouble(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let trouble = self.trouble.as_ref()?;
         let problem = &trouble.problem;
@@ -403,21 +397,18 @@ impl HexView {
             .into_any_element()
     }
 
-    fn render_unreadable(&self, cx: &App) -> Option<AnyElement> {
+    fn render_unreadable(&self) -> Option<AnyElement> {
         let problem = self.visible.problem.as_ref()?;
         let text = format!("{} {}", problem.message, problem.hint);
-        let line = div()
-            .id("hex-unreadable")
-            .test_support()
-            .role(Role::Alert)
-            .aria_label(text.clone())
-            .absolute()
-            .inset_0()
-            .p_4()
-            .text_size(BODY)
-            .text_color(tone_color(Tone::Bad, cx))
-            .child(text);
-        Some(line.into_any_element())
+        let alert = alert("hex-unreadable", Tone::Bad, text);
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .p_4()
+                .child(alert)
+                .into_any_element(),
+        )
     }
 }
 
@@ -440,7 +431,7 @@ impl Render for HexView {
             .min_w_0()
             .min_h_0()
             .child(grid)
-            .children(self.render_unreadable(cx));
+            .children(self.render_unreadable());
         let panel = div()
             .id("hex-values")
             .test_support()

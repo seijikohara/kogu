@@ -10,6 +10,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
+        empty::EmptyContent,
         h_flex,
         input::{
             Editor, Enter, Escape, IndentInline, MoveDown, MoveUp, OutdentInline, RopeExt as _,
@@ -24,7 +25,7 @@ use gpui_kit::{
 use kogu_tool::{Clipping, format};
 use kogu_ui::{
     assets::IconName,
-    elements::{caption, code, icon_button, quiet_icon},
+    elements::{caption, code, empty, icon_button, quiet_icon},
     theme::{BODY, ruler_color},
 };
 
@@ -318,25 +319,22 @@ impl Start {
 
     fn render_unknown(&self, cx: &mut Context<Self>) -> AnyElement {
         let is_text = !matches!(self.held, Some(Clipping::Paths(_) | Clipping::Picture(_)));
-        h_flex()
+        let title = "No tool knows the value";
+        div()
             .id("unknown-value")
             .test_support()
             .role(Role::Status)
-            .flex_none()
-            .flex_wrap()
-            .gap_3()
-            .px_3()
-            .text_size(BODY)
-            .child("No tool knows the value.")
-            .when(is_text, |this| {
-                this.child(
-                    Button::new("choose-tool")
+            .aria_label(title)
+            .child(
+                empty(IconName::ScanText, title, None).when(is_text, |this| {
+                    let choose = Button::new("choose-tool")
                         .outline()
                         .small()
                         .label("Choose a tool…")
-                        .on_click(cx.listener(|this, _, _, cx| this.choose(cx))),
-                )
-            })
+                        .on_click(cx.listener(|this, _, _, cx| this.choose(cx)));
+                    this.content(EmptyContent::new().child(choose))
+                }),
+            )
             .into_any_element()
     }
 }

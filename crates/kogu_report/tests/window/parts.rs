@@ -2,7 +2,10 @@
 
 use std::{sync::Arc, time::Duration};
 
-use gpui_kit::{Role, TestAppContext, test::TestQueryExt as _};
+use gpui_kit::{
+    TestAppContext,
+    test::{TestQueryExt as _, TestWindowExt as _},
+};
 use kogu_tool::{Download, Meter, Report, Tone};
 
 use crate::Desk;
@@ -21,9 +24,9 @@ fn download() -> Report {
 #[gpui_kit::test]
 fn a_note_is_a_sentence(cx: &mut TestAppContext) {
     let mut desk = Desk::with(Report::new().note(Tone::Bad, "The token expired."), cx);
-    let notes = desk.act(|window, _| window.find_all_by_role(Role::Note));
+    let notes = desk.act(|window, _| window.find_all("note"));
     assert_eq!(notes.len(), 1);
-    assert_eq!(notes[0].label(), Some("The token expired."));
+    assert!(desk.has_text("The token expired."));
 }
 
 #[gpui_kit::test]

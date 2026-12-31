@@ -5,8 +5,9 @@ use gpui_kit::{
     Render, Role, StatefulInteractiveElement as _, Styled as _, Window,
     base::{ElementExt as _, TestSupportExt as _},
     component::{
-        ActiveTheme as _, Sizable as _,
+        ActiveTheme as _, Icon, Sizable as _,
         button::Button,
+        empty::EmptyContent,
         h_flex,
         progress::Progress,
         resizable::{h_resizable, resizable_panel, v_resizable},
@@ -20,7 +21,7 @@ use gpui_kit::{
 use kogu_tool::{Problem, Tone, Trigger};
 use kogu_ui::{
     assets::IconName,
-    elements::{Placeholder, banner, caption, quiet_icon},
+    elements::{caption, empty, quiet_icon},
     theme::{BODY, CAPTION, tone_color},
 };
 
@@ -163,24 +164,24 @@ impl Page {
                 .into_any_element(),
             // The space of a result that arrives soon stays empty.
             Outcome::Nothing if self.runner.read(cx).is_active() => div().into_any_element(),
-            Outcome::Nothing => self.render_introduction(cx),
+            Outcome::Nothing => self.render_introduction(),
             Outcome::Problem(problem) => div()
                 .size_full()
                 .when(is_faint, |this| this.opacity(EARLIER))
-                .child(Self::render_problem(problem, cx))
+                .child(Self::render_problem(problem))
                 .into_any_element(),
             Outcome::Stopped if is_slow => div().into_any_element(),
-            Outcome::Stopped => Placeholder::new(IconName::CircleStop, "Stopped")
-                .explanation("The tool did not finish, so it has no result.")
-                .action(
-                    Button::new("run-again")
-                        .outline()
-                        .small()
-                        .label("Run again")
-                        .on_click(dispatch(RunTool)),
-                )
-                .render(cx)
-                .into_any_element(),
+            Outcome::Stopped => {
+                let explanation = "The tool did not finish, so it has no result.";
+                let run = Button::new("run-again")
+                    .outline()
+                    .small()
+                    .label("Run again")
+                    .on_click(dispatch(RunTool));
+                empty(IconName::CircleStop, "Stopped", Some(explanation.into()))
+                    .content(EmptyContent::new().child(run))
+                    .into_any_element()
+            }
         };
         div()
             .id("result")
@@ -197,6 +198,8 @@ impl Page {
     }
 
     /// Explains why the result is faint. While the tool runs, a second run has no use.
+    ///
+    /// The component `Alert` accepts only a text, and the button here gets the new result.
     fn render_outdated(&self, is_slow: bool, cx: &App) -> impl IntoElement + use<> {
         let run = self.run_label().filter(|_| !is_slow).map(|label| {
             Button::new("run-changed")
@@ -205,62 +208,59 @@ impl Page {
                 .label(label)
                 .on_click(dispatch(RunTool))
         });
-        let content = h_flex()
-            .flex_1()
-            .min_w_0()
-            .gap_2()
-            .child(div().flex_1().min_w_0().child(OUTDATED))
-            .children(run);
         let color = tone_color(Tone::Caution, cx);
-        banner(IconName::TriangleAlert, color, content, cx)
+        h_flex()
             .id("earlier")
             .test_support()
             .role(Role::Status)
             .aria_label(OUTDATED)
+            .flex_none()
+            .min_h_10()
+            .gap_2()
+            .px_4()
+            .py_1p5()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .bg(color.opacity(0.08))
+            .text_size(BODY)
+            .child(Icon::new(IconName::TriangleAlert).small().text_color(color))
+            .child(div().flex_1().min_w_0().child(OUTDATED))
+            .children(run)
     }
 
     /// Describes the tool before its first result.
-    fn render_introduction(&self, cx: &App) -> AnyElement {
+    fn render_introduction(&self) -> AnyElement {
         let info = self.tool.info();
-        let placeholder = Placeholder::new(icon_of(info), info.summary);
-        let placeholder = match self.state.trigger {
+        let button = match self.state.trigger {
             Trigger::Request { label } | Trigger::Again { label } if self.state.is_complete => {
-                placeholder.action(
-                    Button::new("run-first")
-                        .outline()
-                        .small()
-                        .label(label)
-                        .on_click(dispatch(RunTool)),
-                )
+                let run = Button::new("run-first").label(label);
+                Some(run.on_click(dispatch(RunTool)))
             }
-            _ if self.state.has_example => placeholder.action(
-                Button::new("try-example")
-                    .outline()
-                    .small()
+            _ if self.state.has_example => {
+                let example = Button::new("try-example")
                     .icon(IconName::Sparkles)
-                    .label("Try an example")
-                    .on_click(dispatch(LoadExample)),
-            ),
-            _ => placeholder,
+                    .label("Try an example");
+                Some(example.on_click(dispatch(LoadExample)))
+            }
+            _ => None,
         };
-        placeholder.render(cx).into_any_element()
+        empty(icon_of(info), info.summary, None)
+            .when_some(button, |this, button| {
+                this.content(EmptyContent::new().child(button.outline().small()))
+            })
+            .into_any_element()
     }
 
     /// Shows a problem. If it has a place, the form also shows the message and a link.
-    fn render_problem(problem: &Problem, cx: &App) -> AnyElement {
-        let placeholder = Placeholder::new(IconName::CircleX, problem.message.clone());
-        let placeholder = if problem.hint.is_empty() {
-            placeholder
-        } else {
-            placeholder.explanation(problem.hint.clone())
-        };
+    fn render_problem(problem: &Problem) -> AnyElement {
+        let hint = (!problem.hint.is_empty()).then(|| problem.hint.clone().into());
         div()
             .id("problem")
             .test_support()
             .role(Role::Alert)
             .aria_label(problem.message.clone())
             .size_full()
-            .child(placeholder.render(cx))
+            .child(empty(IconName::CircleX, problem.message.clone(), hint))
             .into_any_element()
     }
 

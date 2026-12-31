@@ -112,6 +112,14 @@ impl<'a> Desk<'a> {
         self.start(|window, _| window.try_find(id).is_some())
     }
 
+    /// Returns the text of the alert with an ID.
+    fn alert(&mut self, id: impl Into<ElementId>) -> Option<String> {
+        let id = id.into();
+        let texts = self.start(|window, _| gpui_kit::base::test_support::texts(window));
+        let text = texts.iter().find(|text| text.path().last() == Some(&id));
+        text.map(|text| text.text().to_owned())
+    }
+
     fn has_dialog(&mut self) -> bool {
         self.start(|window, cx| window.has_active_dialog(cx))
     }

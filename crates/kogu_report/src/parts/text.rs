@@ -325,7 +325,7 @@ impl Render for TextSection {
                     this.open_find(window, cx);
                 }))
             })
-            .children(self.shown.render_note(&self.text.content, cx))
+            .children(self.shown.render_note(&self.text.content))
             .children(self.find.clone())
             .child(content)
     }

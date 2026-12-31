@@ -212,7 +212,8 @@ fn the_user_sends_texts(cx: &mut TestAppContext) {
     desk.click("send");
     assert_eq!(desk.draft(), "fail", "the text stays");
     assert!(
-        desk.label("send-problem")
+        desk.alert("send-problem")
+            .unwrap()
             .starts_with("The text did not reach")
     );
     desk.act(|window, cx| {
@@ -287,8 +288,8 @@ fn a_failed_start_explains_the_next_step(cx: &mut TestAppContext) {
     assert!(desk.has("url-problem"), "the URL is empty");
     desk.fill("url", "closed");
     desk.press("cmd-enter");
-    let expected = "The server refuses the connection. Check the port of the URL.";
-    assert_eq!(desk.label("session-problem"), expected);
+    let expected = "The server refuses the connection.\nCheck the port of the URL.";
+    assert_eq!(desk.alert("session-problem").as_deref(), Some(expected));
     assert!(desk.has("start-session"));
     desk.fill("url", "wrong");
     desk.press("cmd-enter");
@@ -296,7 +297,8 @@ fn a_failed_start_explains_the_next_step(cx: &mut TestAppContext) {
     desk.fill("url", "panic");
     desk.press("cmd-enter");
     assert!(
-        desk.label("session-problem")
+        desk.alert("session-problem")
+            .unwrap()
             .starts_with("Chat failed because")
     );
     desk.press("shift-cmd-backspace");

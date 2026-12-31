@@ -205,7 +205,7 @@ impl SessionView {
                 self.composer
                     .problem
                     .as_ref()
-                    .map(|problem| problem_line("send-problem", problem, cx)),
+                    .map(|problem| problem_line("send-problem", problem)),
             )
             .into_any_element()
     }

@@ -22,7 +22,7 @@ use gpui_kit::{
 use kogu_tool::{Direction, Tone, format};
 use kogu_ui::{
     assets::IconName,
-    elements::{caption, copy, quiet_icon},
+    elements::{caption, copy, empty, quiet_icon},
     theme::{BODY, CAPTION, tone_color},
 };
 
@@ -253,19 +253,17 @@ impl SessionView {
 
     fn render_rows(&self, is_empty: bool, cx: &mut Context<Self>) -> AnyElement {
         if is_empty {
-            let text = if self.log.is_empty() {
-                "There are no events yet"
+            let (icon, title) = if self.log.is_empty() {
+                (IconName::List, "There are no events yet")
             } else {
-                "No event matches the filter"
+                (IconName::ListFilter, "No event matches the filter")
             };
-            let text = caption(text, cx).text_size(BODY);
-            return h_flex()
+            return div()
                 .id("no-events")
                 // The commands of the window need a focus while the fields are away.
                 .track_focus(&self.focus)
                 .size_full()
-                .justify_center()
-                .child(text)
+                .child(empty(icon, title, None))
                 .into_any_element();
         }
         let ring = cx.theme().ring;
