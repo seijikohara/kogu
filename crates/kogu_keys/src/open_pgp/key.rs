@@ -55,6 +55,11 @@ pub struct Part {
     pub is_revoked: bool,
     /// The primary key signed the use and the end.
     pub is_verified: bool,
+    /// A subkey for signatures signed the primary key. Another part needs no signature of
+    /// its own, so its value is `true`.
+    pub is_confirmed: bool,
+    /// `None` for a part of a public key.
+    pub protection: Option<Protection>,
     pub fingerprint: String,
     pub id: String,
 }
@@ -62,9 +67,39 @@ pub struct Part {
 /// The private part of a key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Private {
-    pub is_encrypted: bool,
+    /// `None` means that some parts have a passphrase and others have none.
+    pub protection: Option<Protection>,
     /// The file contains the private part of the primary key.
     pub has_primary: bool,
+}
+
+/// How a file contains the private part of a primary key or of a subkey.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Protection {
+    Open,
+    Passphrase,
+    /// The private part is at another place, for example on a card.
+    Missing,
+}
+
+impl Protection {
+    fn new(params: &SecretParams) -> Self {
+        if is_missing(params) {
+            Self::Missing
+        } else if params.is_encrypted() {
+            Self::Passphrase
+        } else {
+            Self::Open
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Open => "None",
+            Self::Passphrase => "With a passphrase",
+            Self::Missing => "Not in the file",
+        }
+    }
 }
 
 /// The state of a part at a time.
@@ -73,8 +108,12 @@ pub enum State {
     Valid,
     Expired,
     Revoked,
-    /// The primary key did not sign the part.
+    /// The primary key did not sign the part, or a subkey for signatures did not sign the
+    /// primary key.
     Unverified,
+    /// The subkey is valid, but nobody can use it without its primary key.
+    PrimaryExpired,
+    PrimaryRevoked,
 }
 
 impl State {
@@ -84,6 +123,8 @@ impl State {
             Self::Expired => "Expired",
             Self::Revoked => "Revoked",
             Self::Unverified => "Unverified",
+            Self::PrimaryExpired => "The primary key expired",
+            Self::PrimaryRevoked => "The primary key is revoked",
         }
     }
 }
@@ -95,17 +136,11 @@ impl Key {
     ///
     /// Returns a problem if the user cancels the tool.
     pub fn new(source: &PublicOrSecret, control: &Control) -> Result<Self, Problem> {
-        let (primary, details, private) = match source {
+        let (primary, details, protection) = match source {
             PublicOrSecret::Public(key) => (&key.primary_key, &key.details, None),
             PublicOrSecret::Secret(key) => {
-                let main = key.primary_key.secret_params();
-                let subkeys = key.secret_subkeys.iter();
-                let private = Private {
-                    is_encrypted: is_encrypted(main)
-                        || subkeys.map(|key| key.key.secret_params()).any(is_encrypted),
-                    has_primary: !is_missing(main),
-                };
-                (key.primary_key.public_key(), &key.details, Some(private))
+                let protection = Protection::new(key.primary_key.secret_params());
+                (key.primary_key.public_key(), &key.details, Some(protection))
             }
         };
         let mut users = Vec::new();
@@ -132,6 +167,14 @@ impl Key {
             [user, direct]
         };
         let mut part = Part::new(primary, &bindings);
+        part.protection = protection;
+        let users_and_direct = users
+            .iter()
+            .filter_map(|(_, binding)| *binding)
+            .chain(direct);
+        if let Some(newest) = newest_end(primary, users_and_direct) {
+            part.expires = newest.end(part.created);
+        }
         if let Some(days) = primary.legacy_v3_expiration_days().filter(|days| *days > 0) {
             part.expires = Some(part.created + i64::from(days) * DAY);
         }
@@ -139,10 +182,16 @@ impl Key {
         part.is_revoked = revocation.is_some();
 
         let mut subkeys = Vec::new();
-        for (subkey, signatures) in signed_subkeys(source) {
+        for (subkey, signatures, protection) in signed_subkeys(source) {
             control.check()?;
-            subkeys.push(examine_subkey(subkey, signatures, primary));
+            let mut subkey = examine_subkey(subkey, signatures, primary);
+            subkey.protection = protection;
+            subkeys.push(subkey);
         }
+        let private = protection.map(|protection| Private {
+            protection: common(protection, &subkeys),
+            has_primary: protection != Protection::Missing,
+        });
         Ok(Self {
             users: users.into_iter().map(|(user, _)| user).collect(),
             has_other_revocation: revocation.is_none() && !details.revocation_signatures.is_empty(),
@@ -157,20 +206,79 @@ impl Key {
     pub fn parts(&self) -> impl Iterator<Item = &Part> {
         std::iter::once(&self.primary).chain(&self.subkeys)
     }
+
+    /// Returns the primary key and the subkeys with their states at a time in seconds after
+    /// 1970.
+    pub fn states(&self, now: i64) -> impl Iterator<Item = (&Part, State)> {
+        let primary = self.primary.state(now);
+        let subkeys = self.subkeys.iter().map(move |subkey| {
+            let state = match (subkey.state(now), primary) {
+                (State::Valid, State::Revoked) => State::PrimaryRevoked,
+                (State::Valid, State::Expired) => State::PrimaryExpired,
+                (state, _) => state,
+            };
+            (subkey, state)
+        });
+        std::iter::once((&self.primary, primary)).chain(subkeys)
+    }
 }
 
-/// Returns the public part of each subkey with its signatures.
-fn signed_subkeys(source: &PublicOrSecret) -> Vec<(&PublicSubkey, &[Signature])> {
-    let (secret, public) = match source {
-        PublicOrSecret::Public(key) => (&[][..], &key.public_subkeys),
-        PublicOrSecret::Secret(key) => (&key.secret_subkeys[..], &key.public_subkeys),
+/// Returns the protection of all private parts in the file. `None` means that the parts
+/// differ.
+fn common(primary: Protection, subkeys: &[Part]) -> Option<Protection> {
+    let subkeys = subkeys.iter().filter_map(|subkey| subkey.protection);
+    let mut present = std::iter::once(primary)
+        .chain(subkeys)
+        .filter(|protection| *protection != Protection::Missing);
+    let Some(first) = present.next() else {
+        return Some(Protection::Missing);
     };
-    let secret = secret
-        .iter()
-        .map(|subkey| (subkey.key.public_key(), &subkey.signatures[..]));
+    present.all(|other| other == first).then_some(first)
+}
+
+/// Returns the signature that decides about the end of the primary key: the newest valid
+/// signature of the owner (RFC 9580, 5.2.3.10). A key of version 6 has its end only in the
+/// direct signature, so the function returns `None` for it.
+fn newest_end<'a>(
+    primary: &PublicKey,
+    bindings: impl Iterator<Item = Binding<'a>>,
+) -> Option<Binding<'a>> {
+    if primary.version() == KeyVersion::V6 {
+        return None;
+    }
+    // Some programs create both signatures in the same second, and only one has the end.
+    bindings
+        .filter(|binding| binding.is_verified)
+        .max_by_key(|binding| {
+            let has_end = binding.signature.key_expiration_time().is_some();
+            (time(binding.signature), has_end)
+        })
+}
+
+/// The public part of a subkey, its signatures, and the protection of its private part.
+type SignedSubkey<'a> = (&'a PublicSubkey, &'a [Signature], Option<Protection>);
+
+/// Returns all subkeys. A private key can also contain subkeys without a private part.
+fn signed_subkeys(source: &PublicOrSecret) -> Vec<SignedSubkey<'_>> {
+    let (secret, public, missing) = match source {
+        PublicOrSecret::Public(key) => (&[][..], &key.public_subkeys, None),
+        PublicOrSecret::Secret(key) => (
+            &key.secret_subkeys[..],
+            &key.public_subkeys,
+            Some(Protection::Missing),
+        ),
+    };
+    let secret = secret.iter().map(|subkey| {
+        let protection = Protection::new(subkey.key.secret_params());
+        (
+            subkey.key.public_key(),
+            &subkey.signatures[..],
+            Some(protection),
+        )
+    });
     let public = public
         .iter()
-        .map(|subkey| (&subkey.key, &subkey.signatures[..]));
+        .map(|subkey| (&subkey.key, &subkey.signatures[..], missing));
     secret.chain(public).collect()
 }
 
@@ -179,6 +287,15 @@ fn signed_subkeys(source: &PublicOrSecret) -> Vec<(&PublicSubkey, &[Signature])>
 struct Binding<'a> {
     signature: &'a Signature,
     is_verified: bool,
+}
+
+impl Binding<'_> {
+    /// Returns the end of a key with a time of its creation. `None` means that the key has
+    /// no end.
+    fn end(&self, created: i64) -> Option<i64> {
+        let seconds = self.signature.key_expiration_time()?.as_secs()?;
+        Some(created + i64::from(seconds))
+    }
 }
 
 impl Part {
@@ -201,6 +318,8 @@ impl Part {
                 .map(|seconds| created + i64::from(seconds)),
             is_revoked: false,
             is_verified: bindings().next().is_some_and(|binding| binding.is_verified),
+            is_confirmed: true,
+            protection: None,
             fingerprint: format!("{:X}", key.fingerprint()),
             id: key.legacy_key_id().to_string().to_uppercase(),
         }
@@ -212,7 +331,7 @@ impl Part {
             State::Revoked
         } else if self.expires.is_some_and(|end| end <= now) {
             State::Expired
-        } else if self.is_verified {
+        } else if self.is_verified && self.is_confirmed {
             State::Valid
         } else {
             State::Unverified
@@ -248,8 +367,19 @@ fn examine_subkey(key: &PublicSubkey, signatures: &[Signature], primary: &Public
     let binding = newest(signatures, primary, is_binding, verify);
     let revocation = newest(signatures, primary, is_revocation, verify);
     let mut part = Part::new(key, &[binding]);
+    part.is_confirmed = binding.is_none_or(|binding| {
+        !binding.signature.key_flags().sign() || confirms(binding.signature, key, primary)
+    });
     part.is_revoked = revocation.is_some_and(|revocation| revocation.is_verified);
     part
+}
+
+/// Tells if the signature of a subkey contains a signature with the type 0x19 from the
+/// subkey. Without it, the owner of a key can present the subkey of another person as an
+/// own one (RFC 9580, 5.2.1.8).
+fn confirms(binding: &Signature, key: &PublicSubkey, primary: &PublicKey) -> bool {
+    let back = binding.embedded_signature();
+    back.is_some_and(|back| back.verify_primary_key_binding(key, primary).is_ok())
 }
 
 /// Returns the reason of a revocation of the complete key.
@@ -388,10 +518,6 @@ fn curve(curve: &ECCCurve) -> String {
         ECCCurve::Unknown(_) => curve.oid_str(),
         _ => curve.name().trim_start_matches("NIST ").to_owned(),
     }
-}
-
-fn is_encrypted(params: &SecretParams) -> bool {
-    params.is_encrypted() && !is_missing(params)
 }
 
 /// Tells if the packet contains only a mark for a private key at another place. `gpg`

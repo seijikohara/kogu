@@ -5,6 +5,8 @@ mod key;
 mod read;
 mod recognize;
 #[cfg(test)]
+mod signature_tests;
+#[cfg(test)]
 mod tests;
 
 use kogu_tool::{

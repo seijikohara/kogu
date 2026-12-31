@@ -1,9 +1,11 @@
 //! Shows the keys of a source.
 
+use std::fmt;
+
 use kogu_tool::{Cell, Column, Control, Fact, Input, Problem, Report, Table, Tone, format};
 use pgp::composed::PublicOrSecret;
 
-use super::key::{Key, Part, Private, State};
+use super::key::{Key, Part, Private, Protection, State};
 use crate::{clock::Clock, pem};
 
 /// The longest text or file, in bytes. The keys of most people have less than 100 kB.
@@ -56,12 +58,23 @@ pub fn show(bytes: &[u8], clock: &Clock, control: &Control) -> Result<Report, Pr
 }
 
 /// The keys of a source.
-#[derive(Debug)]
 pub struct Found {
     /// The list has at least one key.
     pub keys: Vec<PublicOrSecret>,
     /// The number of blocks without a readable key.
     damaged: usize,
+}
+
+/// The library writes the private numbers of unusual keys, so the output contains only the
+/// number of the keys.
+impl fmt::Debug for Found {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Found")
+            .field("keys", &self.keys.len())
+            .field("damaged", &self.damaged)
+            .finish()
+    }
 }
 
 /// Finds the keys of a text or of a binary file.
@@ -217,18 +230,30 @@ fn one(key: &Key, clock: &Clock) -> Report {
     }
     report.with(Table {
         title: "Key and subkeys".to_owned(),
-        columns: part_columns(),
+        columns: part_columns(is_mixed(key)),
         rows: rows(std::slice::from_ref(key), clock, false),
     })
 }
 
 /// Returns the fact about the passphrase of a private key.
 pub fn encryption(private: Private) -> Fact {
-    if private.is_encrypted {
-        Fact::new("Encryption", "With a passphrase")
-    } else {
-        Fact::new("Encryption", "None").note("whoever has the file can use the key")
+    let fact = |value| Fact::new("Encryption", value);
+    match private.protection {
+        Some(protection) => {
+            let fact = fact(protection.name());
+            match protection {
+                Protection::Open => fact.note("whoever has the file can use the key"),
+                Protection::Passphrase | Protection::Missing => fact,
+            }
+        }
+        None => fact("Only a part").tone(Tone::Caution),
     }
+}
+
+/// Tells if a passphrase protects only some private parts of the key.
+fn is_mixed(key: &Key) -> bool {
+    key.private
+        .is_some_and(|private| private.protection.is_none())
 }
 
 fn users(key: &Key, clock: &Clock) -> Table {
@@ -278,7 +303,7 @@ fn several(keys: &[Key], clock: &Clock) -> Report {
         report = report.note(Tone::Caution, text);
     }
     let mut columns = vec![Column::new("User ID")];
-    columns.extend(part_columns());
+    columns.extend(part_columns(keys.iter().any(is_mixed)));
     report.with(Table {
         title: format::count(keys.len(), "key"),
         columns,
@@ -286,8 +311,23 @@ fn several(keys: &[Key], clock: &Clock) -> Report {
     })
 }
 
-/// Adds a note about weak keys and about parts without a valid signature.
+/// Adds a note about parts without a passphrase, about weak keys, and about parts without a
+/// valid signature.
 fn notes_about_parts(mut report: Report, keys: &[Key]) -> Report {
+    let mut mixed = keys.iter().filter(|key| is_mixed(key));
+    if let Some(key) = mixed.next() {
+        let is_open = key.primary.protection == Some(Protection::Open);
+        report = report.note(
+            Tone::Caution,
+            if is_open {
+                "The primary key has no passphrase, although another part has one. Whoever has \
+                 the file can use the primary key."
+            } else {
+                "A subkey has no passphrase, although another part has one. Whoever has the file \
+                 can use the subkey."
+            },
+        );
+    }
     let parts = || keys.iter().flat_map(Key::parts);
     if let Some(part) = parts().find(|part| part.is_weak && !part.is_revoked) {
         report = report.note(
@@ -306,25 +346,39 @@ fn notes_about_parts(mut report: Report, keys: &[Key]) -> Report {
              and the end of the key.",
         );
     }
+    if parts().any(|part| part.is_verified && !part.is_confirmed) {
+        report = report.note(
+            Tone::Caution,
+            "A subkey for signatures does not confirm that it belongs to the key. Do not trust \
+             its signatures.",
+        );
+    }
     report
 }
 
-fn part_columns() -> Vec<Column> {
+/// Returns the columns for a part. Only a key with different parts needs the column with the
+/// encryption.
+fn part_columns(has_encryption: bool) -> Vec<Column> {
     let mut columns: Vec<_> = ["Part", "Algorithm", "Use", "Created", "Expires", "State"]
         .map(Column::new)
         .into();
+    if has_encryption {
+        columns.push(Column::new("Encryption"));
+    }
     columns.push(Column::code("Fingerprint"));
     columns
 }
 
 /// Returns a row for each key and each subkey.
 fn rows(keys: &[Key], clock: &Clock, has_users: bool) -> Vec<Vec<Cell>> {
+    let has_encryption = keys.iter().any(is_mixed);
+    let now = clock.second();
     let parts = keys.iter().flat_map(|key| {
-        key.parts()
+        key.states(now)
             .enumerate()
             .map(move |(index, part)| (key, index, part))
     });
-    let rows = parts.take(ROW_LIMIT).map(|(key, index, part)| {
+    let rows = parts.take(ROW_LIMIT).map(|(key, index, (part, state))| {
         let name = match (has_users, key.private.is_some(), index) {
             (false, _, 0) => "Key",
             (false, _, _) => "Subkey",
@@ -339,17 +393,35 @@ fn rows(keys: &[Key], clock: &Clock, has_users: bool) -> Vec<Vec<Cell>> {
             row.push(Cell::from(user));
         }
         row.push(Cell::from(name));
-        row.extend(part_cells(part, clock));
+        row.extend(part_cells(part, state, clock));
+        if has_encryption {
+            row.push(encryption_cell(part));
+        }
+        row.push(Cell::from(part.fingerprint.as_str()));
         row
     });
     rows.collect()
 }
 
-fn part_cells(part: &Part, clock: &Clock) -> [Cell; 6] {
-    let state = part.state(clock.second());
+fn encryption_cell(part: &Part) -> Cell {
+    let Some(protection) = part.protection else {
+        return Cell::default();
+    };
+    let cell = Cell::from(protection.name());
+    match protection {
+        Protection::Open => cell.tone(Tone::Caution),
+        Protection::Passphrase | Protection::Missing => cell,
+    }
+}
+
+fn part_cells(part: &Part, state: State, clock: &Clock) -> [Cell; 5] {
     let tone = match state {
         State::Valid => Tone::Plain,
-        State::Expired | State::Revoked | State::Unverified => Tone::Caution,
+        State::Expired
+        | State::Revoked
+        | State::Unverified
+        | State::PrimaryExpired
+        | State::PrimaryRevoked => Tone::Caution,
     };
     let weakness = if part.is_weak {
         Tone::Caution
@@ -365,7 +437,6 @@ fn part_cells(part: &Part, clock: &Clock) -> [Cell; 6] {
             None => Cell::ordered("Never", f64::INFINITY),
         },
         Cell::from(state.name()).tone(tone),
-        Cell::from(part.fingerprint.as_str()),
     ]
 }
 

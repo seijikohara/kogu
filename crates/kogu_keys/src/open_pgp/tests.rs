@@ -219,12 +219,12 @@ fn an_expired_key_has_a_caution() {
             "Authenticate",
             "2020-02-01",
             "2030-01-29",
-            "Valid"
+            "The primary key expired"
         ]
     );
     assert_eq!(rows[0][6], CAROL_KEY);
     let tones: Vec<_> = tables[1].rows.iter().map(|row| row[5].tone).collect();
-    assert_eq!(tones, [Tone::Caution, Tone::Caution, Tone::Plain]);
+    assert_eq!(tones, [Tone::Caution; 3]);
 
     // One second before the end, the key is valid.
     let end = 1_609_372_800;
@@ -234,6 +234,8 @@ fn an_expired_key_has_a_caution() {
     };
     assert_eq!(state(end - 1), "Valid");
     assert_eq!(state(end), "Expired");
+    let report = show_at(CAROL, end - 1).unwrap();
+    assert_eq!(self::rows(self::tables(&report)[1])[2][5], "Valid");
 }
 
 #[test]
@@ -250,7 +252,9 @@ fn a_binary_file_shows_a_revoked_key() {
     let report = testing::run(&OpenPgp, input).unwrap();
     assert_eq!(report.fact("Fingerprint"), Some(ALICE_KEY));
     assert_eq!(cautions(&report), ["The key is revoked. No reason exists."]);
-    assert_eq!(rows(tables(&report)[0])[0][5], "Revoked");
+    let table = rows(tables(&report)[0]);
+    assert_eq!(table[0][5], "Revoked");
+    assert_eq!(table[1][5], "The primary key is revoked");
 }
 
 #[test]
