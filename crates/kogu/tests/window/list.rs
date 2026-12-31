@@ -191,6 +191,22 @@ fn the_list_scrolls_to_the_open_tool(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_list_shows_the_open_tool_after_it_was_hidden(cx: &mut TestAppContext) {
+    let mut desk = Desk::with(kogu::tools(), Values::default(), cx);
+    let last = kogu::tools().last().unwrap().info();
+    desk.open(last.id);
+    for key in ["cmd-\\", "alt-cmd-f"] {
+        desk.press("cmd-\\");
+        assert!(desk.settings().hides_sidebar);
+        desk.press(key);
+        let rows = desk.list();
+        let row = rows.iter().find(|row| row.is_selected).unwrap();
+        assert_eq!(row.tool.as_deref(), Some(last.name));
+        assert!(row.is_visible, "{key}");
+    }
+}
+
+#[gpui_kit::test]
 fn voiceover_reads_the_list_after_a_change_of_the_page(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.open("letters");

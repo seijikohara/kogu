@@ -111,7 +111,12 @@ impl Section {
 
 impl Sidebar {
     pub fn new(catalog: Catalog, cx: &mut Context<Self>) -> Self {
-        cx.observe_global::<Settings>(|_, cx| cx.notify()).detach();
+        cx.observe_global::<Settings>(|this, cx| {
+            // The list forgets its position while the window does not show it.
+            this.wants_reveal |= Settings::get(cx).hides_sidebar;
+            cx.notify();
+        })
+        .detach();
         Self {
             catalog,
             before_menu: cx.focus_handle(),
