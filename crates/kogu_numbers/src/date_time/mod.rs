@@ -13,6 +13,8 @@ use kogu_tool::{
     Report, Tool,
 };
 
+pub(crate) use civil::weekday_name;
+
 use crate::{
     clock::{self, Clock},
     zone,

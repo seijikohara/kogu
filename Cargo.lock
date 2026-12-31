@@ -4953,7 +4953,10 @@ dependencies = [
 name = "kogu_files"
 version = "0.1.0"
 dependencies = [
+ "jiff 1.1.1",
  "kogu_tool",
+ "rustix",
+ "tempfile",
 ]
 
 [[package]]

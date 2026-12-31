@@ -1,6 +1,7 @@
 //! The tools for numbers, dates, and identifiers.
 
 mod clock;
+mod cron;
 mod date_time;
 mod zone;
 
@@ -10,9 +11,11 @@ use clock::Clock;
 
 /// Returns the tools of the crate in the order of the sidebar.
 pub fn tools() -> Vec<Box<dyn Tool>> {
-    vec![Box::new(date_time::DateTime {
-        clock: Clock::system,
-    })]
+    let clock = Clock::system;
+    vec![
+        Box::new(date_time::DateTime { clock }),
+        Box::new(cron::Cron { clock }),
+    ]
 }
 
 #[cfg(test)]
