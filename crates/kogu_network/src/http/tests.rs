@@ -635,6 +635,30 @@ fn a_command_of_a_browser_fills_the_fields() {
     assert_eq!((input.text("unsupported"), input.text("unused")), ("", ""));
 }
 
+/// The program `curl` 8.7.1 sent the headers to a server on the same Mac.
+#[test]
+fn a_query_from_json_keeps_the_headers_of_curl() {
+    let json = "application/json";
+    let accept = ("Accept", json);
+    for (options, expected) in [
+        ("", vec![accept, ("Content-Type", json)]),
+        ("-I", vec![accept, ("Content-Type", json)]),
+        (
+            "-H 'Accept: text/plain' -H 'content-type: text/csv'",
+            vec![("Accept", "text/plain"), ("content-type", "text/csv")],
+        ),
+        ("-H 'Content-Type;'", vec![("Content-Type", ""), accept]),
+        ("-H 'Content-Type:'", vec![accept]),
+    ] {
+        let command = format!("curl -G --json '[1]' {options} https://example.com/a");
+        let input = import(&command);
+        assert_eq!(input.text("url"), "https://example.com/a?[1]", "{options}");
+        assert_eq!(headers(&input), expected, "{options}");
+        assert_eq!(input.text(UNSUPPORTED), "", "{options}");
+    }
+    assert_eq!(headers(&import("curl -G -d a=1 https://example.com")), []);
+}
+
 #[test]
 fn the_options_of_a_command_change_the_fields() {
     let input = import("curl -sSLkXDELETE -m2.5 -uAladdin:open:sesame example.com/a");
