@@ -86,6 +86,32 @@ fn a_third_thread_waits_for_the_end_of_another_one() {
 }
 
 #[test]
+fn a_search_does_not_wait_long_for_earlier_ones() {
+    static THREADS: Threads = Threads::new();
+    let control = Control::default();
+    let first = THREADS.enter(&control).unwrap();
+    let _second = THREADS.enter(&control).unwrap();
+    let text: Arc<str> = Arc::from("a");
+    let matcher = matcher("a", Engine::Linear, &text);
+    for _ in 0..2 {
+        let started = Instant::now();
+        let problem = find(&matcher, &text, LIMIT, &THREADS, &control).unwrap_err();
+        let elapsed = started.elapsed();
+        assert_eq!(problem.message, "The earlier searches have not ended yet.");
+        assert_eq!(
+            problem.hint,
+            "Wait some seconds, and then change the pattern to search again."
+        );
+        let limit = Duration::from_secs(2);
+        assert!(elapsed >= limit && elapsed < 2 * limit, "{elapsed:?}");
+    }
+    // The next search works after the end of an earlier one.
+    drop(first);
+    let found = find(&matcher, &text, LIMIT, &THREADS, &control).unwrap();
+    assert_eq!(found.matches, [[Some(0..1)]]);
+}
+
+#[test]
 fn a_thread_ends_soon_after_its_time_limit() {
     static THREADS: Threads = Threads::new();
     // Each search needs a short time, and all searches together need a very long time.

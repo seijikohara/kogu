@@ -27,6 +27,11 @@ const MATCHES_LIMIT: usize = 1_000_000;
 /// The largest number of threads that search at the same time. A thread after its deadline
 /// also counts, so slow patterns cannot use all processors.
 const THREADS_LIMIT: usize = 2;
+/// The longest wait for the end of earlier searches. A search with a slow pattern can continue
+/// for 30 seconds after its time limit, because no engine can stop inside one search. A lower
+/// limit for the size of a pattern does not help: `[ab]*a[ab]{300}c` is slow and needs 22 KB,
+/// and `\w+@\w+\.\w+` is fast and needs 150 KB.
+const WAIT_LIMIT: Duration = Duration::from_secs(2);
 /// The time between two checks for a canceled run.
 const CANCEL_INTERVAL: Duration = Duration::from_millis(20);
 
@@ -74,11 +79,16 @@ impl Threads {
     ///
     /// # Errors
     ///
-    /// Returns a problem if the user canceled the run.
+    /// Returns a problem if the user canceled the run, or if the wait is too long.
     fn enter(&'static self, control: &Control) -> Result<Place, Problem> {
+        let deadline = Instant::now() + WAIT_LIMIT;
         let mut count = lock(&self.count);
         while *count >= THREADS_LIMIT {
             control.check()?;
+            if Instant::now() >= deadline {
+                return Err(Problem::new("The earlier searches have not ended yet.")
+                    .hint("Wait some seconds, and then change the pattern to search again."));
+            }
             let waited = self.ended.wait_timeout(count, CANCEL_INTERVAL);
             (count, _) = waited.unwrap_or_else(PoisonError::into_inner);
         }
@@ -143,7 +153,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 ///
 /// # Errors
 ///
-/// Returns a problem if the user canceled the run, or if the system permits no thread.
+/// Returns a problem if the user canceled the run, if earlier searches do not end, or if the
+/// system permits no thread.
 pub fn find(
     matcher: &Arc<Matcher>,
     text: &Arc<str>,

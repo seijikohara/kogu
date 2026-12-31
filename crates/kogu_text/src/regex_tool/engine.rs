@@ -121,7 +121,8 @@ impl Compiled {
     ///
     /// # Errors
     ///
-    /// Returns a problem if the user canceled the run, or if the system permits no thread.
+    /// Returns a problem if the user canceled the run, if earlier searches do not end, or if
+    /// the system permits no thread.
     pub fn find(
         &self,
         text: &Arc<str>,
