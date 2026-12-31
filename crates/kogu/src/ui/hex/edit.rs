@@ -50,8 +50,7 @@ impl HexView {
         cx: &mut Context<Self>,
     ) -> Option<Range<u64>> {
         self.typing.digit = None;
-        if self.is_busy() {
-            self.complain("Wait until the editor finishes the present work.", cx);
+        if self.refuses_change(cx) {
             return None;
         }
         let file = self.file.as_mut()?;
@@ -121,6 +120,9 @@ impl HexView {
     /// Receives the text of a key or of an input method.
     pub(super) fn type_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.typing.composed.clear();
+        if self.refuses_change(cx) {
+            return;
+        }
         if self.side == Side::Text {
             let text: String = text.chars().filter(|part| !part.is_control()).collect();
             self.put(text.as_bytes(), cx);
@@ -257,6 +259,9 @@ impl HexView {
 
     /// Writes the text of the clipboard. The column of the position decides its format.
     pub(super) fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refuses_change(cx) {
+            return;
+        }
         let text = cx
             .read_from_clipboard()
             .and_then(|item: ClipboardItem| item.text());
@@ -307,6 +312,9 @@ impl HexView {
     }
 
     pub(super) fn cut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refuses_change(cx) {
+            return;
+        }
         if self.typing.inserts {
             self.copy(window, cx);
             let selected = self.selected();

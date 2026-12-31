@@ -57,8 +57,11 @@ impl HexView {
             return;
         }
         let present = self.path().map(PathBuf::from);
-        if self.is_busy() {
-            self.complain("Wait until the editor finishes the present work.", cx);
+        if self.is_opening() {
+            // The last request decides.
+            self.job = None;
+        }
+        if self.refuses_change(cx) {
             cx.emit(HexEvent::Source(present));
             return;
         }
@@ -153,6 +156,9 @@ impl HexView {
 
     /// Writes the changes into the file.
     pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refuses_change(cx) {
+            return;
+        }
         let Some(file) = &self.file else { return };
         if file.changes.is_empty() {
             self.say("The file has no changes.", cx);
@@ -241,7 +247,7 @@ impl HexView {
 
     /// Checks whether the file still has the content that the editor knows.
     pub fn check_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(file) = self.file.as_ref().filter(|_| !self.is_busy()) else {
+        let Some(file) = self.file.as_ref().filter(|_| !self.is_saving()) else {
             return;
         };
         let (document, name) = (Arc::clone(&file.document), file.name());

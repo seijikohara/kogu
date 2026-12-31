@@ -77,6 +77,8 @@ impl HexView {
         let name = self.file.as_ref().map(super::OpenFile::name);
         let path = self.path().map(|path| path.display().to_string());
         let (is_changed, is_busy) = (self.is_changed(), self.is_busy());
+        // Another file replaces the one that opens now.
+        let can_open = !is_busy || self.is_opening();
         let window = Some(WINDOW_CONTEXT);
         let changes = self.file.as_ref().map_or(0, |file| file.changes.len());
         let state = if is_changed {
@@ -129,7 +131,7 @@ impl HexView {
             )
             .child(
                 icon_button("hex-open", IconName::FolderOpen, "Open another file")
-                    .disabled(is_busy)
+                    .disabled(!can_open)
                     .on_click(cx.listener(|this, _, window, cx| this.choose_file(window, cx))),
             )
             .child(

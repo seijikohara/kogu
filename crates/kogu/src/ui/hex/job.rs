@@ -1,9 +1,11 @@
 //! The work of the editor outside the main thread.
 
+use std::path::PathBuf;
+
 use gpui_kit::{Context, Task, Window};
 use kogu_tool::{Control, Problem, Progress};
 
-use super::HexView;
+use super::{HexEvent, HexView};
 use crate::{
     runner::{PROGRESS_INTERVAL, SLOW_AFTER},
     work::{self, Panicked},
@@ -20,9 +22,10 @@ pub enum JobKind {
 }
 
 impl JobKind {
-    /// Returns whether the bytes must stay until the end of the job.
+    /// Returns whether the bytes must stay until the end of the job. A new file replaces
+    /// the bytes without a question, so a change during [`Self::Open`] would disappear.
     fn needs_bytes(self) -> bool {
-        matches!(self, Self::Save | Self::Paste)
+        matches!(self, Self::Open | Self::Save | Self::Paste)
     }
 
     fn text(self) -> &'static str {
@@ -57,8 +60,35 @@ impl HexView {
         self.job.as_ref().is_some_and(|job| job.kind.needs_bytes())
     }
 
+    fn is_doing(&self, kind: JobKind) -> bool {
+        self.job.as_ref().is_some_and(|job| job.kind == kind)
+    }
+
+    /// Returns whether another file replaces the present one soon.
+    pub(super) fn is_opening(&self) -> bool {
+        self.is_doing(JobKind::Open)
+    }
+
+    /// Returns whether a job on another thread holds the document.
+    pub(super) fn is_saving(&self) -> bool {
+        self.is_doing(JobKind::Save)
+    }
+
+    /// Tells the user why the bytes cannot change now, and returns whether they stay.
+    pub(super) fn refuses_change(&mut self, cx: &mut Context<Self>) -> bool {
+        let is_busy = self.is_busy();
+        if self.is_opening() {
+            let text = "Kogu opens a file. Select “Stop” to change the present one.";
+            self.complain(text, cx);
+        } else if is_busy {
+            self.complain("Wait until the editor finishes the present work.", cx);
+        }
+        is_busy
+    }
+
     /// Runs a function in the background, and then continues with its result. A new job
-    /// ends the previous one. Returns `false` if the editor waits for a save.
+    /// ends the previous one. Returns `false` if the bytes must stay until the end of the
+    /// present job.
     pub(super) fn begin<T: Send + 'static>(
         &mut self,
         kind: JobKind,
@@ -120,12 +150,19 @@ impl HexView {
     }
 
     /// Asks the present job to end. The job sends its result first, so a stopped save
-    /// never leaves a half file.
-    pub fn stop(&mut self) -> bool {
-        if let Some(job) = &self.job {
+    /// never leaves a half file. A file that opens has no such result, and the volume can
+    /// be slow, so the editor returns to the present file at once.
+    pub fn stop(&mut self, cx: &mut Context<Self>) -> bool {
+        let is_active = self.job.is_some();
+        if self.is_opening() {
+            self.job = None;
+            self.message = None;
+            cx.emit(HexEvent::Source(self.path().map(PathBuf::from)));
+            cx.notify();
+        } else if let Some(job) = &self.job {
             job.control.cancel();
         }
-        self.job.is_some()
+        is_active
     }
 
     /// Returns the text and the share of a slow job.

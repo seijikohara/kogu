@@ -9,6 +9,7 @@ mod dialogs;
 mod earlier;
 mod find;
 mod hex;
+mod hex_jobs;
 mod list;
 mod page;
 mod palette;

@@ -23,11 +23,11 @@ use super::{DELAY, Desk, tools};
 const NAME: &str = "data.bin";
 
 /// The bytes 0, 1, 2, and so on.
-fn rising(count: usize) -> Vec<u8> {
+pub fn rising(count: usize) -> Vec<u8> {
     (0..count).map(|index| index as u8).collect()
 }
 
-fn write(folder: &TempDir, name: &str, bytes: &[u8]) -> PathBuf {
+pub fn write(folder: &TempDir, name: &str, bytes: &[u8]) -> PathBuf {
     // macOS has a link in the path of the temporary folder.
     let path = fs::canonicalize(folder.path()).unwrap().join(name);
     fs::write(&path, bytes).unwrap();
@@ -36,7 +36,7 @@ fn write(folder: &TempDir, name: &str, bytes: &[u8]) -> PathBuf {
 
 impl<'a> Desk<'a> {
     /// Opens a file in the editor.
-    fn hex(cx: &'a mut TestAppContext, bytes: &[u8]) -> (Self, TempDir, PathBuf) {
+    pub fn hex(cx: &'a mut TestAppContext, bytes: &[u8]) -> (Self, TempDir, PathBuf) {
         let mut tools = tools::all();
         tools.push(Box::new(HexEditor) as Box<dyn Tool>);
         let mut desk = Self::with(tools, Values::default(), cx);
@@ -47,12 +47,12 @@ impl<'a> Desk<'a> {
         (desk, folder, path)
     }
 
-    fn edit_file(&mut self, path: &Path) {
+    pub fn edit_file(&mut self, path: &Path) {
         self.fill("source", vec![path.to_path_buf()]);
         self.act(|_, _| {});
     }
 
-    fn view<R>(&mut self, read: impl FnOnce(&HexView) -> R) -> R {
+    pub fn view<R>(&mut self, read: impl FnOnce(&HexView) -> R) -> R {
         let page = self.page();
         self.cx.update(|cx| {
             let hex = page.read(cx).hex(cx).expect("the editor has a file");
@@ -60,23 +60,23 @@ impl<'a> Desk<'a> {
         })
     }
 
-    fn bytes(&mut self) -> Vec<u8> {
+    pub fn bytes(&mut self) -> Vec<u8> {
         self.view(|view| {
             let content = view.content().unwrap();
             content.read(0..content.len()).unwrap()
         })
     }
 
-    fn selection(&mut self) -> (u64, u64) {
+    pub fn selection(&mut self) -> (u64, u64) {
         let selection = self.view(HexView::selection);
         (selection.anchor, selection.head)
     }
 
-    fn status(&mut self) -> String {
+    pub fn status(&mut self) -> String {
         self.view(|view| view.message().unwrap_or_default().to_owned())
     }
 
-    fn press_all(&mut self, keys: &[&str]) {
+    pub fn press_all(&mut self, keys: &[&str]) {
         for key in keys {
             self.press(key);
         }
@@ -91,7 +91,7 @@ impl<'a> Desk<'a> {
         assert!(!self.has_dialog());
     }
 
-    fn write_text(&mut self, text: &str) {
+    pub fn write_text(&mut self, text: &str) {
         self.act(|window, cx| window.input(text, cx));
     }
 
@@ -105,12 +105,12 @@ impl<'a> Desk<'a> {
         })
     }
 
-    fn clipboard(&mut self) -> String {
+    pub fn clipboard(&mut self) -> String {
         let item = self.cx.read_from_clipboard();
         item.and_then(|item| item.text()).unwrap_or_default()
     }
 
-    fn set_clipboard(&mut self, text: &str) {
+    pub fn set_clipboard(&mut self, text: &str) {
         let item = gpui_kit::ClipboardItem::new_string(text.to_owned());
         self.cx.write_to_clipboard(item);
     }

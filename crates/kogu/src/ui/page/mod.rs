@@ -375,7 +375,7 @@ impl Page {
             return;
         }
         if let Some(hex) = &self.hex {
-            hex.update(cx, |hex, _| hex.stop());
+            hex.update(cx, |hex, cx| hex.stop(cx));
             return;
         }
         if let Some(removal) = &self.removal {

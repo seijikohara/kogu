@@ -174,16 +174,16 @@ impl HexView {
             (start, Direction::Backward)
         };
         self.search.problem = None;
-        let has_started = self.begin(
+        if self.refuses_change(cx) {
+            return;
+        }
+        self.begin(
             JobKind::Find,
             move |control| content.find(&needle, from, direction, control),
             move |this, result, _, cx| this.show_result(result, is_forward, cx),
             window,
             cx,
         );
-        if !has_started {
-            self.complain("Wait until the editor finishes the present work.", cx);
-        }
     }
 
     fn show_result(
