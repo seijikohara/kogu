@@ -549,8 +549,8 @@ fn a_root_certificate_can_have_an_unknown_method() {
 }
 
 /// `openssl verify` rejects the first two chains with `invalid CA certificate`, and the
-/// third one with `key usage does not include certificate signing`. It accepts the last
-/// one, because a certificate of version 1 has no extensions.
+/// third one with `key usage does not include certificate signing`. It accepts the root
+/// certificate of version 1, and rejects the intermediate one with `invalid CA certificate`.
 #[test]
 fn an_issuer_must_be_an_authority() {
     let first = |source| {
@@ -575,6 +575,21 @@ fn an_issuer_must_be_an_authority() {
     assert_eq!(first(source), (Tone::Caution, no_usage));
     let source = include_str!("../../testdata/certificates/chain-version-1.pem");
     assert_eq!(first(source).0, Tone::Good);
+
+    let source = include_str!("../../testdata/certificates/chain-version-1-intermediate.pem");
+    let old = "(Test Intermediate) has version 1, which cannot contain the permission to sign other certificates.";
+    assert_eq!(
+        first(source),
+        (Tone::Caution, format!("{start} Certificate 2 {old}"))
+    );
+    // Only a root certificate is an exception, and not each last certificate.
+    let blocks = pem::blocks(source).into_iter().take(2);
+    let blocks: String = blocks
+        .map(|block| pem::write("CERTIFICATE", &block.content.unwrap()))
+        .collect();
+    let (tone, text) = first(&blocks);
+    assert_eq!(tone, Tone::Caution, "{text}");
+    assert!(text.ends_with(old), "{text}");
 }
 
 /// RFC 5280, 4.1.2.5, defines the time 99991231235959Z for a certificate without an end.

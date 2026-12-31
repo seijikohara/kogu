@@ -146,12 +146,24 @@ fn signed_by(certificate: &X509Certificate<'_>, issuer: &X509Certificate<'_>) ->
 }
 
 /// Returns why a certificate must not sign other certificates. RFC 5280, 6.1.4, contains
-/// the rules. A certificate of version 1 cannot contain the extensions.
-fn forbidden_issuer(certificate: &X509Certificate<'_>, number: usize) -> Option<String> {
-    if certificate.version() != X509Version::V3 {
-        return None;
-    }
+/// the rules. Versions 1 and 2 cannot contain the extensions. The user decides whether to
+/// trust a root certificate, so an old root certificate is permitted.
+fn forbidden_issuer(
+    certificate: &X509Certificate<'_>,
+    number: usize,
+    is_root: bool,
+) -> Option<String> {
     let name = names::short(certificate.subject());
+    let version = certificate.version();
+    if version != X509Version::V3 {
+        // The certificate contains the version minus 1.
+        let version = u64::from(version.0) + 1;
+        return (!is_root).then(|| {
+            format!(
+                "Certificate {number} ({name}) has version {version}, which cannot contain the permission to sign other certificates."
+            )
+        });
+    }
     let constraints = certificate.basic_constraints().ok().flatten();
     if !constraints.is_some_and(|constraints| constraints.value.ca) {
         return Some(format!(
@@ -217,8 +229,10 @@ fn complete(
             sentences.push(format!("The next issuer is {issuer}."));
         }
     }
-    let mut issuers = path.iter().skip(1);
-    let forbidden = issuers.find_map(|index| forbidden_issuer(&certificates[*index], index + 1));
+    let forbidden = path.iter().enumerate().skip(1).find_map(|(place, index)| {
+        let is_root = is_root && place == amount - 1;
+        forbidden_issuer(&certificates[*index], index + 1, is_root)
+    });
     let tone = if is_ordered && is_root_known && forbidden.is_none() {
         Tone::Good
     } else {
