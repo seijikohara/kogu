@@ -11,6 +11,9 @@ use kogu_tool::{Field, Kind};
 
 use crate::{Form, control::Control};
 
+/// The key context of the fields below the options.
+pub const INPUTS_CONTEXT: &str = "KoguInputs";
+
 /// How the large fields share the space.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Arrangement {
@@ -54,6 +57,7 @@ impl Render for Inputs {
             .update(cx, |form, cx| form.render_inputs(arrangement, cx));
         div()
             .id("inputs")
+            .key_context(INPUTS_CONTEXT)
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)

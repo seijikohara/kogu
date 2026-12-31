@@ -24,5 +24,5 @@ mod suggest;
 mod text;
 
 pub use form::{Form, FormEvent};
-pub use inputs::{Arrangement, Inputs};
+pub use inputs::{Arrangement, INPUTS_CONTEXT, Inputs};
 pub use options::Options;

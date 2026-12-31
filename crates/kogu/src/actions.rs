@@ -4,6 +4,7 @@ use gpui_kit::{
     Action, App, ClickEvent, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, Window, actions,
     component::input,
 };
+use kogu_form::INPUTS_CONTEXT;
 
 /// The key context of the window.
 pub const WINDOW_CONTEXT: &str = "Kogu";
@@ -184,6 +185,9 @@ pub fn init(cx: &mut App) {
 }
 
 fn bind_hex_keys(cx: &mut App) {
+    // The search of a field opens only if no result has something to find.
+    let fields = format!("{INPUTS_CONTEXT} > Input");
+    cx.bind_keys([KeyBinding::new("cmd-f", Find, Some(&fields))]);
     // A field in the editor uses some of the keys for other commands.
     for context in [WINDOW_CONTEXT, "KoguHex > Input"].map(Some) {
         cx.bind_keys([

@@ -32,6 +32,27 @@ fn the_command_moves_the_focus_to_the_filter_of_a_table(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn the_command_leaves_the_text_of_a_form_for_the_result(cx: &mut TestAppContext) {
+    let mut desk = Desk::with(kogu::tools(), Values::default(), cx);
+    desk.open("table");
+    let source = desk.act(|window, cx| window.focused_input(cx));
+    let source = source.unwrap().as_editor().unwrap().clone();
+    let is_searching = |desk: &mut Desk<'_>| {
+        let source = source.clone();
+        desk.cx.update(|cx| source.read(cx).search_session().open)
+    };
+    desk.press("alt-cmd-e");
+    desk.press("cmd-f");
+    assert!(desk.has_focus("Filter Rows"));
+    assert!(!is_searching(&mut desk));
+    desk.press("shift-cmd-backspace");
+    // Without a result, the search opens in the form.
+    assert!(!desk.enables_find());
+    desk.press("cmd-f");
+    assert!(is_searching(&mut desk));
+}
+
+#[gpui_kit::test]
 fn the_command_opens_the_search_of_a_text(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.open("letters");
