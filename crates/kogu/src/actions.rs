@@ -167,6 +167,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", RemoveValue, value),
     ]);
     bind_hex_keys(cx);
+    crate::ui::repeats::init(cx);
     cx.set_menus(menus());
 }
 

@@ -7,11 +7,6 @@ use kogu_tool::Clipping;
 use super::*;
 
 impl Desk<'_> {
-    /// Types a text at the focus.
-    fn write(&mut self, text: &str) {
-        self.act(|window, cx| window.input(text, cx));
-    }
-
     /// Returns the tools that the start page shows for the value.
     fn found(&mut self) -> Vec<&'static str> {
         self.cx.update(|cx| {

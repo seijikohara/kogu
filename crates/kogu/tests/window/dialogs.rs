@@ -16,21 +16,6 @@ impl Desk<'_> {
         });
     }
 
-    /// Presses Tab until the element with a label has the focus.
-    fn tab_to(&mut self, label: &str) {
-        for _ in 0..12 {
-            self.press("tab");
-            let has_focus = self.start(|window, _| {
-                let element = window.try_find_by_label(label);
-                element.is_some_and(|element| element.focused() == Some(true))
-            });
-            if has_focus {
-                return;
-            }
-        }
-        panic!("Tab does not reach {label}");
-    }
-
     fn is_wrap_visible(&mut self) -> bool {
         self.start(|window, _| window.try_find_by_label("Wrap long lines").is_some())
     }

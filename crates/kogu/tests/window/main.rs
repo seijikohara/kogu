@@ -8,6 +8,7 @@ mod tools;
 mod dialogs;
 mod earlier;
 mod find;
+mod held_keys;
 mod hex;
 mod hex_jobs;
 mod list;
@@ -25,7 +26,9 @@ use std::time::Duration;
 
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, TestAppContext, Window,
-    base::Root, component::WindowExt as _, test::TestWindowExt as _,
+    base::Root,
+    component::WindowExt as _,
+    test::{TestQueryExt as _, TestWindowExt as _},
 };
 use kogu::{
     actions,
@@ -102,6 +105,26 @@ impl<'a> Desk<'a> {
 
     fn press(&mut self, key: &str) {
         self.act(|window, cx| window.press(key, cx));
+    }
+
+    /// Types a text at the focus.
+    fn write(&mut self, text: &str) {
+        self.act(|window, cx| window.input(text, cx));
+    }
+
+    /// Presses Tab until the element with a label has the focus.
+    fn tab_to(&mut self, label: &str) {
+        for _ in 0..40 {
+            self.press("tab");
+            let has_focus = self.start(|window, _| {
+                let element = window.try_find_by_label(label);
+                element.is_some_and(|element| element.focused() == Some(true))
+            });
+            if has_focus {
+                return;
+            }
+        }
+        panic!("Tab does not reach {label}");
     }
 
     fn click(&mut self, id: impl Into<ElementId>) {

@@ -26,6 +26,7 @@ use super::{
     Shell,
     commands::{COMMANDS, Command},
     dialogs::dialog_width,
+    repeats,
 };
 use crate::{
     actions::WINDOW_CONTEXT,
@@ -388,7 +389,7 @@ impl Render for Palette {
             .on_confirm(move |path, window, cx| {
                 let _ = this.update(cx, |this, cx| this.confirm(path, window, cx));
             });
-        v_flex()
+        repeats::watch(v_flex())
             .rounded(cx.theme().radius_lg)
             .bg(cx.theme().background)
             .children(is_secret.then(|| strip("secret-note", Tone::Caution, SECRET_NOTE)))
