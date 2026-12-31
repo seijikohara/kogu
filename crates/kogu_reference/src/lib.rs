@@ -1,6 +1,7 @@
 //! The tools for addresses and codes of the network.
 
 mod address;
+mod http_status;
 mod ip_address;
 mod list;
 mod mac_address;
@@ -16,6 +17,7 @@ pub fn tools() -> Vec<Box<dyn Tool>> {
         Box::new(subnet::Subnet),
         Box::new(ip_address::IpAddress),
         Box::new(mac_address::MacAddress),
+        Box::new(http_status::HttpStatus),
     ]
 }
 
