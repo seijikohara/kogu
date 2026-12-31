@@ -14,7 +14,7 @@ use kogu_files::removal::{self, Stop};
 use kogu_tool::{Control, Input, Problem, format};
 use kogu_ui::notices;
 
-use super::{Outcome, Page, earlier::are_equal};
+use super::{Outcome, Page};
 use crate::{runner::PROGRESS_INTERVAL, ui::dialogs, work};
 
 /// The number of the files whose names the question contains.
@@ -133,8 +133,7 @@ impl Page {
     /// the moved files. Another result stays.
     fn renew_list(&self, input: Input, cx: &mut Context<Self>) {
         let is_present = if self.runner.read(cx).is_active() {
-            let form = self.form.read(cx);
-            are_equal(&input, &form.input(cx), form.fields())
+            self.has_values_of(&input, &self.input(cx), cx)
         } else {
             matches!(&self.outcome, Outcome::Report(present) if *present == input)
         };

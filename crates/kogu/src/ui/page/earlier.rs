@@ -1,7 +1,7 @@
 //! The mark of a result that belongs to earlier values.
 
 use gpui_kit::{App, Context, Window};
-use kogu_tool::{Field, Input, Trigger};
+use kogu_tool::{Input, Trigger};
 use kogu_ui::notices;
 
 use super::{Outcome, Page};
@@ -25,11 +25,18 @@ impl Page {
     /// Compares the values of the outcome with the present ones. A tool that runs without a
     /// click replaces its result soon, so the result needs no mark.
     pub(super) fn compare(&mut self, input: &Input, cx: &App) {
-        let fields = self.form.read(cx).fields();
         self.is_outdated = !self.state.runs_alone()
             && self
                 .result_input()
-                .is_some_and(|earlier| !are_equal(earlier, input, fields));
+                .is_some_and(|earlier| !self.has_values_of(earlier, input, cx));
+    }
+
+    /// Returns whether the present input has the values of an earlier one. A field can
+    /// disappear with its value, so the fields of both inputs count.
+    pub(super) fn has_values_of(&self, earlier: &Input, present: &Input, cx: &App) -> bool {
+        let fields = self.tool.fields(earlier);
+        let visible = fields.iter().chain(self.form.read(cx).fields());
+        are_equal(earlier, present, visible.map(|field| field.id))
     }
 
     /// Returns the name of the button that runs the tool.
@@ -71,11 +78,14 @@ impl Page {
 
 /// Returns whether two inputs have the same mode and the same values in the visible
 /// fields. The other values have no effect on the tool.
-pub(super) fn are_equal(earlier: &Input, present: &Input, fields: &[Field]) -> bool {
+fn are_equal(
+    earlier: &Input,
+    present: &Input,
+    mut fields: impl Iterator<Item = &'static str>,
+) -> bool {
     earlier.mode() == present.mode()
-        && fields.iter().all(|field| {
-            earlier.value(field.id) == present.value(field.id)
-                || (earlier.is_empty(field.id) && present.is_empty(field.id))
+        && fields.all(|id| {
+            earlier.value(id) == present.value(id) || (earlier.is_empty(id) && present.is_empty(id))
         })
 }
 
@@ -83,18 +93,12 @@ pub(super) fn are_equal(earlier: &Input, present: &Input, fields: &[Field]) -> b
 mod tests {
     use std::path::PathBuf;
 
-    use kogu_tool::Wants;
-
     use super::*;
 
     #[test]
     fn only_the_visible_values_count() {
-        let fields = [
-            Field::line("name", "Name"),
-            Field::paths("files", "Files", Wants::Files).optional(),
-        ];
         let input = Input::new("a").with("name", "example.com");
-        let equal = |other: &Input| are_equal(&input, other, &fields);
+        let equal = |other: &Input| are_equal(&input, other, ["name", "files"].into_iter());
         assert!(equal(&input.clone().with("hidden", 3)));
         assert!(equal(&input.clone().with("files", Vec::<PathBuf>::new())));
         assert!(!equal(&input.clone().with("name", "example.org")));

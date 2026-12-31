@@ -142,6 +142,28 @@ fn a_problem_also_belongs_to_its_values(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_field_that_disappears_changes_the_values(cx: &mut TestAppContext) {
+    let mut desk = Desk::real(cx);
+    // The tool rejects the command before it contacts a server.
+    desk.set_clipboard("curl --cert a.pem https://api.example.com/users");
+    desk.press("shift-cmd-v");
+    desk.press("enter");
+    assert_eq!(desk.tool(), Some("http"));
+    assert_eq!(desk.input().text("unsupported"), "--cert");
+    desk.click("run");
+    assert!(desk.has("problem") && !desk.is_earlier());
+
+    desk.fill("unsupported", "");
+    let page = desk.page();
+    let has_field = desk.cx.update(|cx| {
+        let form = page.read(cx).form().read(cx);
+        form.fields().iter().any(|field| field.id == "unsupported")
+    });
+    assert!(!has_field, "an empty field has no use");
+    assert!(desk.has("problem") && desk.is_earlier());
+}
+
+#[gpui_kit::test]
 fn a_result_that_arrives_after_a_change_has_the_mark(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.open("lookup");
