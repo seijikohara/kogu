@@ -4373,10 +4373,13 @@ name = "kogu_encode"
 version = "0.1.0"
 dependencies = [
  "data-encoding",
+ "idna",
  "kogu_tool",
  "serde",
  "serde_json",
  "tempfile",
+ "unicode-script",
+ "url",
 ]
 
 [[package]]

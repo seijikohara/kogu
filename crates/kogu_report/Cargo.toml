@@ -1,0 +1,21 @@
+[package]
+name = "kogu_report"
+description = "The results of the tools in the window of Kogu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gpui-kit.workspace = true
+kogu_macos.workspace = true
+kogu_tool.workspace = true
+kogu_ui.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
