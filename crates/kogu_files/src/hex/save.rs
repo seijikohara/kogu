@@ -15,8 +15,11 @@ use std::{
 };
 
 use kogu_tool::{Control, Problem, Progress, format};
-use rustix::fs::{Access, CWD, CloneFlags, Gid};
-use tempfile::{Builder, NamedTempFile};
+use rustix::{
+    fs::{Access, CWD, CloneFlags, Gid},
+    io::Errno,
+};
+use tempfile::{Builder, NamedTempFile, PersistError};
 
 use super::{
     Document,
@@ -36,10 +39,24 @@ const DELETE_OK: Access = Access::from_bits_retain(1 << 12);
 const LOST_HINT: &str = "Open the file again, and repeat your changes.";
 /// The number of bytes that the app copies at once.
 const BLOCK: u64 = 1 << 20;
+/// The largest number of written bytes that macOS can keep in the memory. The user cannot
+/// stop the last synchronization, so it must have little work on a slow disk.
+const UNSTORED_LIMIT: u64 = 8 << 20;
 
-/// Creates a clone of a file at a new path. The tests replace the function, because they
-/// have no volume without clones.
-type CloneFile = fn(&File, &Path) -> io::Result<()>;
+/// The functions of a volume. The tests replace them, because they have only one volume.
+#[derive(Clone, Copy)]
+pub(super) struct Volume {
+    /// Creates a clone of a file at a new path.
+    pub clone: fn(&File, &Path) -> io::Result<()>,
+    /// Moves the written bytes from the memory of the Mac to the disk.
+    pub write_back: fn(&File) -> io::Result<()>,
+}
+
+/// The functions of macOS.
+const VOLUME: Volume = Volume {
+    clone: clone_file,
+    write_back: kogu_macos::write_back,
+};
 
 /// The result of a save.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,8 +172,8 @@ impl Document {
             new = self.write(&target, None, control)?;
         }
         self.check_old_content()?;
-        let file = new.file.persist_noclobber(&target);
-        let file = file.map_err(|error| failed(error.error))?;
+        let file = give_free_name(new.file, &target, rename_to_free_name);
+        let file = file.map_err(failed)?;
         self.finish(target, file, new.base, new.stamp)
             .map(|size| Saved {
                 size,
@@ -202,13 +219,13 @@ impl Document {
         template: Option<&Template<'_>>,
         control: &Control,
     ) -> Result<Written, Problem> {
-        self.write_with(clone_file, target, template, control)
+        self.write_with(VOLUME, target, template, control)
     }
 
-    /// Writes the content like [`Self::write`], with another function for the clone.
+    /// Writes the content like [`Self::write`], with other functions of the volume.
     pub(super) fn write_with(
         &self,
-        clone: CloneFile,
+        volume: Volume,
         target: &Path,
         template: Option<&Template<'_>>,
         control: &Control,
@@ -220,19 +237,19 @@ impl Document {
             .prefix(".kogu-")
             .make_in(folder(target), |path| {
                 let file;
-                (file, has_content) = create(path, template, clone)?;
+                (file, has_content) = create(path, template, volume)?;
                 Ok(file)
             })
             .map_err(failed)?;
         let is_clone = has_content && template.is_some_and(|template| template.is_base);
-        self.write_pieces(file.as_file(), is_clone, target, control)?;
+        self.write_pieces(file.as_file(), is_clone, volume, target, control)?;
         if let Some(template) = template {
             keep_owner(&file, &template.metadata, target)?;
             let mode = template.metadata.mode() & PERMISSIONS;
             let permissions = Permissions::from_mode(mode);
             fs::set_permissions(file.path(), permissions).map_err(failed)?;
         }
-        file.as_file().sync_all().map_err(failed)?;
+        kogu_macos::flush(file.as_file()).map_err(failed)?;
         control.check()?;
         let handle = file.as_file().try_clone().map_err(failed)?;
         let base = self.new_base(&Arc::new(handle)).map_err(failed)?;
@@ -246,6 +263,7 @@ impl Document {
         &self,
         file: &File,
         is_clone: bool,
+        volume: Volume,
         target: &Path,
         control: &Control,
     ) -> Result<(), Problem> {
@@ -253,6 +271,7 @@ impl Document {
         let total = self.content.len();
         let mut buffer = Vec::new();
         let mut position = 0;
+        let mut unstored = 0;
         for piece in self.content.pieces() {
             if is_clone && piece.position_in(&self.base.file) == Some(position) {
                 position += piece.len();
@@ -269,6 +288,11 @@ impl Document {
                 file.write_all_at(&buffer, position).map_err(failed)?;
                 offset += length;
                 position += length;
+                unstored += length;
+                if unstored >= UNSTORED_LIMIT {
+                    (volume.write_back)(file).map_err(failed)?;
+                    unstored = 0;
+                }
                 control.report(Progress {
                     done: position,
                     total: Some(total),
@@ -337,12 +361,43 @@ fn check_permission(path: &Path, metadata: &Metadata) -> Result<(), Problem> {
     Ok(())
 }
 
+/// Renames a file, and fails if another file has the name.
+pub(super) fn rename_to_free_name(
+    file: NamedTempFile,
+    target: &Path,
+) -> Result<File, PersistError> {
+    file.persist_noclobber(target)
+}
+
+/// Gives a complete file its name. A file that already has the name stays.
+///
+/// Some volumes cannot refuse the name of another file during a rename, for example a disk
+/// with exFAT. On such a volume, the function first reserves the name with an empty file.
+pub(super) fn give_free_name(
+    file: NamedTempFile,
+    target: &Path,
+    rename: fn(NamedTempFile, &Path) -> Result<File, PersistError>,
+) -> io::Result<File> {
+    let failure = match rename(file, target) {
+        Ok(file) => return Ok(file),
+        Err(failure) => failure,
+    };
+    if failure.error.raw_os_error() != Some(Errno::NOTSUP.raw_os_error()) {
+        return Err(failure.error);
+    }
+    File::create_new(target)?;
+    failure.file.persist(target).map_err(|failure| {
+        let _ = fs::remove_file(target);
+        failure.error
+    })
+}
+
 /// Creates a file at a new path with the information of the template. Returns also
 /// whether the file has the content of the template.
 fn create(
     path: &Path,
     template: Option<&Template<'_>>,
-    clone: CloneFile,
+    volume: Volume,
 ) -> io::Result<(File, bool)> {
     let open = |is_new| {
         let mut options = OpenOptions::new();
@@ -354,7 +409,7 @@ fn create(
     let Some(template) = template else {
         return Ok((open(true)?, false));
     };
-    match clone(template.file, path) {
+    match (volume.clone)(template.file, path) {
         Ok(()) => Ok((open(false).inspect_err(remove)?, true)),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(error),
         // A copy of the content here could not stop, and it would report no progress. The

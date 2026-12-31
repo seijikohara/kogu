@@ -3,15 +3,19 @@ use std::{
     os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink},
     path::{Path, PathBuf},
     process::Command,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
 };
 
 use kogu_tool::Control;
-use tempfile::TempDir;
+use rustix::io::Errno;
+use tempfile::{NamedTempFile, PersistError, TempDir};
 
 use super::{
-    save::{Template, Written},
+    save::{Template, Volume, Written, give_free_name, rename_to_free_name},
     *,
 };
 
@@ -104,13 +108,21 @@ fn no_clone(_: &fs::File, _: &Path) -> io::Result<()> {
 
 /// Writes a document beside its file, as on a volume without clones.
 fn write_without_a_clone(document: &Document, control: &Control) -> Result<Written, Problem> {
+    let volume = Volume {
+        clone: no_clone,
+        write_back: |_| Ok(()),
+    };
+    write_on(volume, document, control)
+}
+
+fn write_on(volume: Volume, document: &Document, control: &Control) -> Result<Written, Problem> {
     let template = Template {
         file: &document.file,
         metadata: document.file.metadata().unwrap(),
         is_base: true,
     };
     let target = document.path().with_file_name("copy.bin");
-    document.write_with(no_clone, &target, Some(&template), control)
+    document.write_with(volume, &target, Some(&template), control)
 }
 
 #[test]
@@ -160,6 +172,67 @@ fn a_save_without_a_clone_stops_between_two_blocks() {
     assert!(result.is_err_and(|problem| problem.is_canceled()));
     let progress = control.progress().unwrap();
     assert!(Some(progress.done) < progress.total, "{progress:?}");
+    assert_eq!(names(&path), ["data.bin"]);
+}
+
+#[test]
+fn a_long_save_gives_its_bytes_to_the_disk_in_steps() {
+    static STEPS: AtomicUsize = AtomicUsize::new(0);
+    let count = |_: &fs::File| {
+        STEPS.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    };
+    let (_folder, path, document) = document(&vec![7; 20 << 20]);
+    let volume = Volume {
+        clone: no_clone,
+        write_back: count,
+    };
+    write_on(volume, &document, &Control::default()).unwrap();
+    assert_eq!(STEPS.load(Ordering::Relaxed), 2, "after 8 MB and 16 MB");
+
+    let full = Volume {
+        write_back: |_| Err(io::ErrorKind::StorageFull.into()),
+        ..volume
+    };
+    let problem = write_on(full, &document, &Control::default()).err();
+    let message = problem.unwrap().message;
+    assert_eq!(message, "The disk has not enough space for copy.bin.");
+    assert_eq!(names(&path), ["data.bin"]);
+}
+
+/// Fails like a volume that cannot refuse the name of another file.
+fn no_free_name(file: NamedTempFile, _: &Path) -> Result<fs::File, PersistError> {
+    let error = Errno::NOTSUP.into();
+    Err(PersistError { error, file })
+}
+
+#[test]
+fn a_new_name_never_replaces_a_file() {
+    let (_folder, path, _) = document(b"earlier");
+    let new = || {
+        let file = NamedTempFile::with_prefix_in(".kogu-", path.parent().unwrap()).unwrap();
+        fs::write(file.path(), "new").unwrap();
+        file
+    };
+    for rename in [rename_to_free_name, no_free_name] {
+        let error = give_free_name(new(), &path, rename).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&path).unwrap(), b"earlier");
+        let target = path.with_file_name("free.bin");
+        give_free_name(new(), &target, rename).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        fs::remove_file(&target).unwrap();
+        assert_eq!(names(&path), ["data.bin"]);
+    }
+    let other = |file, _: &Path| {
+        Err(PersistError {
+            error: Errno::IO.into(),
+            file,
+        })
+    };
+    let target = path.with_file_name("free.bin");
+    let error = give_free_name(new(), &target, other).unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(5));
     assert_eq!(names(&path), ["data.bin"]);
 }
 

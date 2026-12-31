@@ -8,6 +8,8 @@ use std::{
     path::Path,
 };
 
+use crate::check;
+
 /// Replaces the flags of an open file. The header `sys/stat.h` lists the flags.
 ///
 /// # Errors
@@ -28,14 +30,6 @@ pub fn set_file_flags_at(path: &Path, flags: u32) -> io::Result<()> {
     let path = CString::new(path.as_os_str().as_bytes())?;
     // SAFETY: The text ends with a zero byte, and it lives until the end of the call.
     check(unsafe { libc::lchflags(path.as_ptr(), flags) })
-}
-
-fn check(result: libc::c_int) -> io::Result<()> {
-    if result == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
 }
 
 #[cfg(test)]

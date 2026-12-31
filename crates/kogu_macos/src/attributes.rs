@@ -9,6 +9,8 @@ use std::{
     ptr,
 };
 
+use crate::check;
+
 /// `_DELETE_OK` of `sys/unistd.h`. The crate `libc` does not have the constant.
 const DELETE_OK: libc::c_int = 1 << 12;
 
@@ -72,14 +74,6 @@ pub fn check_removal(path: &Path) -> io::Result<()> {
     let path = CString::new(path.as_os_str().as_bytes())?;
     // SAFETY: The text ends with a zero byte, and it lives until the end of the call.
     check(unsafe { libc::access(path.as_ptr(), DELETE_OK) })
-}
-
-fn check(result: libc::c_int) -> io::Result<()> {
-    if result == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
 }
 
 #[cfg(test)]

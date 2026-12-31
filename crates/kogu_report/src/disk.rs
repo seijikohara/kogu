@@ -70,7 +70,7 @@ fn replace(
     file.as_file()
         .set_permissions(Permissions::from_mode(mode))?;
     // The new content must be on the disk before the name leaves the earlier one.
-    file.as_file().sync_all()?;
+    kogu_macos::flush(file.as_file())?;
     file.persist(&path).map_err(|failure| failure.error)?;
     Ok(())
 }
@@ -94,8 +94,7 @@ struct Present {
     group: u32,
     flags: u32,
     created: Option<SystemTime>,
-    /// The file, or `None` if the user can only write into it.
-    file: Option<File>,
+    file: File,
 }
 
 impl Present {
@@ -112,14 +111,16 @@ impl Present {
             let message = "The name belongs to a folder or a device";
             return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
         }
-        OpenOptions::new().write(true).open(path)?;
+        let writable = OpenOptions::new().write(true).open(path)?;
         kogu_macos::check_removal(path)?;
         Ok(Some(Self {
             mode: metadata.mode() & PERMISSIONS,
             group: metadata.gid(),
             flags: metadata.st_flags() & (HIDDEN | NO_BACKUP),
             created: metadata.created().ok(),
-            file: File::open(path).ok(),
+            // The user can have only the permission to write. The access control list is
+            // available in both cases, and only a readable file gives its attributes.
+            file: File::open(path).unwrap_or(writable),
         }))
     }
 
@@ -137,14 +138,11 @@ impl Present {
         if self.flags != 0 {
             let _ = kogu_macos::set_file_flags(new, self.flags);
         }
-        let Some(file) = &self.file else {
-            return;
-        };
-        let _ = kogu_macos::copy_attributes(file, new);
+        let _ = kogu_macos::copy_attributes(&self.file, new);
         // The new content can have another encoding.
         let _ = kogu_macos::remove_attribute(new, TEXT_ENCODING);
         if !is_secret {
-            let _ = kogu_macos::copy_access_list(file, new);
+            let _ = kogu_macos::copy_access_list(&self.file, new);
         }
     }
 
@@ -374,6 +372,21 @@ mod tests {
         write(&path, b"second", false).unwrap();
         assert_eq!(mode(&path), 0o200);
         set_mode(&path, 0o600);
+        assert_eq!(fs::read(&path).unwrap(), b"second");
+    }
+
+    #[test]
+    fn a_file_that_nobody_can_read_keeps_its_access_list() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.txt");
+        fs::write(&path, "first").unwrap();
+        run("/bin/chmod", &["+a", "everyone deny read"], &path);
+        let expected = access(&path);
+        assert_eq!(expected.len(), 1, "{expected:?}");
+        write(&path, b"second", false).unwrap();
+        assert_eq!(access(&path), expected);
+        assert!(File::open(&path).is_err());
+        run("/bin/chmod", &["-N"], &path);
         assert_eq!(fs::read(&path).unwrap(), b"second");
     }
 
