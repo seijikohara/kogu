@@ -107,6 +107,45 @@ pub struct Step {
     pub predicates: Vec<Expression>,
 }
 
+impl Expression {
+    /// Returns whether the value is a number. As a predicate, a number is a position.
+    pub const fn is_number(&self) -> bool {
+        match self {
+            Self::Number(_) | Self::Negative(_) => true,
+            Self::Binary(operator, ..) => matches!(
+                operator,
+                Operator::Add
+                    | Operator::Subtract
+                    | Operator::Multiply
+                    | Operator::Divide
+                    | Operator::Remainder
+            ),
+            Self::Call(function, _) => function.is_number(),
+            Self::Text(_) | Self::Filter(..) | Self::Path(..) => false,
+        }
+    }
+
+    /// Returns whether the result of a predicate depends on the position of the node, or on
+    /// the number of nodes.
+    pub fn needs_position(&self) -> bool {
+        self.is_number() || self.has_position()
+    }
+
+    /// Returns whether an expression calls `position` or `last` for its own node. A predicate
+    /// inside the expression has other nodes.
+    fn has_position(&self) -> bool {
+        match self {
+            Self::Text(_) | Self::Number(_) => false,
+            Self::Negative(value) | Self::Filter(value, _) => value.has_position(),
+            Self::Path(Start::Nodes(value), _) => value.has_position(),
+            Self::Path(..) => false,
+            Self::Binary(_, left, right) => left.has_position() || right.has_position(),
+            Self::Call(Function::Position | Function::Last, _) => true,
+            Self::Call(_, arguments) => arguments.iter().any(Self::has_position),
+        }
+    }
+}
+
 /// The direction of a step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Axis {
@@ -134,6 +173,13 @@ pub enum Axis {
     PrecedingSibling,
     /// The node.
     Itself,
+}
+
+impl Axis {
+    /// Returns whether two different nodes can have a common node in the direction.
+    pub const fn can_repeat(self) -> bool {
+        !matches!(self, Self::Itself | Self::Child | Self::Attribute)
+    }
 }
 
 const AXES: &[(&str, Axis)] = &[

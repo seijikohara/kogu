@@ -16,6 +16,9 @@ use crate::xml::{Attribute, Tree, XmlKind, decode_attribute, normalize_lines};
 /// context, so a short query can otherwise need the square of the number of nodes. A text
 /// with 1 MB has up to 250,000 nodes, and a usual query looks at each of them a few times.
 const MAX_VISITS: usize = 20_000_000;
+/// The highest number of steps at the end of a path that run for one node at a time. Each of
+/// the steps needs a part of the stack.
+const MAX_LAZY_STEPS: usize = 10;
 /// The number of nodes between two checks for a cancellation.
 const CHECK_INTERVAL: usize = 1_000;
 
@@ -29,6 +32,9 @@ pub struct Context {
     /// The number of nodes.
     pub size: usize,
 }
+
+/// Receives a node of a result, and returns whether the search can stop.
+type Receiver<'a> = dyn FnMut(NodeId) -> Result<bool, Problem> + 'a;
 
 /// Runs expressions on a tree.
 #[derive(Debug)]
@@ -104,16 +110,77 @@ impl<'a> Evaluator<'a> {
                 Value::Nodes(nodes)
             }
             Expression::Path(start, steps) => {
-                let mut nodes = match start {
-                    Start::Document => vec![NodeId::new(0)],
-                    Start::Current => vec![context.node],
-                    Start::Nodes(value) => self.nodes(value, context)?,
-                };
-                for step in steps {
-                    nodes = self.step(&nodes, step)?;
-                }
-                Value::Nodes(nodes)
+                Value::Nodes(self.steps(self.start(start, context)?, steps)?)
             }
+        })
+    }
+
+    /// Returns the truth value of an expression. The first node of a path is sufficient.
+    ///
+    /// # Errors
+    ///
+    /// Returns a problem if an operand has a wrong type, or if the user canceled the tool.
+    pub fn is_true(&self, expression: &Expression, context: Context) -> Result<bool, Problem> {
+        match expression {
+            Expression::Path(start, steps) => {
+                self.has_node(start, steps, context, &mut |_| Ok(true))
+            }
+            _ => Ok(self.evaluate(expression, context)?.is_true()),
+        }
+    }
+
+    fn start(&self, start: &Start, context: Context) -> Result<Vec<NodeId>, Problem> {
+        match start {
+            Start::Document => Ok(vec![NodeId::new(0)]),
+            Start::Current => Ok(vec![context.node]),
+            Start::Nodes(value) => self.nodes(value, context),
+        }
+    }
+
+    fn steps(&self, mut nodes: Vec<NodeId>, steps: &[Step]) -> Result<Vec<NodeId>, Problem> {
+        for step in steps {
+            nodes = self.step(&nodes, step)?;
+        }
+        Ok(nodes)
+    }
+
+    /// Returns whether a path has a node that the receiver accepts. The nodes have no order,
+    /// and the search stops at the first accepted node.
+    fn has_node(
+        &self,
+        start: &Start,
+        steps: &[Step],
+        context: Context,
+        receiver: &mut Receiver,
+    ) -> Result<bool, Problem> {
+        // The last steps never find a node twice, so they can run for one node at a time. The
+        // step before them compares its nodes, and it needs all contexts in their order.
+        let last_steps = steps.iter().rev();
+        let last_steps = last_steps
+            .take(MAX_LAZY_STEPS)
+            .take_while(|step| !step.axis.can_repeat());
+        let first = steps.len().saturating_sub(last_steps.count() + 1);
+        let nodes = self.steps(self.start(start, context)?, &steps[..first])?;
+        self.search(&nodes, &steps[first..], receiver)
+    }
+
+    /// Runs the first step, and the other ones for each of its nodes.
+    fn search(
+        &self,
+        nodes: &[NodeId],
+        steps: &[Step],
+        receiver: &mut Receiver,
+    ) -> Result<bool, Problem> {
+        let Some((step, steps)) = steps.split_first() else {
+            for node in nodes {
+                if receiver(*node)? {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        };
+        self.walk(nodes, step, &mut |node| {
+            self.search(&[node], steps, &mut *receiver)
         })
     }
 
@@ -141,18 +208,36 @@ impl<'a> Evaluator<'a> {
             nodes.dedup();
             return Ok(Value::Nodes(nodes));
         }
-        let left = self.evaluate(left, context)?;
         match operator {
-            Operator::And if !left.is_true() => return Ok(Value::Boolean(false)),
-            Operator::Or if left.is_true() => return Ok(Value::Boolean(true)),
+            Operator::And => {
+                let is_true = self.is_true(left, context)? && self.is_true(right, context)?;
+                return Ok(Value::Boolean(is_true));
+            }
+            Operator::Or => {
+                let is_true = self.is_true(left, context)? || self.is_true(right, context)?;
+                return Ok(Value::Boolean(is_true));
+            }
+            Operator::Equal | Operator::NotEqual => {
+                // The order of the operands has no effect. The search in the path with more
+                // nodes can stop early.
+                let (path, other) = match (left, right) {
+                    (Expression::Path(..), _) if is_near(right) => (left, right),
+                    _ => (right, left),
+                };
+                if let Expression::Path(start, steps) = path {
+                    let other = self.evaluate(other, context)?;
+                    let is_true = self.has_equal(operator, start, steps, &other, context)?;
+                    return Ok(Value::Boolean(is_true));
+                }
+            }
             _ => {}
         }
+        let left = self.evaluate(left, context)?;
         let right = self.evaluate(right, context)?;
         let calculate = |function: fn(f64, f64) -> f64| {
             Value::Number(function(self.number(&left), self.number(&right)))
         };
         Ok(match operator {
-            Operator::And | Operator::Or => Value::Boolean(right.is_true()),
             Operator::Add => calculate(|a, b| a + b),
             Operator::Subtract => calculate(|a, b| a - b),
             Operator::Multiply => calculate(|a, b| a * b),
@@ -160,6 +245,53 @@ impl<'a> Evaluator<'a> {
             Operator::Remainder => calculate(|a, b| a % b),
             _ => Value::Boolean(self.compare(operator, &left, &right)?),
         })
+    }
+
+    /// Compares the nodes of a path with a value as in section 3.4 of the specification. The
+    /// search stops at the first node that makes the comparison true.
+    fn has_equal(
+        &self,
+        operator: Operator,
+        start: &Start,
+        steps: &[Step],
+        other: &Value,
+        context: Context,
+    ) -> Result<bool, Problem> {
+        let text = |node| {
+            self.look_at(1)?;
+            Ok(self.node_text(node))
+        };
+        match other {
+            Value::Boolean(value) => {
+                let has_node = self.has_node(start, steps, context, &mut |_| Ok(true))?;
+                Ok(compare_booleans(operator, has_node, *value))
+            }
+            Value::Number(number) => self.has_node(start, steps, context, &mut |node| {
+                Ok(compare_numbers(operator, to_number(&text(node)?), *number))
+            }),
+            Value::Text(_) | Value::Nodes(_) => {
+                let others: HashSet<_> = self.texts(other)?.into_iter().collect();
+                if others.is_empty() {
+                    return Ok(false);
+                }
+                self.has_node(start, steps, context, &mut |node| {
+                    Ok(compare_text(operator, &text(node)?, &others))
+                })
+            }
+        }
+    }
+
+    /// Returns the text of each node, or the text of another value.
+    fn texts(&self, value: &Value) -> Result<Vec<String>, Problem> {
+        let Value::Nodes(nodes) = value else {
+            return Ok(vec![self.text(value)]);
+        };
+        let mut texts = Vec::with_capacity(nodes.len());
+        for node in nodes {
+            self.look_at(1)?;
+            texts.push(self.node_text(*node));
+        }
+        Ok(texts)
     }
 
     /// Compares two values as in section 3.4 of the specification.
@@ -170,35 +302,19 @@ impl<'a> Evaluator<'a> {
         if let Value::Boolean(value) = right {
             return Ok(compare_booleans(operator, left.is_true(), *value));
         }
-        let texts = |value: &Value| -> Result<Vec<String>, Problem> {
-            let Value::Nodes(nodes) = value else {
-                return Ok(vec![self.text(value)]);
-            };
-            let mut texts = Vec::with_capacity(nodes.len());
-            for node in nodes {
-                self.look_at(1)?;
-                texts.push(self.node_text(*node));
-            }
-            Ok(texts)
-        };
         let is_number = matches!(left, Value::Number(_)) || matches!(right, Value::Number(_));
         let is_equality = matches!(operator, Operator::Equal | Operator::NotEqual);
         if is_equality && !is_number {
-            let left: HashSet<_> = texts(left)?.into_iter().collect();
-            let right = texts(right)?;
-            return Ok(match operator {
-                Operator::Equal => right.iter().any(|text| left.contains(text)),
-                // A pair with two different texts exists except if all texts are equal.
-                _ => right
-                    .iter()
-                    .any(|text| left.len() > usize::from(left.contains(text))),
-            });
+            let left: HashSet<_> = self.texts(left)?.into_iter().collect();
+            let right = self.texts(right)?;
+            return Ok(right.iter().any(|text| compare_text(operator, text, &left)));
         }
         let numbers = |value: &Value| -> Result<Vec<f64>, Problem> {
             if let Value::Number(number) = value {
                 return Ok(vec![*number]);
             }
-            Ok(texts(value)?.iter().map(|text| to_number(text)).collect())
+            let texts = self.texts(value)?;
+            Ok(texts.iter().map(|text| to_number(text)).collect())
         };
         let left = numbers(left)?;
         let right = numbers(right)?;
@@ -213,13 +329,32 @@ impl<'a> Evaluator<'a> {
 
     /// Returns the nodes of a step from all nodes. The nodes have the order of the source.
     fn step(&self, nodes: &[NodeId], step: &Step) -> Result<Vec<NodeId>, Problem> {
+        let mut result = Vec::new();
+        self.walk(nodes, step, &mut |node| {
+            result.push(node);
+            Ok(false)
+        })?;
+        if !result.is_sorted() {
+            result.sort_unstable();
+        }
+        Ok(result)
+    }
+
+    /// Gives each node of a step to the receiver once. The contexts have the order of the
+    /// source. Returns whether the receiver stopped the search.
+    fn walk(
+        &self,
+        nodes: &[NodeId],
+        step: &Step,
+        receiver: &mut Receiver,
+    ) -> Result<bool, Problem> {
         // Two contexts never have a common child or attribute.
-        let can_repeat =
-            nodes.len() > 1 && !matches!(step.axis, Axis::Itself | Axis::Child | Axis::Attribute);
-        let has_predicates = !step.predicates.is_empty();
+        let can_repeat = nodes.len() > 1 && step.axis.can_repeat();
+        // Without a position, the predicates give the same result for each context.
+        let needs_position = step.predicates.iter().any(Expression::needs_position);
         // The other contexts have no node that is not before the last one too.
         let nodes = match nodes {
-            [.., last] if step.axis == Axis::Preceding && !has_predicates => {
+            [.., last] if step.axis == Axis::Preceding && !needs_position => {
                 std::slice::from_ref(last)
             }
             _ => nodes,
@@ -230,35 +365,53 @@ impl<'a> Evaluator<'a> {
             _ => None,
         };
         let mut seen = HashSet::new();
-        let mut result = Vec::new();
         for node in nodes {
             self.control.check()?;
             let mut found = Vec::new();
             for other in self.axis(*node, step.axis) {
                 self.look_at(1)?;
                 // An earlier context had the node, and all nodes after it in the direction.
-                if can_repeat && !has_predicates && !seen.insert(other) {
+                if can_repeat && !needs_position && !seen.insert(other) {
                     break;
                 }
-                if self.is_match(other, step) {
+                if !self.is_match(other, step) {
+                    continue;
+                }
+                if needs_position {
                     found.push(other);
                     if last_position == Some(Value::from(found.len())) {
                         break;
                     }
+                } else if self.has_all(other, &step.predicates)? && receiver(other)? {
+                    return Ok(true);
                 }
             }
             for predicate in &step.predicates {
                 found = self.filter(found, predicate)?;
             }
-            if can_repeat && has_predicates {
-                found.retain(|node| seen.insert(*node));
+            for other in found {
+                if (!can_repeat || seen.insert(other)) && receiver(other)? {
+                    return Ok(true);
+                }
             }
-            result.append(&mut found);
         }
-        if !result.is_sorted() {
-            result.sort_unstable();
+        Ok(false)
+    }
+
+    /// Returns whether all predicates are true for a node. No predicate needs a position.
+    fn has_all(&self, node: NodeId, predicates: &[Expression]) -> Result<bool, Problem> {
+        let context = Context {
+            node,
+            position: 1,
+            size: 1,
+        };
+        for predicate in predicates {
+            self.look_at(1)?;
+            if !self.is_true(predicate, context)? {
+                return Ok(false);
+            }
         }
-        Ok(result)
+        Ok(true)
     }
 
     /// Keeps the nodes for which a predicate is true. A number is a position.
@@ -273,9 +426,10 @@ impl<'a> Evaluator<'a> {
                 position,
                 size,
             };
-            let is_kept = match self.evaluate(predicate, context)? {
-                number @ Value::Number(_) => number == Value::from(position),
-                value => value.is_true(),
+            let is_kept = if predicate.is_number() {
+                self.evaluate(predicate, context)? == Value::from(position)
+            } else {
+                self.is_true(predicate, context)?
             };
             if is_kept {
                 kept.push(node);
@@ -489,6 +643,26 @@ impl<'a> Evaluator<'a> {
         std::iter::successors(Some(first), |id| {
             self.is_text_after(*id, id + 1).then(|| id + 1)
         })
+    }
+}
+
+/// Returns whether an operand of a comparison has only nodes close to the current one. The
+/// other values also need no search.
+fn is_near(expression: &Expression) -> bool {
+    let Expression::Path(start, steps) = expression else {
+        return true;
+    };
+    let is_near = |step: &Step| step.axis == Axis::Parent || !step.axis.can_repeat();
+    matches!(start, Start::Current) && steps.iter().all(is_near)
+}
+
+/// Returns whether a text and one of the others make an equality or an inequality true.
+fn compare_text(operator: Operator, text: &str, others: &HashSet<String>) -> bool {
+    let is_equal = others.contains(text);
+    match operator {
+        Operator::Equal => is_equal,
+        // A pair with two different texts exists except if all texts are equal.
+        _ => others.len() > usize::from(is_equal),
     }
 }
 

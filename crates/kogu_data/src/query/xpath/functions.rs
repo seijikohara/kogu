@@ -178,6 +178,22 @@ impl Function {
         Some(entry.1)
     }
 
+    /// Returns whether the result is a number.
+    pub const fn is_number(self) -> bool {
+        matches!(
+            self,
+            Self::Ceiling
+                | Self::Count
+                | Self::Floor
+                | Self::Last
+                | Self::Number
+                | Self::Position
+                | Self::Round
+                | Self::Sum
+                | Self::TextLength
+        )
+    }
+
     /// Returns the permitted numbers of arguments.
     pub fn arguments(self) -> RangeInclusive<usize> {
         self.entry().map_or(0..=0, |entry| entry.2.clone())
@@ -207,7 +223,13 @@ pub fn call(
 ) -> Result<Value, Problem> {
     let values: Result<Vec<_>, _> = arguments
         .iter()
-        .map(|argument| evaluator.evaluate(argument, context))
+        .map(|argument| match function {
+            // The truth value needs only the first node.
+            Function::Boolean | Function::Not => {
+                evaluator.is_true(argument, context).map(Value::Boolean)
+            }
+            _ => evaluator.evaluate(argument, context),
+        })
         .collect();
     let values = values?;
     // A missing argument is the current node.

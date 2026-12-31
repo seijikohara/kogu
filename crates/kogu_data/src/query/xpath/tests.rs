@@ -265,3 +265,87 @@ fn a_query_has_a_limit() {
         assert!(!problem.hint.is_empty());
     }
 }
+
+/// The program `xmllint --xpath` has the same result for each condition.
+#[test]
+fn a_condition_needs_only_the_first_match() {
+    let source = "<r><a x='1'><b/><c>2</c></a><a x='2'><b y='1'>3</b></a>\
+                  <a x='1'><c>2</c><c>4</c></a><a/></r>";
+    for (condition, expected) in [
+        ("@x = following-sibling::a/@x", &[1][..]),
+        ("@x != following-sibling::a/@x", &[1, 2]),
+        ("following-sibling::a/@x = @x", &[1]),
+        ("c = preceding::c", &[3]),
+        ("not(following-sibling::a[@x])", &[3, 4]),
+        ("c = 2", &[1, 3]),
+        ("c != 2", &[3]),
+        ("c = true()", &[1, 3]),
+        ("@x = false()", &[4]),
+        ("c = '4'", &[3]),
+        ("c != '2'", &[3]),
+        ("b != 1", &[1, 2]),
+        ("following-sibling::a[2]", &[1, 2]),
+        ("following-sibling::a[last()]/c", &[]),
+        ("following-sibling::a[position() = 2]/b", &[]),
+        ("following-sibling::a[count(c)]", &[1]),
+        ("(b | c) = following::c", &[1]),
+        (".//@y or @x = 1 and c", &[1, 2, 3]),
+        ("b/ancestor::*/following-sibling::a/c", &[1, 2]),
+        ("self::a/child::c/parent::a/@x = 1", &[1, 3]),
+        ("c = c", &[1, 3]),
+        ("c != c", &[3]),
+        ("boolean(following-sibling::a[@x=1])", &[1, 2]),
+        ("count(c)", &[1]),
+        ("c[following-sibling::c] = 2", &[3]),
+        ("//b/@y = @x", &[1, 3]),
+        ("'x'", &[1, 2, 3, 4]),
+        ("string(@x)", &[1, 2, 3]),
+        ("c/preceding-sibling::*/@y != c", &[]),
+        ("(following-sibling::a)[2]/c", &[1]),
+        ("following-sibling::a/c[2]", &[1, 2]),
+        ("missing != following::c", &[]),
+    ] {
+        let expected: Vec<_> = expected.iter().map(|n| format!("/r/a[{n}]")).collect();
+        let found = query(source, &format!("/r/a[{condition}]")).unwrap();
+        assert_eq!(found, expected.join(" "), "{condition}");
+    }
+}
+
+/// The program `xmllint --xpath` has the same counts, for some queries with a shorter text.
+#[test]
+fn a_condition_about_many_siblings_ends() {
+    let same = format!("<r>{}</r>", "<i>1</i>".repeat(8_000));
+    let repeated: String = (0..8_000)
+        .map(|n| format!("<i id='{}'/>", n % 100))
+        .collect();
+    let repeated = format!("<r>{repeated}</r>");
+    for (source, path, expected) in [
+        (
+            &repeated,
+            "//i[not(@id = preceding-sibling::i/@id)]/@id",
+            "100",
+        ),
+        (&repeated, "//i[preceding-sibling::i/@id = @id]", "7900"),
+        (&repeated, "//i[@id != following::i/@id]", "7999"),
+        (&same, "//i[following-sibling::i]", "7999"),
+        (&same, "//i[not(following-sibling::i)]", "1"),
+        (&same, "//i[boolean(preceding::text())]", "7999"),
+        (
+            &same,
+            "//i[preceding-sibling::i and not(following-sibling::i)]",
+            "1",
+        ),
+        (&same, "//i[//i = 1]", "8000"),
+        (&same, "//i[following-sibling::i[. = 1]]", "7999"),
+    ] {
+        let found = query(source, &format!("count({path})"));
+        assert_eq!(found.as_deref(), Ok(expected), "{path}");
+    }
+}
+
+/// Each step without a predicate needs only a small part of the stack.
+#[test]
+fn a_condition_can_have_many_steps() {
+    let steps = "/.".repeat(100_000);
+    assert_eq!(query("<a/>", &format!("/a[.{steps}]")).unwrap(), "/a");
+}

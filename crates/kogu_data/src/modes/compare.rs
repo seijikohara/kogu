@@ -33,7 +33,14 @@ pub fn run(
         let left_tree = xml::read(&left.text, control)?;
         let right_tree = xml::read(&right.text, control).map_err(in_other)?;
         let differences = xml::compare(&left_tree, &right_tree, control)?;
-        return Ok(report(differences, Vec::new(), left.format, right.format));
+        let notes = uncompared(&left_tree, &right_tree);
+        if differences.counts == [0; 3] && !notes.is_empty() {
+            let conclusion = "The compared values are the same, but other parts of the contents \
+                              are different.";
+            let report = Report::new().note(Tone::Caution, conclusion);
+            return Ok(notes.into_iter().fold(report, Report::with));
+        }
+        return Ok(report(differences, notes, left.format, right.format));
     }
     let left_values = read(left, control)?;
     let right_values = read(right, control).map_err(in_other)?;
@@ -60,6 +67,23 @@ pub fn run(
     let (left_root, right_root) = (left_values.into_root(), right_values.into_root());
     let differences = compare(&left_root, &right_root, ignores_types, control)?;
     Ok(report(differences, notes, left.format, right.format))
+}
+
+/// Returns cautions about the different parts of two XML texts that the comparison ignores.
+fn uncompared(left: &xml::Tree, right: &xml::Tree) -> Vec<Note> {
+    let mut notes = Vec::new();
+    if !xml::has_same_doctype(left, right) {
+        notes.push(caution(
+            "The document type declarations are different. The comparison ignores them, so an \
+             entity can have another text.",
+        ));
+    }
+    if !xml::has_same_instructions(left, right) {
+        notes.push(caution(
+            "The processing instructions are different. The comparison ignores them.",
+        ));
+    }
+    notes
 }
 
 /// Returns sentences about the parts of XML that the values do not contain.

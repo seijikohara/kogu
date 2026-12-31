@@ -176,6 +176,63 @@ fn xml_without_a_difference_is_the_same() {
     assert_eq!(rows(&report), ["/a/@b \"1\\n2\" \"1 2\" Changed"]);
 }
 
+/// `xmllint --noent` shows another text for the entity `e` of the two texts, so the values can
+/// be different.
+#[test]
+fn xml_with_other_declarations_or_instructions_has_a_caution() {
+    const PARTLY: &str = "The compared values are the same, but other parts of the contents are \
+                          different.";
+    const TYPES: &str = "The document type declarations are different. The comparison ignores \
+                         them, so an entity can have another text.";
+    const INSTRUCTIONS: &str =
+        "The processing instructions are different. The comparison ignores them.";
+    for (left, right, expected) in [
+        (
+            "<!DOCTYPE r [<!ENTITY e \"1\">]><r>&e;</r>",
+            "<!DOCTYPE r [<!ENTITY e \"2\">]><r>&e;</r>",
+            &[TYPES][..],
+        ),
+        (
+            "<!DOCTYPE r [<!ATTLIST r a CDATA '1'>]><r/>",
+            "<r/>",
+            &[TYPES],
+        ),
+        (
+            "<!DOCTYPE r SYSTEM 'a.dtd'><r/>",
+            "<!DOCTYPE r SYSTEM 'b.dtd'><r/>",
+            &[TYPES],
+        ),
+        (
+            "<?xml-stylesheet href=\"a\"?><r/>",
+            "<?xml-stylesheet href=\"b\"?><r/>",
+            &[INSTRUCTIONS],
+        ),
+        ("<r><?a?><?b?></r>", "<r><?b?><?a?></r>", &[INSTRUCTIONS]),
+        (
+            "<!DOCTYPE r []><r/>",
+            "<r><?a?></r>",
+            &[TYPES, INSTRUCTIONS],
+        ),
+    ] {
+        let mut expected: Vec<_> = expected.iter().map(|text| (Tone::Caution, *text)).collect();
+        // The other differences keep their conclusion.
+        let changed = compare(left, &right.replace("<r", "<r z='1'"));
+        assert_eq!(notes(&changed)[1..], expected, "{left} {right}");
+        assert_eq!(rows(&changed).len(), 1);
+        expected.insert(0, (Tone::Caution, PARTLY));
+        assert_eq!(notes(&compare(left, right)), expected, "{left} {right}");
+    }
+    for (left, right) in [
+        (
+            "<!DOCTYPE r [\n<!ENTITY e '1'>]><?a b?><r>&e;</r>",
+            "<?xml version='1.0'?>\n<!DOCTYPE  r  [\r\n<!ENTITY e '1'>] ><r>&e;<?a  b ?></r>",
+        ),
+        ("<!DOCTYPE r><r/>", "<r/>"),
+    ] {
+        assert_eq!(notes(&compare(left, right)), [(Tone::Good, SAME)], "{left}");
+    }
+}
+
 #[test]
 fn a_comparison_with_another_format_tells_what_it_ignores() {
     let order = "On the left: 1 element has elements with different names in a mixed order. The \

@@ -1,12 +1,12 @@
 //! Finds the differences between two XML texts.
 
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 use kogu_tool::{Control, Problem};
 
 use super::{
     format::{Inside, inside},
-    tree::{Attribute, Element, Tree, XmlKind, decode_attribute},
+    tree::{Attribute, Element, Tree, XmlKind, decode_attribute, normalize_lines},
 };
 use crate::{
     compare::{Change, Differences},
@@ -19,7 +19,7 @@ use crate::{
 const MAX_DISTANCE: usize = 100;
 
 /// Compares two trees in the order of their nodes. The order of the attributes, the comments,
-/// the instructions, and the indentation between elements have no effect.
+/// the instructions, the document type, and the indentation between elements have no effect.
 ///
 /// # Errors
 ///
@@ -36,6 +36,37 @@ pub fn compare(left: &Tree, right: &Tree, control: &Control) -> Result<Differenc
     comparison.path.push(comparison.left.name(&root).to_owned());
     comparison.pair(&root, &other)?;
     Ok(comparison.result)
+}
+
+/// Returns whether two trees have the same document type: the place of the external part, and
+/// the text of the internal part. A document type with only a name has no effect.
+pub fn has_same_doctype(left: &Tree, right: &Tree) -> bool {
+    let content = |tree: &Tree| {
+        let mut nodes = tree.nodes.iter();
+        let node = nodes.find(|node| matches!(node.kind, XmlKind::Doctype))?;
+        let text = &tree.source[node.span.clone()];
+        let text = text.trim_start_matches("<!DOCTYPE").trim_start();
+        let text = text.strip_suffix('>').unwrap_or(text);
+        let start = text.find(|c: char| c.is_ascii_whitespace() || c == '[')?;
+        let content = text[start..].trim();
+        (!content.is_empty()).then(|| normalize_lines(content).into_owned())
+    };
+    content(left) == content(right)
+}
+
+/// Returns whether two trees have the same processing instructions in the same order. The XML
+/// declaration is not an instruction.
+pub fn has_same_instructions(left: &Tree, right: &Tree) -> bool {
+    instructions(left).eq(instructions(right))
+}
+
+fn instructions<'a>(tree: &'a Tree) -> impl Iterator<Item = (&'a str, Cow<'a, str>)> {
+    tree.nodes.iter().filter_map(|node| match node.kind {
+        XmlKind::Instruction(target, content) if target != "xml" => {
+            Some((target, normalize_lines(content)))
+        }
+        _ => None,
+    })
 }
 
 /// A part of an element that the comparison looks at.
