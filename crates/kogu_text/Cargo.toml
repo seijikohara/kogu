@@ -12,8 +12,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+ammonia = "4.2"
+comrak = { version = "1.5", default-features = false }
 fancy-regex = "0.22"
 fastrand = "2.5"
+html5ever = "0.40"
 kogu_tool.workspace = true
 regex = "1.13"
 regex-syntax = "0.8"

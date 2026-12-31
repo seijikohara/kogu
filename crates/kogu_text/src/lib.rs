@@ -4,6 +4,7 @@ mod characters;
 mod compare;
 mod letter_case;
 mod lists;
+mod markdown;
 mod outcome;
 mod regex_tool;
 
@@ -17,6 +18,7 @@ pub fn tools() -> Vec<Box<dyn Tool>> {
         Box::new(letter_case::LetterCase),
         Box::new(lists::Lists),
         Box::new(characters::Characters),
+        Box::new(markdown::Markdown),
     ]
 }
 
