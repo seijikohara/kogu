@@ -4529,6 +4529,7 @@ dependencies = [
  "encoding_rs",
  "jiff 1.1.1",
  "kogu_tool",
+ "regex-syntax",
  "serde",
  "serde_json",
  "tempfile",
