@@ -7,12 +7,15 @@ use zxcvbn::{
     time_estimates::CrackTimeSeconds,
 };
 
-/// The number of characters that the library uses.
-const CHARACTERS_USED: usize = 100;
+/// The number of characters that the check uses. The time of the library grows faster than
+/// the length, and a password with many symbols needs the most time.
+const CHARACTERS_USED: usize = 64;
 
 /// Describes the strength of a password. The result does not contain the password.
 pub fn check(password: &str) -> Report {
-    let result = zxcvbn::zxcvbn(password, &[]);
+    let rest = password.char_indices().nth(CHARACTERS_USED);
+    let start = rest.map_or(password, |(end, _)| &password[..end]);
+    let result = zxcvbn::zxcvbn(start, &[]);
     let (rating, share, tone) = match result.score() {
         Score::Zero => ("very weak", 0.2, Tone::Bad),
         Score::One => ("weak", 0.4, Tone::Bad),
@@ -65,7 +68,7 @@ pub fn check(password: &str) -> Report {
             ),
         ],
     );
-    if password.chars().nth(CHARACTERS_USED).is_some() {
+    if rest.is_some() {
         let text = format!("The result applies to the first {CHARACTERS_USED} characters.");
         report = report.note(Tone::Plain, text);
     }

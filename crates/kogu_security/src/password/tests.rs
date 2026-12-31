@@ -291,15 +291,31 @@ fn a_long_password_does_not_stop_the_check() {
     for part in [
         "a", "ab", "aZ", "a4", "値", "19901231", "qwerty", "\0", "aB3$x",
     ] {
-        for length in [100, 101, 1_000_000] {
+        for length in [64, 65, 1_000_000] {
             let password: String = part.chars().cycle().take(length).collect();
             let report = check(&password);
             let has_note = notes(&report)
                 .iter()
-                .any(|(_, text)| text.contains("first 100 characters"));
-            assert_eq!(has_note, length > 100, "{part}");
+                .any(|(_, text)| text.contains("first 64 characters"));
+            assert_eq!(has_note, length > 64, "{part}");
         }
     }
+}
+
+#[test]
+fn the_check_uses_only_the_start_of_a_long_password() {
+    let start = "aB3$x".repeat(13);
+    let start = &start[..64];
+    let facts = |password: &str| {
+        let report = check(password);
+        let facts = report.parts.into_iter().find_map(|part| match part {
+            Part::Facts(facts) => Some(facts),
+            _ => None,
+        });
+        facts.unwrap()
+    };
+    // Other characters after the limit have no effect.
+    assert_eq!(facts(start), facts(&format!("{start}Zq7!wK値")));
 }
 
 #[test]
