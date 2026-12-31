@@ -225,3 +225,18 @@ fn an_unknown_text_can_go_to_a_selected_tool(cx: &mut TestAppContext) {
     assert_eq!(desk.tool(), Some("lookup"));
     assert_eq!(desk.input().text("name"), "localhost");
 }
+
+/// The search of an editor is slow in a long line, and Escape removes the value.
+#[gpui_kit::test]
+fn the_field_has_no_search(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.write("Ruler");
+    let field = desk.act(|window, cx| window.focused_input(cx));
+    let field = field.unwrap().as_editor().unwrap().clone();
+    desk.press("cmd-f");
+    assert!(!desk.cx.update(|cx| field.read(cx).search_session().open));
+    // The focus stays in the field.
+    desk.write("s");
+    desk.press("enter");
+    assert_eq!(desk.input().text("source"), "Rulers");
+}

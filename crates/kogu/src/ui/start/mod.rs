@@ -85,7 +85,9 @@ impl Start {
             .detach();
         cx.observe_global::<Settings>(|_, cx| cx.notify()).detach();
         let editor = cx.new(|cx| {
+            // The search of the editor is slow in a long line, and each tool has a search.
             EditorState::new(window, cx)
+                .searchable(false)
                 .line_number(false)
                 .folding(false)
                 .auto_close(false)
