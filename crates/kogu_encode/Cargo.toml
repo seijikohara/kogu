@@ -12,7 +12,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+data-encoding = "2.12.0"
 kogu_tool.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 kogu_tool = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
