@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, Global, Hsla, Pixels, Rems, WindowAppearance,
+    Anchor, App, Global, Hsla, Pixels, Rems, WindowAppearance,
     component::{ActiveTheme as _, Theme, ThemeConfig, ThemeMode, ThemeSet},
     px, rems, rgb,
 };
@@ -60,6 +60,8 @@ pub fn apply(appearance: WindowAppearance, cx: &mut App) {
     Theme::update(cx, |theme| {
         theme.light_theme = light;
         theme.dark_theme = dark;
+        // The top right corner has the buttons of the page and of the first result.
+        theme.notification.placement = Anchor::BottomRight;
     });
     Theme::change(appearance, None, cx);
 }
@@ -152,6 +154,7 @@ mod tests {
             for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
                 apply(appearance, cx);
                 let theme = cx.theme();
+                assert_eq!(theme.notification.placement, Anchor::BottomRight);
                 let surfaces = [
                     theme.background,
                     theme.sidebar,
