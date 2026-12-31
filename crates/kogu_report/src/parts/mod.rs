@@ -7,6 +7,7 @@ mod bytes;
 mod download;
 mod facts;
 mod files;
+mod markdown;
 mod marks;
 mod meter;
 mod note;
@@ -115,7 +116,7 @@ pub fn create(
         Part::Diff(_) => section::<pending::Pending<Diff>>,
         Part::Tree(_) => section::<tree::TreeSection>,
         Part::Bytes(_) => section::<bytes::BytesSection>,
-        Part::Markdown(_) => section::<pending::Pending<String>>,
+        Part::Markdown(_) => section::<markdown::MarkdownSection>,
         Part::Files(_) => section::<files::FilesSection>,
     };
     create(report, index, host, window, cx)

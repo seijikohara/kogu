@@ -4,6 +4,7 @@ mod bytes;
 mod facts;
 mod files;
 mod layout;
+mod markdown;
 mod marks;
 mod parts;
 mod picture;
