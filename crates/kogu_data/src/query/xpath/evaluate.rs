@@ -296,6 +296,12 @@ impl<'a> Evaluator<'a> {
 
     /// Compares two values as in section 3.4 of the specification.
     fn compare(&self, operator: Operator, left: &Value, right: &Value) -> Result<bool, Problem> {
+        let is_equality = matches!(operator, Operator::Equal | Operator::NotEqual);
+        let has_nodes = matches!(left, Value::Nodes(_)) || matches!(right, Value::Nodes(_));
+        if !is_equality && !has_nodes {
+            let (left, right) = (self.number(left), self.number(right));
+            return Ok(compare_numbers(operator, left, right));
+        }
         if let Value::Boolean(value) = left {
             return Ok(compare_booleans(operator, *value, right.is_true()));
         }
@@ -303,7 +309,6 @@ impl<'a> Evaluator<'a> {
             return Ok(compare_booleans(operator, left.is_true(), *value));
         }
         let is_number = matches!(left, Value::Number(_)) || matches!(right, Value::Number(_));
-        let is_equality = matches!(operator, Operator::Equal | Operator::NotEqual);
         if is_equality && !is_number {
             let left: HashSet<_> = self.texts(left)?.into_iter().collect();
             let right = self.texts(right)?;
