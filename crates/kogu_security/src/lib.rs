@@ -6,6 +6,7 @@ mod clock;
 mod hash;
 mod jwt;
 mod keys;
+mod password;
 mod password_hash;
 mod pem;
 mod random;
@@ -21,6 +22,7 @@ pub fn tools() -> Vec<Box<dyn Tool>> {
         Box::new(certificate::Certificate),
         Box::new(hash::Hash),
         Box::new(password_hash::PasswordHash),
+        Box::new(password::Password),
     ]
 }
 
