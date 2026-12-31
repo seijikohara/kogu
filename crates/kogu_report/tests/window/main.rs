@@ -2,6 +2,7 @@
 
 mod bytes;
 mod facts;
+mod files;
 mod layout;
 mod parts;
 mod picture;

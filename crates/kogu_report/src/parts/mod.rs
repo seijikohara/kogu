@@ -6,6 +6,7 @@
 mod bytes;
 mod download;
 mod facts;
+mod files;
 mod meter;
 mod note;
 mod pending;
@@ -113,7 +114,7 @@ pub fn create(
         Part::Tree(_) => section::<tree::TreeSection>,
         Part::Bytes(_) => section::<bytes::BytesSection>,
         Part::Markdown(_) => section::<pending::Pending<String>>,
-        Part::Files(_) => section::<pending::Pending<Files>>,
+        Part::Files(_) => section::<files::FilesSection>,
     };
     create(report, index, host, window, cx)
 }
