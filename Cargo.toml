@@ -36,7 +36,6 @@ anyhow = "1"
 encoding_rs = "0.8"
 env_logger = "0.11"
 futures-channel = "0.3"
-futures-util = { version = "0.3", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }
 jiff = "1"
 log = "0.4"
@@ -47,7 +46,6 @@ raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
-thiserror = "2"
 
 [workspace.lints.rust]
 missing_debug_implementations = "warn"
@@ -72,6 +70,41 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# The functions for passwords are slow by design. Without optimization, one hash needs more
+# than 10 seconds.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.bcrypt]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.dev.package.block-buffer]
+opt-level = 3
+
+[profile.dev.package.blowfish]
+opt-level = 3
+
+[profile.dev.package.digest]
+opt-level = 3
+
+[profile.dev.package.hmac]
+opt-level = 3
+
+[profile.dev.package.pbkdf2]
+opt-level = 3
+
+[profile.dev.package.salsa20]
+opt-level = 3
+
+[profile.dev.package.scrypt]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
 
 # A panic must unwind, because the app shows the failure of a tool and continues.
 [profile.release]
