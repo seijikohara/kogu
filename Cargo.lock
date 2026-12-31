@@ -5450,6 +5450,7 @@ dependencies = [
  "gif",
  "image",
  "kamadak-exif",
+ "kogu_files",
  "kogu_macos",
  "kogu_tool",
  "memchr",

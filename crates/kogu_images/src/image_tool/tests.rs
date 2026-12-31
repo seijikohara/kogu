@@ -464,6 +464,17 @@ fn recognizes_images() {
     assert_eq!(Image.recognize(Clip::Text("a.png")), None);
 }
 
+/// The access to the content would start a download. Only macOS can set the flag of such a
+/// file, so a function replaces the flag.
+#[test]
+fn an_image_without_its_content_stays_closed() {
+    let png = written(&sample(20, 10), ImageFormat::Png);
+    let files = Files::new(&[("a.png", &png)]);
+    let path = &files.paths[0];
+    assert!(start_with(path, |_| false).is_some());
+    assert!(start_with(path, |_| true).is_none());
+}
+
 #[test]
 fn converts_an_image_without_a_file() {
     let input = |content: &[u8]| Input::new("").with("source", Arc::<[u8]>::from(content));

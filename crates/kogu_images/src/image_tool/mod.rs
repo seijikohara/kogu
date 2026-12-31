@@ -15,7 +15,7 @@ mod xmp;
 
 use std::{
     borrow::Cow,
-    fs::{self, File},
+    fs::{self, File, Metadata},
     io::{BufReader, Read as _, Seek as _, SeekFrom},
     path::{Path, PathBuf},
 };
@@ -255,10 +255,18 @@ fn describe_files(paths: &[PathBuf]) -> Option<String> {
     })
 }
 
-/// Returns the open file and its first bytes if the file is an image.
+/// Returns the open file and its first bytes if the file is an image. The result is `None`
+/// for a file whose content is not on this Mac.
 fn start_of(path: &Path) -> Option<(File, Vec<u8>)> {
-    // The app would wait for the other end of a pipe.
-    if !fs::metadata(path).ok()?.is_file() {
+    start_with(path, kogu_files::is_cloud_only)
+}
+
+/// Returns the start of a file. The parameter `is_cloud_only` lets a test replace the flag
+/// that only macOS can set.
+fn start_with(path: &Path, is_cloud_only: fn(&Metadata) -> bool) -> Option<(File, Vec<u8>)> {
+    let metadata = fs::metadata(path).ok()?;
+    // The app would wait for the other end of a pipe, or macOS would download the content.
+    if !metadata.is_file() || is_cloud_only(&metadata) {
         return None;
     }
     let mut file = File::open(path).ok()?;
