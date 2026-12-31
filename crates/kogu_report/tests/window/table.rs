@@ -18,7 +18,7 @@ const STEPS: u32 = 20;
 /// The window draws several times for a step of a test.
 const DRAWINGS: u32 = 3;
 /// A build for tests is much slower than the app.
-const SLOW: Duration = Duration::from_millis(100);
+const SLOW: Duration = Duration::from_millis(250);
 
 fn files() -> Report {
     let row = |name: &str, size, bytes| vec![name.into(), Cell::ordered(size, bytes)];

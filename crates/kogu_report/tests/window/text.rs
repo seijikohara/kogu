@@ -196,8 +196,9 @@ fn a_huge_text_does_not_block_the_window(cx: &mut TestAppContext) {
     assert!(time < SLOW, "{time:?}");
 }
 
-/// The limit for the first drawing of a text that the view cuts.
-const FIRST: Duration = Duration::from_millis(1_000);
+/// The limit for the first drawing of a text that the view cuts. The drawing needs 0.5 s on an
+/// M2 Pro, and a runner of GitHub is up to three times slower.
+const FIRST: Duration = Duration::from_secs(3);
 const NOTE: &str = "Kogu shows the first 1.00 MB of 20.0 MB. Copy and Save use the complete text.";
 
 fn huge_line() -> String {
@@ -239,7 +240,9 @@ fn first_drawing(content: &str, is_wrapped: bool, cx: &mut TestAppContext) -> Du
 
 #[gpui_kit::test]
 fn the_first_drawing_of_a_text_with_long_lines_is_fast(cx: &mut TestAppContext) {
-    const FAST: Duration = Duration::from_millis(500);
+    /// The drawings need 0.3 s on an M2 Pro, and more than 4 s if the view does not cut the
+    /// text. A runner of GitHub is up to three times slower.
+    const FAST: Duration = Duration::from_secs(2);
     let line = |length: usize| "0123456789".repeat(length / 10) + "\n";
     let short = "a line with a normal length for a text\n";
     for (name, content) in [
