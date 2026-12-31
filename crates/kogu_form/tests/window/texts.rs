@@ -310,8 +310,9 @@ fn typing_in_a_line_changes_the_search(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn typing_in_a_huge_text_is_fast(cx: &mut TestAppContext) {
-    /// The limit for the change, the check of the lines, and the update of the page.
-    const FAST: Duration = Duration::from_millis(50);
+    /// The limit for the change, the check of the lines, and the update of the page. A key needs
+    /// 30 ms on an M2 Pro, and a runner of GitHub is up to three times slower.
+    const FAST: Duration = Duration::from_millis(200);
     let line = "a line with a normal length for a text\n";
     let text = line.repeat(10_000_000 / line.len());
     let mut desk = Desk::with_input(fields, Input::default().with("data", text), cx);

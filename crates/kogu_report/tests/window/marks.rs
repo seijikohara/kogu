@@ -163,7 +163,8 @@ fn a_huge_line_with_marks_shows_its_start(cx: &mut TestAppContext) {
     desk.act(|_, _| {});
     let time = start.elapsed();
     println!("The first drawings of a huge line with marks needed {time:?}");
-    assert!(time < std::time::Duration::from_secs(1), "{time:?}");
+    // The drawings need 0.5 s on an M2 Pro, and a runner of GitHub is up to three times slower.
+    assert!(time < std::time::Duration::from_secs(3), "{time:?}");
     assert!(desk.has_text("Kogu shows the first 1.00 MB of 20.0 MB."));
     assert!(desk.has_text("20.0 MB, 1 line"));
     desk.click(MARKS, "copy");
