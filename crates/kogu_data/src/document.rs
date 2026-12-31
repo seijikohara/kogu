@@ -138,8 +138,9 @@ impl Values {
         }
     }
 
-    /// Returns the sentences about the values that differ from the source.
-    pub fn notes(&self, source: &str) -> Vec<Note> {
+    /// Returns the sentences about the values that differ from the source. Several documents
+    /// become a list if the result cannot keep them.
+    pub fn notes(&self, source: &str, keeps_documents: bool) -> Vec<Note> {
         let mut notes = Vec::new();
         if let Some(text) = duplicates_text(&self.duplicates, source) {
             notes.push(caution(text + " The result uses the last value."));
@@ -150,7 +151,7 @@ impl Values {
                 texts::count(self.lone_surrogates, "escape")
             )));
         }
-        if self.nodes.len() > 1 {
+        if self.nodes.len() > 1 && !keeps_documents {
             let count = texts::count(self.nodes.len(), "document");
             notes.push(plain(format!("The {count} are the entries of a list.")));
         }

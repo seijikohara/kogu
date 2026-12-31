@@ -5,9 +5,9 @@ use kogu_tool::{
 };
 
 use crate::{
-    document::load,
+    document::{Source, load},
     examples,
-    format::{FORMATS, Format},
+    format::{FORMATS, Format, TARGETS},
     modes,
     output::{STYLES, Style},
     recognize,
@@ -35,7 +35,13 @@ static INFO: Info = Info {
     contacts: None,
 };
 
-const MODES: &[Choice] = &[Choice::new(FORMAT_MODE, "Format")];
+/// The mode that converts a text to another format.
+pub const CONVERT_MODE: &str = "convert";
+
+const MODES: &[Choice] = &[
+    Choice::new(FORMAT_MODE, "Format"),
+    Choice::new(CONVERT_MODE, "Convert"),
+];
 
 /// Formats, queries, compares, and converts structured data.
 #[derive(Debug)]
@@ -56,22 +62,28 @@ impl Tool for StructuredData {
         let source = Field::content(SOURCE, "Content", language)
             .hint("Paste JSON, YAML, XML, or TOML, or drop a file");
         let format = Field::choice(FORMAT, "Format", FORMATS);
-        vec![
-            source,
-            format,
-            Field::choice("style", "Style", STYLES),
-            Field::switch("sorts_keys", "Sort the keys", false),
-        ]
+        match input.mode() {
+            CONVERT_MODE => vec![
+                source,
+                format,
+                Field::choice("to", "Convert to", TARGETS).preselect("yaml"),
+            ],
+            _ => vec![
+                source,
+                format,
+                Field::choice("style", "Style", STYLES),
+                Field::switch("sorts_keys", "Sort the keys", false),
+            ],
+        }
     }
 
     fn run(&self, input: &Input, control: &Control) -> Result<Report, Problem> {
-        let format = Format::from_choice(input.choice(FORMAT));
         with_large_stack(|| {
+            let format = Format::from_choice(input.choice(FORMAT));
             let source = load(input, SOURCE, format)?;
-            let style = Style::from_choice(input.choice("style"));
-            modes::format::run(&source, style, input.is_on("sorts_keys"), control)
-                .map_err(|problem| in_source(problem))
+            run_mode(input, &source, control)
         })
+        .map_err(in_source)
     }
 
     fn recognize(&self, clip: Clip<'_>) -> Option<Recognition> {
@@ -80,6 +92,19 @@ impl Tool for StructuredData {
 
     fn example(&self, mode: &'static str) -> Option<Input> {
         examples::example(mode)
+    }
+}
+
+fn run_mode(input: &Input, source: &Source, control: &Control) -> Result<Report, Problem> {
+    match input.mode() {
+        CONVERT_MODE => {
+            let to = Format::from_choice(input.choice("to")).unwrap_or(Format::Json);
+            modes::convert::run(source, to, control)
+        }
+        _ => {
+            let style = Style::from_choice(input.choice("style"));
+            modes::format::run(source, style, input.is_on("sorts_keys"), control)
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 //! The modes of the tool.
 
+pub mod convert;
 pub mod format;
 
 use kogu_tool::{Note, Part, Report, Text, Tone, format as texts};
