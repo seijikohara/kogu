@@ -73,7 +73,7 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# A panic must unwind, because the app shows the failure of a tool and continues.
 [profile.release]
 codegen-units = 1
 lto = "fat"
-panic = "abort"
