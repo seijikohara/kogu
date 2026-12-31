@@ -5,8 +5,9 @@ use kogu_tool::Problem;
 
 use super::{
     dialect::{self, Dialect},
-    unit::{Part, Unit, Word, part},
+    unit::{Part, Unit, part},
 };
+use crate::word::Word;
 
 /// The short names of common expressions.
 const MACROS: &[(&str, &str)] = &[
@@ -125,11 +126,7 @@ impl Expression {
 ///
 /// Returns a problem with the position of the wrong part.
 pub(super) fn read(text: &str, selected: Option<Dialect>) -> Result<Expression, Problem> {
-    let start = text.len() - text.trim_start().len();
-    let mut whole = Word {
-        text: text.trim(),
-        start,
-    };
+    let mut whole = Word::trimmed(text);
     for quote in ['"', '\'', '`'] {
         let inner = whole.text.strip_prefix(quote);
         if let Some(inner) = inner.and_then(|inner| inner.strip_suffix(quote)) {

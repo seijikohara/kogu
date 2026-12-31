@@ -2,7 +2,8 @@
 
 use kogu_tool::Choice;
 
-use super::unit::{Unit, Word, is_name};
+use super::unit::{Unit, is_name};
+use crate::word::Word;
 
 /// A form of cron expressions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

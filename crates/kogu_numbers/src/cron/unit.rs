@@ -1,10 +1,9 @@
 //! The fields of an expression with their values.
 
-use std::ops::Range;
-
 use kogu_tool::Problem;
 
 use super::dialect::Dialect;
+use crate::word::Word;
 
 const MONTHS: [&str; 12] = [
     "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
@@ -97,33 +96,6 @@ pub(super) struct Part {
     pub(super) is_all: bool,
     /// Whether the text has a step after one value.
     pub(super) is_open: bool,
-}
-
-/// A text at a position of the expression.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Word<'a> {
-    pub(super) text: &'a str,
-    pub(super) start: usize,
-}
-
-impl<'a> Word<'a> {
-    pub(super) fn range(self) -> Range<usize> {
-        self.start..self.start + self.text.len()
-    }
-
-    /// Divides the text at a separator.
-    pub(super) fn split(self, separator: char) -> impl Iterator<Item = Word<'a>> {
-        let mut start = self.start;
-        self.text.split(separator).map(move |text| {
-            let word = Word { text, start };
-            start += text.len() + separator.len_utf8();
-            word
-        })
-    }
-
-    pub(super) fn problem(self, message: impl Into<String>) -> Problem {
-        Problem::new(message).at(self.range())
-    }
 }
 
 /// Reads a part of a field.
