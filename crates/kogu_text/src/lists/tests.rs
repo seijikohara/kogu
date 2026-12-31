@@ -118,6 +118,7 @@ fn lines_become_a_text_and_a_text_becomes_lines() {
         run(&Lists, input).unwrap().first_text().to_owned()
     };
     assert_eq!(changed(JOIN, "a\n b\r\n\nc\n", &[]), "a, b, c");
+    assert_eq!(changed(JOIN, "a\nb", &[("separator", "")]), "ab");
     let quotes = [("separator", ",\\n"), ("prefix", "'"), ("suffix", "'")];
     assert_eq!(changed(JOIN, "a\nb", &quotes), "'a',\n'b'");
     assert_eq!(changed(SPLIT, "a, b,c,,\n", &[]), "a\nb\nc\n");
@@ -128,6 +129,18 @@ fn lines_become_a_text_and_a_text_becomes_lines() {
         .with("separator", ";")
         .with("trims", false);
     assert_eq!(run(&Lists, input).unwrap().first_text(), "a\n b\n\nc\n");
+}
+
+#[test]
+fn a_split_needs_a_separator() {
+    let input = Input::new(JOIN)
+        .with("source", "a b")
+        .with_choice("task", SPLIT)
+        .with("separator", "");
+    let problem = run(&Lists, input.clone()).unwrap_err();
+    assert_eq!(problem.field, Some("separator"));
+    let spaces = run(&Lists, input.with("separator", " ")).unwrap();
+    assert_eq!(spaces.first_text(), "a\nb\n");
 }
 
 #[test]

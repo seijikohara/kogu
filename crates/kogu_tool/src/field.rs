@@ -104,6 +104,8 @@ pub struct Field {
     /// The texts that the window offers for a [`Kind::Line`], such as time zones. The
     /// user can also type another text.
     pub suggestions: &'static [&'static str],
+    /// The text of a [`Kind::Line`] until the user changes the field.
+    pub prefill: &'static str,
     /// Whether the tool needs the value. The window runs a tool only after all required
     /// fields have a value.
     pub is_required: bool,
@@ -119,6 +121,7 @@ impl Field {
             hint: "",
             help: "",
             suggestions: &[],
+            prefill: "",
             is_required,
             kind,
         }
@@ -206,6 +209,13 @@ impl Field {
     /// Offers texts for a field with one line.
     pub const fn suggest(mut self, suggestions: &'static [&'static str]) -> Self {
         self.suggestions = suggestions;
+        self
+    }
+
+    /// Sets the first text of a field with one line. Prefer the function to a default that
+    /// only the tool knows, because the user can see and remove the text.
+    pub const fn prefill(mut self, text: &'static str) -> Self {
+        self.prefill = text;
         self
     }
 

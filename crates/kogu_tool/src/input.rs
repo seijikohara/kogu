@@ -239,6 +239,7 @@ impl Input {
                     _ => Value::Choice(default),
                 },
                 (Kind::Switch { default }, None) => Value::Switch(*default),
+                (Kind::Line, None) if !field.prefill.is_empty() => field.prefill.into(),
                 (
                     Kind::Number {
                         default,
@@ -347,6 +348,9 @@ mod tests {
             Field::number("width", "Width", 80, 20, 200),
             Field::pairs("headers", "Headers", &[], &[]),
             Field::paths("folder", "Folder", Wants::Folder).optional(),
+            Field::line("separator", "Separator")
+                .prefill(", ")
+                .optional(),
         ]
     }
 
@@ -362,6 +366,16 @@ mod tests {
         assert_eq!(input.first_missing(&fields()).unwrap().id, "source");
         let input = input.with("source", "{}");
         assert_eq!(input.first_missing(&fields()), None);
+    }
+
+    #[test]
+    fn a_prefilled_line_can_become_empty() {
+        let mut input = Input::new("");
+        input.complete(&fields());
+        assert_eq!(input.text("separator"), ", ");
+        let mut input = input.with("separator", "");
+        input.complete(&fields());
+        assert_eq!(input.text("separator"), "");
     }
 
     #[test]

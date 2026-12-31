@@ -62,10 +62,7 @@ const TASKS: &[Choice] = &[
     Choice::new(JOIN, "Join lines"),
     Choice::new(SPLIT, "Split into lines"),
 ];
-/// The separator between joined lines without another one.
-const JOIN_SEPARATOR: &str = ", ";
-/// The separator for a split without another one. The tool removes the spaces around it.
-const SPLIT_SEPARATOR: &str = ",";
+const FIRST_SEPARATOR: &str = ", ";
 const SEPARATORS: &[&str] = &[", ", ",", ";", " ", " | ", "\\t", "\\n"];
 const QUOTES: &[&str] = &["'", "\"", "`", "- "];
 
@@ -99,7 +96,7 @@ impl Tool for Lists {
                 Field::content("source", "List", Language::Plain)
                     .hint("Type one entry per line, or a text with separators"),
                 Field::line("separator", "Separator")
-                    .hint("A comma")
+                    .prefill(FIRST_SEPARATOR)
                     .help("The forms \\t and \\n are a tab and a line end.")
                     .suggest(SEPARATORS)
                     .optional(),
@@ -394,22 +391,31 @@ fn unescape(text: &str) -> String {
     result
 }
 
+/// Returns the text between two entries. With `trims`, "a, b,c" has three entries, so the
+/// spaces of the separator do not count.
+fn split_separator(separator: &str, trims: bool) -> Result<&str, Problem> {
+    let short = separator.trim();
+    match separator {
+        "" => Err(Problem::new("The separator is empty.")
+            .hint("Type the text between two entries.")
+            .in_field("separator")),
+        _ if trims && !short.is_empty() => Ok(short),
+        _ => Ok(separator),
+    }
+}
+
 fn join(input: &Input, control: &Control) -> Result<Report, Problem> {
     let source = outcome::read(input, "source")?;
     let trims = input.is_on("trims");
     let splits = input.choice("task") == SPLIT;
-    let separator = match (input.text("separator"), splits) {
-        ("", true) => SPLIT_SEPARATOR.to_owned(),
-        ("", false) => JOIN_SEPARATOR.to_owned(),
-        (separator, _) => unescape(separator),
-    };
+    let separator = unescape(input.text("separator"));
     let prefix = unescape(input.text("prefix"));
     let suffix = unescape(input.text("suffix"));
     let parts: Vec<&str> = if splits {
         // The last line end of the text is no part of the last entry.
         let source = source.strip_suffix('\n').unwrap_or(&source);
         let source = source.strip_suffix('\r').unwrap_or(source);
-        let parts = source.split(separator.as_str());
+        let parts = source.split(split_separator(&separator, trims)?);
         if trims {
             let parts = parts.map(str::trim);
             parts.filter(|part| !part.is_empty()).collect()

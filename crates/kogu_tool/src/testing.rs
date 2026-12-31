@@ -123,7 +123,7 @@ fn check_fields(tool: &dyn Tool, fields: &[Field]) {
         assert!(help.is_empty() || help.ends_with('.'), "{name}: {help}");
         let is_line = matches!(field.kind, Kind::Line);
         assert!(
-            is_line || field.suggestions.is_empty(),
+            is_line || (field.suggestions.is_empty() && field.prefill.is_empty()),
             "{name}: {}",
             field.id
         );
