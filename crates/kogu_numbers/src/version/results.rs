@@ -11,6 +11,7 @@ use super::{
     next, parse,
     range::{Match, Range},
 };
+use crate::word::trim;
 
 /// The most rows of a table.
 const ROW_LIMIT: usize = 100_000;
@@ -143,7 +144,7 @@ fn lines<'a>(list: &'a str, control: &Control) -> Result<Vec<Line<'a>>, Problem>
         if index % CHECK_INTERVAL == 0 {
             control.check()?;
         }
-        let text = text.trim();
+        let text = trim(text);
         if !text.is_empty() {
             lines.push(Line {
                 number: index + 1,

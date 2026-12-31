@@ -339,6 +339,16 @@ fn a_list_has_the_order_of_the_precedence() {
 }
 
 #[test]
+fn a_mark_at_the_start_of_a_list_is_no_part_of_a_version() {
+    let list = "\u{feff}1.10.0\r\n1.9.0";
+    let report = run(&Version, Input::new(SORT).with("versions", list)).unwrap();
+    assert_eq!(report.first_text(), "1.9.0\n1.10.0");
+    let input = Input::new(RANGE).with("range", "^1.10.0");
+    let report = run(&Version, input.with("versions", list)).unwrap();
+    assert_eq!(report.fact("Highest match"), Some("1.10.0"));
+}
+
+#[test]
 fn the_start_page_recognizes_versions() {
     let recognize = |text: &str| {
         let recognition = Version.recognize(Clip::Text(text))?;

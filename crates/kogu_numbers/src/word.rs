@@ -4,6 +4,16 @@ use std::ops::Range;
 
 use kogu_tool::Problem;
 
+/// Returns a text without the spaces at both ends. Some files start with a byte order mark,
+/// and the mark is no part of a value.
+pub(crate) fn trim(text: &str) -> &str {
+    text.trim_matches(is_space)
+}
+
+fn is_space(character: char) -> bool {
+    character.is_whitespace() || character == '\u{feff}'
+}
+
 /// A part of a text, and its position in the source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Word<'a> {
@@ -17,8 +27,8 @@ impl<'a> Word<'a> {
     /// Returns a text without the spaces at both ends.
     pub(crate) fn trimmed(source: &'a str) -> Self {
         Self {
-            text: source.trim(),
-            start: source.len() - source.trim_start().len(),
+            text: trim(source),
+            start: source.len() - source.trim_start_matches(is_space).len(),
         }
     }
 

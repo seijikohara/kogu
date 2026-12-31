@@ -256,3 +256,11 @@ fn the_start_page_recognizes_identifiers() {
     assert_eq!(TOOL.receive(V4).unwrap().mode(), READ);
     testing::check(&[Box::new(TOOL)]);
 }
+
+#[test]
+fn a_mark_at_the_start_of_a_list_is_no_part_of_a_value() {
+    let report = read(&format!("\u{feff}{V4}\r\n{V7}\r\n")).unwrap();
+    let has_note = |part: &Part| matches!(part, Part::Note(_));
+    assert!(!report.parts.iter().any(has_note), "{report:?}");
+    assert!(read(&format!("\u{feff}{V4}")).is_ok());
+}

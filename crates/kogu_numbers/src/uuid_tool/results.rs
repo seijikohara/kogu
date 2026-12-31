@@ -5,7 +5,10 @@ use kogu_tool::{Cell, Column, Control, Fact, Problem, Report, Table, Tone, forma
 use uuid::Uuid;
 
 use super::read::Identifier;
-use crate::{clock::Clock, word::Word};
+use crate::{
+    clock::Clock,
+    word::{self, Word},
+};
 
 /// The most rows of the table.
 const ROW_LIMIT: usize = 100_000;
@@ -20,7 +23,7 @@ const MULTICAST: u8 = 1;
 ///
 /// Returns a problem if the text contains no identifier, or if the user canceled the tool.
 pub(super) fn read(source: &str, clock: &Clock, control: &Control) -> Result<Report, Problem> {
-    let lines = source.lines().map(str::trim);
+    let lines = source.lines().map(word::trim);
     let mut lines = lines.filter(|line| !line.is_empty());
     let Some(first) = lines.next() else {
         return Err(Problem::new("The text has no identifier.").hint("Type one value per line."));
