@@ -6,6 +6,7 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
     StyleRefinement, Styled as _, Subscription, Task, Window,
+    base::cached_unless_a11y,
     component::{
         ActiveTheme as _, WindowExt as _,
         dialog::DialogId,
@@ -396,7 +397,7 @@ impl Shell {
         }
     }
 
-    fn render_content(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let page = match self.page() {
             Some(page) => page.clone().into_any_element(),
             None => self.start.clone().into_any_element(),
@@ -411,8 +412,8 @@ impl Shell {
             return page.into_any_element();
         }
         // The list has many rows, and most changes of the window leave it as it is.
-        let sidebar = self.sidebar.clone();
-        let sidebar = sidebar.cached(StyleRefinement::default().size_full());
+        let style = StyleRefinement::default().size_full();
+        let sidebar = cached_unless_a11y(self.sidebar.clone().into(), style, window);
         h_resizable("columns")
             .with_state(&self.columns)
             .child(
@@ -546,7 +547,12 @@ impl Render for Shell {
                 }
             })
             .child(self.render_title_bar(window, cx))
-            .child(div().flex_1().min_h_0().child(self.render_content(cx)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.render_content(window, cx)),
+            )
             .when(self.selected.is_none(), |this| {
                 this.child(
                     div()

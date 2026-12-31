@@ -1,6 +1,6 @@
 //! The list of the tools, the search, and the settings.
 
-use gpui_kit::{Role, point, px, test::TestQueryExt as _};
+use gpui_kit::{Role, VisualTestContext, point, px, test::TestQueryExt as _};
 use kogu::{runner::SLOW_AFTER, work::Held};
 use kogu_tool::Group;
 
@@ -51,6 +51,20 @@ impl Desk<'_> {
         let rows = self.list().into_iter().filter(|row| row.is_selected);
         rows.map(|row| (row.section, row.tool.unwrap_or_default()))
             .collect()
+    }
+
+    /// Draws the window, and returns the number of the rows that VoiceOver reads. A user gets
+    /// only the changed parts, but [`Self::start`] always draws the complete window.
+    fn spoken_rows(&mut self, is_complete: bool) -> usize {
+        let tree = self.cx.update_window(self.window, |_, window, cx| {
+            if is_complete {
+                window.refresh();
+            }
+            window.draw(cx).clear(cx);
+            window.debug_a11y_tree_json()
+        });
+        let tree = tree.unwrap().expect("VoiceOver reads the window");
+        tree.matches("\"TreeItem\"").count()
     }
 
     /// Clicks the row of a tool, or the title of a section.
@@ -174,6 +188,18 @@ fn the_list_scrolls_to_the_open_tool(cx: &mut TestAppContext) {
     });
     desk.open(last);
     assert!(is_visible(&mut desk, false) && !is_visible(&mut desk, true));
+}
+
+#[gpui_kit::test]
+fn voiceover_reads_the_list_after_a_change_of_the_page(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open("letters");
+    VisualTestContext::from_window(desk.window, desk.cx).simulate_accessibility_activation();
+    let rows = desk.spoken_rows(true);
+    assert!(rows > 0);
+    let page = desk.page();
+    desk.cx.update(|cx| page.update(cx, |_, cx| cx.notify()));
+    assert_eq!(desk.spoken_rows(false), rows);
 }
 
 #[gpui_kit::test]
