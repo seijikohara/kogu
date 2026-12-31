@@ -8,12 +8,14 @@
     reason = "the library exists only for the app and its tests"
 )]
 
+mod choice;
 mod control;
 mod files;
 mod form;
 mod frame;
 mod inputs;
 mod line;
+mod number;
 mod options;
 mod problem;
 mod suggest;

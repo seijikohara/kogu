@@ -127,7 +127,7 @@ impl Form {
         } else {
             editor.into_any_element()
         };
-        small_field(field.id)
+        Self::submits_on_return(small_field(field.id), cx)
             .child(title(field.label))
             .child(editor)
             .children(self.render_notes(field, cx))

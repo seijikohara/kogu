@@ -88,6 +88,8 @@ impl<'a> Desk<'a> {
             .detach();
             parts = Some((form, inputs.clone()));
             let page = cx.new(|_| Page { options, inputs });
+            // Only an active window tells its elements about the focus.
+            window.activate_window();
             Root::new(page, window, cx)
         });
         let (form, inputs) = parts.unwrap();

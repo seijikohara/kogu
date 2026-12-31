@@ -105,7 +105,7 @@ impl Form {
         cx: &mut Context<Self>,
     ) {
         if let Some(index) = self.position(field) {
-            self.controls[index].focus(place, window, cx);
+            self.controls[index].focus(place, self.input.choice(field), window, cx);
         }
     }
 
@@ -118,7 +118,7 @@ impl Form {
             )
         };
         if let Some(index) = self.fields.iter().position(is_text) {
-            self.controls[index].focus(None, window, cx);
+            self.controls[index].focus(None, "", window, cx);
         }
     }
 
@@ -148,23 +148,30 @@ impl Form {
         cx.notify();
     }
 
-    pub(crate) fn submit(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.correct_numbers(window, cx);
         cx.emit(FormEvent::Submit);
     }
 
-    /// Lets ⌘↩ submit the form in all controls below an element. Return does the same in
-    /// a field with one line, because only its editor passes the action on.
+    /// Lets ⌘↩ submit the form in all controls below an element.
     pub(crate) fn submits<E: InteractiveElement>(element: E, cx: &mut Context<Self>) -> E {
-        element
-            .on_action(cx.listener(|form, _: &Enter, _, cx| form.submit(cx)))
-            // The other controls have no action for the key.
-            .capture_key_down(cx.listener(|form, event: &KeyDownEvent, _, cx| {
-                let key = &event.keystroke;
-                if key.key == "enter" && key.modifiers.platform {
-                    cx.stop_propagation();
-                    form.submit(cx);
-                }
-            }))
+        // Most controls have no action for the key.
+        element.capture_key_down(cx.listener(|form, event: &KeyDownEvent, window, cx| {
+            let key = &event.keystroke;
+            if key.key == "enter" && key.modifiers.platform {
+                cx.stop_propagation();
+                form.submit(window, cx);
+            }
+        }))
+    }
+
+    /// Lets Return submit the form in an editor with one line. An open list uses the key
+    /// first.
+    pub(crate) fn submits_on_return<E: InteractiveElement>(
+        element: E,
+        cx: &mut Context<Self>,
+    ) -> E {
+        element.on_action(cx.listener(|form, _: &Enter, window, cx| form.submit(window, cx)))
     }
 }
 
