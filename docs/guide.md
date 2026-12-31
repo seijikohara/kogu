@@ -739,12 +739,15 @@ If you turn off **Check certificate** in HTTP Request, Kogu accepts each certifi
 
 Press <kbd>⌘,</kbd> to open the settings. A change applies at once.
 
-| Setting | Choices | Default |
-| --- | --- | --- |
-| **Appearance** | Match macOS, Light, Dark | Match macOS |
-| **Text size** | 12 to 22 | 16 |
-| **Wrap long lines** | On, off | On |
-| **Recent tools** | **Clear** empties the list of the start page | |
+- **Search:** Type a word in the search field to find a setting.
+- **Pages:** Select a page in the list next to the settings.
+
+| Page | Setting | Choices | Default |
+| --- | --- | --- | --- |
+| **Appearance** | **Colors** | Match macOS, Light, Dark | Match macOS |
+| **Appearance** | **Text size** | 12 to 22 | 16 |
+| **Tools** | **Wrap long lines** | On, off | On |
+| **Tools** | **Recent tools** | **Clear** empties the list of the start page | |
 
 ## Keyboard shortcuts
 
@@ -768,6 +771,13 @@ Press <kbd>⌘/</kbd> in Kogu to see the list of keys.
 | Larger, smaller, original text size | <kbd>⌘+</kbd>, <kbd>⌘-</kbd>, <kbd>⌘0</kbd> |
 | Open the settings | <kbd>⌘,</kbd> |
 | Close the window, and quit Kogu | <kbd>⌘W</kbd> |
+
+| Task in the sidebar | Keys |
+| --- | --- |
+| Next row, previous row | <kbd>↓</kbd>, <kbd>↑</kbd> |
+| First row, last row | <kbd>Home</kbd>, <kbd>End</kbd> |
+| Open a tool, or close or open a group | <kbd>⏎</kbd> or <kbd>Space</kbd> |
+| Open a group, close a group | <kbd>→</kbd>, <kbd>←</kbd> |
 
 | Task in the Hex Editor | Keys |
 | --- | --- |
@@ -799,7 +809,7 @@ macOS stores the data of Kogu in the preferences with the name `io.github.seijik
 
 | Data | Content |
 | --- | --- |
-| Settings | The appearance, the text size, and the wrap of long lines |
+| Settings | The colors, the text size, and the wrap of long lines |
 | Lists | The favorites, and the names of the last eight tools |
 | Window | The size, the position, and the state of the sidebar |
 

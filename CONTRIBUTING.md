@@ -83,6 +83,7 @@ flowchart TD
 | `crates/kogu/src/actions.rs` | The commands, the keys, and the menus |
 | `crates/kogu/src/ui/commands.rs` | The names of the commands in the search and in the list of the keys |
 | `crates/kogu/src/ui` | Draws the window |
+| `crates/kogu/src/ui/repeats.rs` | Ignores the repeats of a held key that moved the focus |
 | `crates/kogu/tests/window` | Operates the window like a user, with invented tools and with all tools of the app |
 | `crates/kogu_files/src/removal.rs` | Moves files to the Trash after a second check |
 | `crates/kogu_ui/src/assets.rs` | The icons of the app |
