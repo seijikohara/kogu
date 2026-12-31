@@ -31,12 +31,13 @@ pub struct Size {
 }
 
 impl Size {
-    pub fn text(self) -> String {
+    /// Returns `None` if no size is known.
+    pub fn text(self) -> Option<String> {
         let size = format::bytes(self.bytes);
-        if self.is_complete {
-            size
-        } else {
-            format!("at least {size}")
+        match (self.is_complete, self.bytes) {
+            (true, _) => Some(size),
+            (false, 0) => None,
+            (false, _) => Some(format!("at least {size}")),
         }
     }
 }
@@ -233,8 +234,10 @@ mod tests {
         let mut list = List::new(&files, None);
         let sizes = measure(&files);
         assert_eq!(sizes, [Some(1_200), None]);
-        assert_eq!(list.size(&sizes).text(), "1.20 KB");
+        assert_eq!(list.size(&sizes).text().unwrap(), "1.20 KB");
         list.toggle(1);
-        assert_eq!(list.size(&sizes).text(), "at least 1.20 KB");
+        assert_eq!(list.size(&sizes).text().unwrap(), "at least 1.20 KB");
+        list.toggle(0);
+        assert_eq!(list.size(&sizes).text(), None);
     }
 }

@@ -7,8 +7,8 @@ use std::ops::Range;
 use gpui_kit::{
     AnyElement, App, Context, Font, HighlightStyle, InteractiveElement as _, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
-    Pixels, Point, Render, Role, ScrollStrategy, SharedString, StatefulInteractiveElement as _,
-    Styled as _, StyledText, UniformListScrollHandle, Window,
+    Pixels, Point, Rems, Render, Role, ScrollStrategy, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledText, UniformListScrollHandle, Window,
     base::{TestSupportExt as _, TestTextExt as _},
     canvas,
     component::{
@@ -17,7 +17,7 @@ use gpui_kit::{
     },
     div, font,
     prelude::FluentBuilder as _,
-    px, uniform_list,
+    px, rems, uniform_list,
 };
 use kogu_tool::{Bytes, format};
 use kogu_ui::theme::BODY;
@@ -35,7 +35,7 @@ use crate::{
 
 const LINE_HEIGHT: Pixels = px(20.);
 /// The space at the left and the right edge of a row.
-const PADDING: Pixels = px(16.);
+const PADDING: Rems = rems(1.);
 /// The space above and below the rows, and the lines that show the focus.
 const EXTRA_HEIGHT: Pixels = px(10.);
 const FILE_NAME: &str = "bytes.bin";
@@ -122,7 +122,7 @@ impl Section for BytesSection {
             Some(selection) => {
                 let count = format::count(selection.range().len(), "byte");
                 let position = self.bytes.start + selection.range().start as u64;
-                format!("{size}, {count} selected at {position:x}")
+                format!("{size}, {count} selected at 0x{position:x}")
             }
             None => size,
         };
@@ -266,9 +266,8 @@ impl BytesSection {
         // A 32-bit number is too coarse for the last rows of a large file.
         let height = f64::from(LINE_HEIGHT * scale(cx));
         let row = (f64::from(position.y) - f64::from(start.y)) / height;
-        let (side, index) = self
-            .line
-            .hit((position.x - start.x - PADDING) / self.character);
+        let left = start.x + PADDING.to_pixels(cx.theme().font_size);
+        let (side, index) = self.line.hit((position.x - left) / self.character);
         Some((side, (row.max(0.) as usize * ROW + index).min(last)))
     }
 
@@ -359,6 +358,7 @@ impl BytesSection {
             .aria_label(text.clone())
             .when(has_head, |this| this.aria_active_descendant())
             .h(LINE_HEIGHT * scale(cx))
+            .line_height(LINE_HEIGHT * scale(cx))
             .px(PADDING)
             .flex()
             .items_center()

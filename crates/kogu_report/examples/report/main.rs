@@ -6,13 +6,17 @@
 //! ```sh
 //! cargo run --package kogu_report --example report -- /tmp/images
 //! ```
+//!
+//! A second argument selects the scenes that contain it in their names, such as `table`.
+
+mod structures;
 
 use std::{io::Cursor, path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Context as _, Result};
 use gpui_kit::{
-    AppContext as _, Context, Entity, HeadlessAppContext, IntoElement, ParentElement as _, Pixels,
-    Render, Size, Styled as _, Window, WindowAppearance,
+    App, AppContext as _, Context, Entity, HeadlessAppContext, IntoElement, ParentElement as _,
+    Pixels, Render, Size, Styled as _, Window, WindowAppearance,
     base::Root,
     component::{ActiveTheme as _, Theme},
     div, px, size,
@@ -35,16 +39,39 @@ const NARROW: Size<Pixels> = size(px(600.), px(820.));
 
 /// Creates the result of a scene.
 type Scene = fn() -> Report;
+/// Uses the window as a user.
+type Act = fn(&mut Window, &mut App);
 
-const SCENES: [(&str, Scene, Size<Pixels>); 8] = [
-    ("values", values, WIDE),
-    ("values-narrow", values, NARROW),
-    ("table", table, WIDE),
-    ("table-narrow", table, NARROW),
-    ("pictures", pictures, WIDE),
-    ("pictures-narrow", pictures, NARROW),
-    ("several", several, WIDE),
-    ("several-narrow", several, NARROW),
+const SCENES: &[(&str, Scene, Size<Pixels>, Option<Act>)] = &[
+    ("values", values, WIDE, None),
+    ("values-narrow", values, NARROW, None),
+    ("table", table, WIDE, None),
+    ("table-narrow", table, NARROW, None),
+    ("pictures", pictures, WIDE, None),
+    ("pictures-narrow", pictures, NARROW, None),
+    ("several", several, WIDE, None),
+    ("several-narrow", several, NARROW, None),
+    (
+        "tree",
+        structures::tree,
+        WIDE,
+        Some(structures::select_node),
+    ),
+    ("tree-narrow", structures::tree, NARROW, None),
+    (
+        "bytes",
+        structures::bytes,
+        WIDE,
+        Some(structures::select_bytes),
+    ),
+    ("bytes-narrow", structures::bytes, NARROW, None),
+    (
+        "files",
+        structures::files,
+        WIDE,
+        Some(structures::select_file),
+    ),
+    ("files-narrow", structures::files, NARROW, None),
 ];
 
 const PAYLOAD: &str = "{\n  \"sub\": \"lantern-21\",\n  \"name\": \"Paper lantern\",\n  \
@@ -199,14 +226,18 @@ fn main() -> Result<()> {
     let target = std::env::args()
         .nth(1)
         .context("Pass a folder for the images")?;
-    for (scene, report, window) in SCENES {
+    let filter = std::env::args().nth(2).unwrap_or_default();
+    for (scene, report, window, act) in SCENES {
+        if !scene.contains(&filter) {
+            continue;
+        }
         for (appearance, name) in [
             (WindowAppearance::Light, "light"),
             (WindowAppearance::Dark, "dark"),
         ] {
             for (percent, text) in TEXT_SIZES {
                 let path = Path::new(&target).join(format!("{scene}-{name}-{percent}.png"));
-                render(report(), window, appearance, text, &path)?;
+                render(report(), *window, *act, appearance, text, &path)?;
             }
         }
     }
@@ -216,6 +247,7 @@ fn main() -> Result<()> {
 fn render(
     report: Report,
     window: Size<Pixels>,
+    act: Option<Act>,
     appearance: WindowAppearance,
     text: Pixels,
     path: &Path,
@@ -243,10 +275,22 @@ fn render(
         Theme::update(cx, |theme| theme.font_size = text);
     });
     // A part of the layout needs the size from the previous drawing.
-    for _ in 0..4 {
-        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))?;
-        cx.run_until_parked();
-        cx.advance_clock(DELAY);
+    let mut draw = |act: Option<Act>| {
+        for step in 0..4 {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                if let Some(act) = act.filter(|_| step == 0) {
+                    act(window, cx);
+                }
+            })?;
+            cx.run_until_parked();
+            cx.advance_clock(DELAY);
+        }
+        anyhow::Ok(())
+    };
+    draw(None)?;
+    if act.is_some() {
+        draw(act)?;
     }
     let image = cx.capture_screenshot(window.into())?;
     image

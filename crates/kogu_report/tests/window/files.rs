@@ -54,13 +54,13 @@ fn the_user_moves_the_selected_files_to_the_trash(cx: &mut TestAppContext) {
     let (report, paths) = copies(folder.path());
     let mut desk = Desk::with(report, cx);
     assert!(desk.has_text("5 files in 2 groups"));
-    assert!(desk.has_text("2 of 5 files selected, 2.40 KB"));
+    assert!(desk.has_text("2 of 5 selected, 2.40 KB"));
     assert!(desk.has_text("3 copies") && desk.has_text("1.20 KB each"));
     assert!(desk.has_text("a.txt") && desk.has_text("Changed 2026-01-01"));
     assert!(desk.has_label("Show a.txt in Finder"));
 
     desk.act(|window, cx| window.within(("file", 4_usize)).click("select", cx));
-    assert!(desk.has_text("3 of 5 files selected, 3.60 KB"));
+    assert!(desk.has_text("3 of 5 selected, 3.60 KB"));
     desk.click(FILES, "trash");
     let selected = [&paths[1], &paths[2], &paths[4]].map(Clone::clone);
     assert_eq!(desk.events(), [ReportEvent::Trash(selected.to_vec())]);
@@ -79,7 +79,7 @@ fn a_warning_appears_for_a_completely_selected_group(cx: &mut TestAppContext) {
     desk.click(FILES, "select-suggested");
     assert!(!desk.has_text("All files"));
     desk.click(FILES, "select-none");
-    assert!(desk.has_text("0 of 5 files selected"));
+    assert!(desk.has_text("0 of 5 selected"));
     desk.click(FILES, "trash");
     assert!(desk.events().is_empty());
 }
@@ -91,7 +91,7 @@ fn the_keyboard_selects_files(cx: &mut TestAppContext) {
     let mut desk = Desk::with(report.clone(), cx);
     desk.act(|window, cx| window.within(("file", 2_usize)).click("name", cx));
     desk.press("space");
-    assert!(desk.has_text("1 of 5 files selected"));
+    assert!(desk.has_text("1 of 5 selected"));
     // The keys skip the title of the next group.
     desk.press("down");
     desk.press("space");
@@ -102,7 +102,7 @@ fn the_keyboard_selects_files(cx: &mut TestAppContext) {
     assert_eq!(desk.events(), [ReportEvent::Trash(selected)]);
     // The same files keep the selection of the user.
     desk.show(report);
-    assert!(desk.has_text("2 of 5 files selected"));
+    assert!(desk.has_text("2 of 5 selected"));
     desk.click(FILES, "copy");
     assert_eq!(desk.clipboard().0.lines().count(), 5);
 }
@@ -111,7 +111,8 @@ fn the_keyboard_selects_files(cx: &mut TestAppContext) {
 fn a_missing_file_has_no_size(cx: &mut TestAppContext) {
     let files = [(PathBuf::from("/none/a"), true)];
     let mut desk = Desk::with(report(vec![group("1 copy", &files)]), cx);
-    assert!(desk.has_text("1 of 1 file selected, at least 0 bytes"));
+    assert!(desk.has_text("1 of 1 selected"));
+    assert!(!desk.has_text("0 bytes"));
     desk.show(report(Vec::new()));
     assert!(desk.has_text("There are no files"));
 }

@@ -261,8 +261,9 @@ impl TreeSection {
             div()
                 .id("share")
                 .absolute()
-                .top_0()
-                .bottom_0()
+                // The space separates the bars of two rows.
+                .top_px()
+                .bottom_px()
                 .left_0()
                 .w(relative(share.min(1.)))
                 .bg(theme.blue.opacity(SHARE_OPACITY))
@@ -332,8 +333,8 @@ impl TreeSection {
             .when(!detail.is_empty(), |this| {
                 this.child(
                     div()
+                        .flex_none()
                         .max_w(relative(DETAIL_SHARE))
-                        .min_w_0()
                         .ml_2()
                         .truncate()
                         .text_color(theme.muted_foreground)

@@ -219,11 +219,12 @@ impl FilesSection {
 
     fn render_bar(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let count = self.list.selection().count();
-        let files = format::count(self.list.len(), "file");
-        let mut summary = format!("{} of {files} selected", format::number(count as u64));
-        if count > 0 && !self.sizes.is_empty() {
+        let [selected, all] = [count, self.list.len()].map(|count| format::number(count as u64));
+        let mut summary = format!("{selected} of {all} selected");
+        let size = self.list.size(&self.sizes).text();
+        if let Some(size) = size.filter(|_| count > 0) {
             summary.push_str(", ");
-            summary.push_str(&self.list.size(&self.sizes).text());
+            summary.push_str(&size);
         }
         let summary = SharedString::from(summary);
         let trash = Button::new("trash")
