@@ -2,6 +2,7 @@
 
 use std::fs;
 
+use gpui_kit::{ClipboardEntry, ClipboardItem, Image, ImageFormat};
 use kogu_tool::Wants;
 
 use super::*;
@@ -12,6 +13,22 @@ fn files(_: &Input) -> Vec<Field> {
 
 fn folder(_: &Input) -> Vec<Field> {
     vec![Field::paths("folder", "Folder", Wants::Folder)]
+}
+
+fn images(_: &Input) -> Vec<Field> {
+    vec![Field::paths("files", "Images", Wants::Files).or_picture()]
+}
+
+/// Puts an image into the clipboard of the tests.
+fn copy_picture(desk: &mut Desk<'_>) {
+    let image = Image::from_bytes(ImageFormat::Png, vec![7; 1500]);
+    desk.act(|_, cx| cx.write_to_clipboard(ClipboardItem::new_image(&image)));
+}
+
+fn copy_files(desk: &mut Desk<'_>, paths: &[PathBuf]) {
+    let paths = ExternalPaths(paths.iter().cloned().collect());
+    let entries = vec![ClipboardEntry::ExternalPaths(paths)];
+    desk.act(|_, cx| cx.write_to_clipboard(ClipboardItem { entries }));
 }
 
 /// Creates a folder with the files `a`, `b`, and `c`.
@@ -107,4 +124,70 @@ fn the_buttons_remove_files(cx: &mut TestAppContext) {
     assert_eq!(desk.input().paths("files"), [a, c]);
     desk.click("files-clear");
     assert!(desk.input().paths("files").is_empty());
+}
+
+#[gpui_kit::test]
+fn a_pasted_image_and_files_replace_each_other(cx: &mut TestAppContext) {
+    let (_folder, [a, b, _]) = disk();
+    let mut desk = Desk::new(images, cx);
+    copy_picture(&mut desk);
+    desk.click("files-paste");
+    let picture = desk.input().picture("files").cloned();
+    assert_eq!(picture.as_deref(), Some(&[7; 1500][..]));
+    let row = desk.act(|window, _| window.find("files-path-0").label().map(str::to_owned));
+    assert_eq!(row.as_deref(), Some("Pasted image, 1.50 KB"));
+
+    copy_files(&mut desk, std::slice::from_ref(&a));
+    desk.press("cmd-v");
+    assert_eq!(desk.input().paths("files"), std::slice::from_ref(&a));
+    assert_eq!(desk.input().picture("files"), None);
+    // The next files join the first one.
+    copy_files(&mut desk, std::slice::from_ref(&b));
+    desk.press("cmd-v");
+    assert_eq!(desk.input().paths("files"), [a.clone(), b]);
+
+    copy_picture(&mut desk);
+    desk.press("cmd-v");
+    assert!(desk.input().picture("files").is_some());
+    assert!(desk.input().paths("files").is_empty());
+    desk.drop_on("files-field", std::slice::from_ref(&a));
+    assert_eq!(desk.input().paths("files"), [a]);
+    assert_eq!(desk.events(), [FormEvent::Changed; 5]);
+    assert_eq!(desk.notices(), 0);
+}
+
+#[gpui_kit::test]
+fn the_user_removes_a_pasted_image(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(images, cx);
+    copy_picture(&mut desk);
+    for remove in ["files-remove-0", "files-clear"] {
+        desk.click("files-paste");
+        assert!(!desk.input().is_empty("files"));
+        desk.click(remove);
+        assert!(desk.input().is_empty("files"));
+        assert!(!desk.has("files-path-0"));
+    }
+    desk.click("files-paste");
+    desk.press("down");
+    desk.press("delete");
+    assert!(desk.input().is_empty("files"));
+}
+
+#[gpui_kit::test]
+fn a_clipboard_without_a_file_has_a_reason(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(files, cx);
+    assert!(!desk.has("files-paste"), "the field takes only files");
+    desk.focus("files");
+    copy_picture(&mut desk);
+    desk.press("cmd-v");
+    assert!(desk.input().is_empty("files"));
+    assert_eq!(desk.notices(), 1);
+
+    let mut desk = Desk::new(images, desk.cx);
+    let text = ClipboardItem::new_string("text".to_owned());
+    desk.act(|_, cx| cx.write_to_clipboard(text));
+    desk.click("files-paste");
+    assert!(desk.input().is_empty("files"));
+    assert_eq!(desk.notices(), 1);
+    assert_eq!(desk.events(), []);
 }

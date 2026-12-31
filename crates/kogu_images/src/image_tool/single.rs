@@ -1,27 +1,32 @@
 //! The result for one image.
 
-use std::path::Path;
-
 use image::metadata::Orientation;
 use kogu_tool::{Control, Download, Fact, Picture, Problem, Report, Tone, format};
 
 use super::{
+    Original,
     convert::{self, Converted, Location, Metadata, Options, Profile},
-    read,
     target::Target,
     write,
 };
 use crate::picture::dimensions;
 
-pub fn run(path: &Path, options: &Options, control: &Control) -> Result<Report, Problem> {
-    let content = read(path)?;
+pub fn run(
+    original: Original<'_>,
+    options: &Options,
+    control: &Control,
+) -> Result<Report, Problem> {
     control.check()?;
-    let name = format::file_name(path);
+    let Original {
+        name,
+        stem,
+        content,
+    } = original;
     let converted = convert::convert(&name, &content, options, control)?;
-    Ok(report(path, content.len(), options, converted))
+    Ok(report(&stem, content.len(), options, converted))
 }
 
-fn report(path: &Path, old_bytes: usize, options: &Options, converted: Converted) -> Report {
+fn report(stem: &str, old_bytes: usize, options: &Options, converted: Converted) -> Report {
     let mut report = Report::new();
     for (tone, text) in &converted.notes {
         report = report.note(*tone, text);
@@ -29,7 +34,6 @@ fn report(path: &Path, old_bytes: usize, options: &Options, converted: Converted
     if let Some(text) = location_note(&converted) {
         report = report.note(Tone::Caution, text);
     }
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let file_name = format!("{stem}.{}", converted.target.extension());
     let (picture, picture_name) = match &converted.preview {
         Some(preview) => (preview.as_slice().into(), format!("{stem}-preview.png")),

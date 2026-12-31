@@ -224,7 +224,7 @@ pub fn convert(
     };
 
     let has_alpha = image.color().has_alpha();
-    let fails = |failure| failure_problem(name, target, failure);
+    let fails = |failure| failure_problem(target, failure);
     let mut frames = 1;
     let file = if let Some(mut motion) = moving {
         let wish = options.wish;
@@ -343,11 +343,13 @@ fn check_target(size: (u32, u32), target: Target, has_wish: bool) -> Result<(), 
     Err(Problem::new(message).hint("Enter a smaller width or height, or select another format."))
 }
 
-fn failure_problem(name: &str, target: Target, failure: Failure) -> Problem {
+fn failure_problem(target: Target, failure: Failure) -> Problem {
     match failure {
         Failure::Problem(problem) => problem,
-        Failure::Encoder => Problem::new(format!("Kogu cannot write {name} as {}.", target.name()))
-            .hint("Select another format."),
+        Failure::Encoder => {
+            Problem::new(format!("Kogu cannot write the image as {}.", target.name()))
+                .hint("Select another format.")
+        }
     }
 }
 

@@ -3,9 +3,16 @@
 //! [`run`] runs a tool as the window does. [`check`] tests the rules that apply to all
 //! tools.
 
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
-use crate::{Clip, Control, Field, Input, Kind, Problem, Report, Tool, Trigger};
+use crate::{
+    Clip, Control, Field, Input, Kind, Problem, Recognition, Report, Tool, Trigger, Value,
+};
+
+/// A PNG with one black pixel.
+const PNG: &[u8] =
+    b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\0\0\0\0:~\x9bU\0\0\0\nIDAT\
+    x\x9cc`\0\0\0\x02\0\x01H\xaf\xa4q\0\0\0\0IEND\xaeB`\x82";
 
 /// Texts that no tool may treat as a certain value, and that must not stop the app.
 const ODD_TEXTS: &[&str] = &[
@@ -67,6 +74,7 @@ pub fn complete(tool: &dyn Tool, mut input: Input) -> Input {
 /// - Each mode has fields with different identifiers and with a label.
 /// - Each example runs without a problem if the tool only calculates.
 /// - Odd texts do not stop the app.
+/// - The input for an image follows the rules of [`check_recognition`].
 ///
 /// # Panics
 ///
@@ -91,7 +99,36 @@ pub fn check(tools: &[Box<dyn Tool>]) {
             let _ = tool.receive(text);
         }
         let _ = tool.recognize(Clip::Paths(&[PathBuf::from("/missing/file.txt")]));
-        let _ = tool.recognize(Clip::Picture(b"no picture"));
+        let _ = tool.recognize(Clip::Picture(&Arc::from(*b"no picture")));
+        if let Some(recognition) = tool.recognize(Clip::Picture(&Arc::from(PNG))) {
+            check_recognition(tool.as_ref(), &recognition);
+        }
+    }
+}
+
+/// Tests that a tool shows the image that it puts into its input. A tool that knows only
+/// some images needs the check for one of them.
+///
+/// # Panics
+///
+/// Panics if the image is in a field that does not take one.
+pub fn check_recognition(tool: &dyn Tool, recognition: &Recognition) {
+    let input = complete(tool, recognition.input.clone());
+    for field in tool.fields(&input) {
+        let is_picture = matches!(input.value(field.id), Some(Value::Picture(_)));
+        let takes_pictures = matches!(
+            field.kind,
+            Kind::Paths {
+                or_picture: true,
+                ..
+            }
+        );
+        let name = tool.info().name;
+        assert!(
+            !is_picture || takes_pictures,
+            "{name}: {} takes no image",
+            field.id
+        );
     }
 }
 
@@ -189,7 +226,7 @@ fn check_odd_texts(tool: &dyn Tool, input: &Input) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Choice, Group, Info, Language, Text};
+    use crate::{Choice, Confidence, Group, Info, Language, Text, Wants};
 
     /// A tool that changes the letters of a text.
     struct Letters {
@@ -239,6 +276,46 @@ mod tests {
         fn example(&self, mode: &'static str) -> Option<Input> {
             Some(Input::new(mode).with("source", "Kogu"))
         }
+    }
+
+    /// A tool for images.
+    struct Pictures {
+        source: Field,
+    }
+
+    impl Tool for Pictures {
+        fn info(&self) -> &'static Info {
+            &LETTERS
+        }
+
+        fn fields(&self, _: &Input) -> Vec<Field> {
+            vec![self.source.clone()]
+        }
+
+        fn run(&self, _: &Input, _: &Control) -> Result<Report, Problem> {
+            Ok(Report::new())
+        }
+
+        fn recognize(&self, clip: Clip<'_>) -> Option<Recognition> {
+            let Clip::Picture(content) = clip else {
+                return None;
+            };
+            let input = Input::new("").with("source", content.clone());
+            Some(Recognition::new(Confidence::Likely, "An image", input))
+        }
+    }
+
+    #[test]
+    fn a_marked_field_takes_an_image() {
+        let source = Field::paths("source", "Image", Wants::File).or_picture();
+        check(&[Box::new(Pictures { source })]);
+    }
+
+    #[test]
+    #[should_panic(expected = "source takes no image")]
+    fn an_image_in_another_field_fails() {
+        let source = Field::paths("source", "Image", Wants::File);
+        check(&[Box::new(Pictures { source })]);
     }
 
     #[test]

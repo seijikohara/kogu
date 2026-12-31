@@ -14,6 +14,7 @@ mod write;
 mod xmp;
 
 use std::{
+    borrow::Cow,
     fs::{self, File},
     io::{BufReader, Read as _, Seek as _, SeekFrom},
     path::{Path, PathBuf},
@@ -69,7 +70,7 @@ impl Tool for Image {
 
     fn fields(&self, input: &Input) -> Vec<Field> {
         let mut fields = vec![
-            Field::paths("source", "Images", Wants::Files),
+            Field::paths("source", "Images", Wants::Files).or_picture(),
             Field::choice("to", "Format", target::CHOICES),
         ];
         if has_quality(input) {
@@ -94,10 +95,11 @@ impl Tool for Image {
         } else {
             LIVE_LIMIT
         };
-        let is_live = match input.paths("source") {
-            [] => true,
-            [path] => fs::metadata(path).is_ok_and(|file| file.len() <= limit),
-            _ => false,
+        let is_live = match (input.picture("source"), input.paths("source")) {
+            (Some(content), _) => content.len() as u64 <= limit,
+            (None, []) => true,
+            (None, [path]) => fs::metadata(path).is_ok_and(|file| file.len() <= limit),
+            (None, _) => false,
         };
         if is_live {
             Trigger::Live
@@ -108,8 +110,11 @@ impl Tool for Image {
 
     fn run(&self, input: &Input, control: &Control) -> Result<Report, Problem> {
         let options = options(input);
+        if let Some(content) = input.picture("source") {
+            return single::run(Original::of_picture(content)?, &options, control);
+        }
         match input.paths("source") {
-            [path] => single::run(path, &options, control),
+            [path] => single::run(Original::of_file(path)?, &options, control),
             paths if paths.len() > FILES_LIMIT => {
                 Err(Problem::new("The list contains too many images.")
                     .hint(format!("Choose {FILES_LIMIT} images or fewer."))
@@ -126,13 +131,44 @@ impl Tool for Image {
                 describe_files(paths)?,
                 Input::new("").with("source", paths.to_vec()),
             ),
-            // An input cannot contain the bytes of a picture, so the window must add a file.
             Clip::Picture(content) => {
                 let format = picture::format_name(content)?;
-                (format!("{format} image"), Input::new(""))
+                (
+                    format!("{format} image"),
+                    Input::new("").with("source", content.clone()),
+                )
             }
         };
         Some(Recognition::new(Confidence::Likely, description, input))
+    }
+}
+
+/// An image that the tool converts alone.
+struct Original<'a> {
+    /// The name at the start of a sentence.
+    name: String,
+    /// The name of the new file without its extension.
+    stem: String,
+    content: Cow<'a, [u8]>,
+}
+
+impl<'a> Original<'a> {
+    fn of_file(path: &Path) -> Result<Self, Problem> {
+        let stem = path.file_stem().unwrap_or_default();
+        Ok(Self {
+            name: format::file_name(path),
+            stem: stem.to_string_lossy().into_owned(),
+            content: read(path)?.into(),
+        })
+    }
+
+    fn of_picture(content: &'a [u8]) -> Result<Self, Problem> {
+        picture::check_length(content.len())?;
+        Ok(Self {
+            name: picture::UNNAMED.to_owned(),
+            stem: "image".to_owned(),
+            content: content.into(),
+        })
     }
 }
 
@@ -141,6 +177,12 @@ impl Tool for Image {
 fn has_quality(input: &Input) -> bool {
     if let Some(target) = Target::from_choice(input.choice("to")) {
         return target.has_quality();
+    }
+    if let Some(content) = input.picture("source") {
+        // The first bytes contain the format.
+        let name = picture::format_name(content).unwrap_or_default();
+        let kept = Target::from_source(picture::known_format(content), name);
+        return kept.is_none_or(Target::has_quality);
     }
     const LOSSLESS: &[&str] = &["png", "gif", "tif", "tiff", "bmp", "ico"];
     let is_lossless = |path: &PathBuf| {

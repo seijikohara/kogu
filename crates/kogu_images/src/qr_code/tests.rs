@@ -252,14 +252,20 @@ fn recognizes_a_picture_with_a_code() {
     let png = |image: DynamicImage| {
         let mut file = Cursor::new(Vec::new());
         image.write_to(&mut file, ImageFormat::Png).unwrap();
-        file.into_inner()
+        std::sync::Arc::<[u8]>::from(file.into_inner())
     };
     let network = "WIFI:T:WPA;S:home;P:hunter22;;";
     let content = png(code(network, 300).into());
     let recognition = QrCode.recognize(Clip::Picture(&content)).unwrap();
     assert_eq!(recognition.description, "QR code, Wi-Fi network");
     assert_eq!(recognition.input.mode(), READ);
+    testing::check_recognition(&QrCode, &recognition);
+    let report = testing::run(&QrCode, recognition.input).unwrap();
+    assert_eq!(report.first_text(), network);
     let empty = png(DynamicImage::new_rgb8(50, 50));
+    let input = Input::new(READ).with("source", empty.clone());
+    let problem = testing::run(&QrCode, input).unwrap_err();
+    assert_eq!(problem.message, "The image contains no QR code.");
     assert_eq!(QrCode.recognize(Clip::Picture(&empty)), None);
     assert_eq!(QrCode.recognize(Clip::Text("https://example.com")), None);
 }

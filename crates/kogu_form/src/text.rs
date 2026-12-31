@@ -185,7 +185,7 @@ impl Form {
         // During a composition, the editor contains more than the value. Only a comparison
         // with the earlier value shows whether the page replaces the text.
         let is_same = match before.value(field.id) {
-            Some(Value::Paths(_)) => *control.state.read(cx).text() == *text,
+            Some(Value::Paths(_) | Value::Picture(_)) => *control.state.read(cx).text() == *text,
             _ => before.text(field.id) == text,
         };
         if !is_same {

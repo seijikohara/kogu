@@ -11,8 +11,9 @@ pub enum Clip<'a> {
     Text(&'a str),
     /// Files and folders. The list is never empty.
     Paths(&'a [PathBuf]),
-    /// The bytes of an image, for example a PNG.
-    Picture(&'a [u8]),
+    /// The bytes of an image, for example a PNG. A tool can use them in its input without a
+    /// copy.
+    Picture(&'a Arc<[u8]>),
 }
 
 /// The value can be a secret, so the output contains only its size.

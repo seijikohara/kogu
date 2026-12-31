@@ -7,6 +7,8 @@ mod read;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
+
 use encoding_rs::{SHIFT_JIS, WINDOWS_1252};
 use kogu_tool::{
     Choice, Clip, Confidence, Content, Control, Download, Fact, Field, Group, Info, Input,
@@ -80,7 +82,7 @@ impl Tool for QrCode {
 
     fn fields(&self, input: &Input) -> Vec<Field> {
         if input.mode() == READ {
-            return vec![Field::paths("source", "Image", Wants::File)];
+            return vec![Field::paths("source", "Image", Wants::File).or_picture()];
         }
         let mut fields = vec![
             Field::choice("content", "Content", CONTENTS),
@@ -127,8 +129,7 @@ impl Tool for QrCode {
             [code] => format!("QR code, {}", Meaning::of(&decode(&code.content).0).kind),
             codes => format::count(codes.len(), "QR code"),
         };
-        // An input cannot contain the bytes of a picture, so the window must add a file.
-        let input = Input::new(READ);
+        let input = Input::new(READ).with("source", content.clone());
         Some(Recognition::new(Confidence::Likely, description, input))
     }
 
@@ -278,11 +279,15 @@ fn cautions(code: &Code, look: Look) -> Vec<String> {
 }
 
 fn read(input: &Input, control: &Control) -> Result<Report, Problem> {
-    let Some(path) = input.paths("source").first() else {
+    let (name, content) = if let Some(content) = input.picture("source") {
+        picture::check_length(content.len())?;
+        (picture::UNNAMED.to_owned(), Cow::Borrowed(&content[..]))
+    } else if let Some(path) = input.paths("source").first() {
+        let content = Content::File(path).bytes(picture::FILE_LIMIT)?;
+        (format::file_name(path), content)
+    } else {
         return Err(Problem::new("The tool needs an image.").in_field("source"));
     };
-    let name = format::file_name(path);
-    let content = Content::File(path).bytes(picture::FILE_LIMIT)?;
     let image = picture::load(&name, &content)?.upright();
     control.check()?;
     let search = Search::run(image, control)?;

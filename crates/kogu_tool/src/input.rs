@@ -6,6 +6,7 @@ use std::{
     fmt, fs,
     io::Read as _,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use crate::{Field, Kind, Problem, format};
@@ -56,6 +57,9 @@ pub enum Value {
     Number(i64),
     /// Files and folders.
     Paths(Vec<PathBuf>),
+    /// The bytes of an image that is not a file, for example a pasted PNG. The value has
+    /// the place of the files in a [`Kind::Paths`].
+    Picture(Arc<[u8]>),
     /// Rows with names and values.
     Pairs(Vec<Pair>),
 }
@@ -69,6 +73,7 @@ impl fmt::Debug for Value {
             Self::Switch(is_on) => write!(formatter, "Switch({is_on})"),
             Self::Number(number) => write!(formatter, "Number({number})"),
             Self::Paths(paths) => write!(formatter, "Paths({paths:?})"),
+            Self::Picture(bytes) => write!(formatter, "Picture({} bytes)", bytes.len()),
             Self::Pairs(pairs) => write!(formatter, "Pairs({pairs:?})"),
         }
     }
@@ -101,6 +106,12 @@ impl From<i64> for Value {
 impl From<Vec<PathBuf>> for Value {
     fn from(paths: Vec<PathBuf>) -> Self {
         Self::Paths(paths)
+    }
+}
+
+impl From<Arc<[u8]>> for Value {
+    fn from(bytes: Arc<[u8]>) -> Self {
+        Self::Picture(bytes)
     }
 }
 
@@ -261,15 +272,23 @@ impl Input {
     pub fn first_missing<'a>(&self, fields: &'a [Field]) -> Option<&'a Field> {
         fields
             .iter()
-            .find(|field| field.is_required && self.is_empty(field.id))
+            .find(|field| field.is_required && self.is_missing(field))
     }
 
-    /// Returns whether a field has no text, no file, and no row.
+    /// Returns whether a field has no value. Two modes can have a list of files and a text
+    /// with the same identifier, and an image is no text.
+    fn is_missing(&self, field: &Field) -> bool {
+        let takes_pictures = matches!(field.kind, Kind::Paths { .. });
+        self.is_empty(field.id) || (self.picture(field.id).is_some() && !takes_pictures)
+    }
+
+    /// Returns whether a field has no text, no file, no image, and no row.
     pub fn is_empty(&self, id: &str) -> bool {
         match self.values.get(id) {
             None => true,
             Some(Value::Text(text)) => text.is_empty(),
             Some(Value::Paths(paths)) => paths.is_empty(),
+            Some(Value::Picture(bytes)) => bytes.is_empty(),
             Some(Value::Pairs(_)) => self.pairs(id).next().is_none(),
             Some(Value::Choice(_) | Value::Switch(_) | Value::Number(_)) => false,
         }
@@ -317,6 +336,15 @@ impl Input {
         match self.values.get(id) {
             Some(Value::Paths(paths)) => paths,
             _ => &[],
+        }
+    }
+
+    /// Returns the image of a field with [`Field::or_picture`]. A field with an image has no
+    /// files.
+    pub fn picture(&self, id: &str) -> Option<&Arc<[u8]>> {
+        match self.values.get(id) {
+            Some(Value::Picture(bytes)) => Some(bytes),
+            _ => None,
         }
     }
 
@@ -426,6 +454,24 @@ mod tests {
         assert!(content.bytes(10).is_err());
         let text = Input::new("").with("source", "long text");
         assert_eq!(text.content("source").text(1).unwrap(), "long text");
+    }
+
+    #[test]
+    fn an_image_is_the_value_of_a_list_of_files() {
+        let bytes: Arc<[u8]> = Arc::from(*b"secret");
+        let input = Input::new("").with("folder", bytes.clone());
+        assert!(!input.is_empty("folder"));
+        assert!(Arc::ptr_eq(input.picture("folder").unwrap(), &bytes));
+        assert!(input.paths("folder").is_empty());
+        assert_eq!(
+            format!("{:?}", input.value("folder")),
+            "Some(Picture(6 bytes))"
+        );
+        let files = Field::paths("folder", "Folder", Wants::File).or_picture();
+        assert_eq!(input.first_missing(&[files]), None);
+        // Another mode can have a text with the same identifier.
+        let text = [Field::text("folder", "Folder", Language::Plain)];
+        assert_eq!(input.first_missing(&text), Some(&text[0]));
     }
 
     #[test]

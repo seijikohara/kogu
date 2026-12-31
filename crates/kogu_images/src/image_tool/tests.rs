@@ -1,4 +1,4 @@
-use std::{io::Cursor, num::NonZeroU32, time::Duration};
+use std::{io::Cursor, num::NonZeroU32, sync::Arc, time::Duration};
 
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
 use kogu_tool::{Download, Part, Picture, Table, Tone, testing};
@@ -457,9 +457,48 @@ fn recognizes_images() {
     assert_eq!(describe(&paths[..2]).unwrap().description, "2 images");
     assert_eq!(describe(paths), None);
     assert_eq!(describe(&[files.folder.path().to_owned()]), None);
+    let png = png.into();
     let clip = Image.recognize(Clip::Picture(&png)).unwrap();
     assert_eq!(clip.description, "PNG image");
+    assert_eq!(clip.input.picture("source"), Some(&png));
     assert_eq!(Image.recognize(Clip::Text("a.png")), None);
+}
+
+#[test]
+fn converts_an_image_without_a_file() {
+    let input = |content: &[u8]| Input::new("").with("source", Arc::<[u8]>::from(content));
+    let png = written(&sample(20, 10), ImageFormat::Png);
+    let report = run(input(&png));
+    assert_eq!(download(&report).file_name, "image.png");
+    assert_eq!(report.fact("Dimensions"), Some("20 × 10"));
+    let report = run(input(JPEG).with_choice("to", "webp"));
+    assert_eq!(download(&report).file_name, "image.webp");
+
+    let problem = testing::run(&Image, input(&png[..png.len() / 2])).unwrap_err();
+    assert_eq!(problem.message, "The image is damaged or not complete.");
+    let problem = picture::check_length(picture::FILE_LIMIT as usize + 1).unwrap_err();
+    assert_eq!(problem.message, "The image is larger than 1.00 GB.");
+    assert_eq!(picture::check_length(picture::FILE_LIMIT as usize), Ok(()));
+}
+
+#[test]
+fn the_bytes_of_an_image_decide_its_fields_and_its_trigger() {
+    let input = |content: Vec<u8>| Input::new("").with("source", Arc::<[u8]>::from(content));
+    let png = written(&sample(20, 10), ImageFormat::Png);
+    let has_quality = |input: &Input| {
+        let mut fields = Image.fields(input).into_iter();
+        fields.any(|field| field.id == "quality")
+    };
+    assert!(!has_quality(&input(png.clone())));
+    assert!(has_quality(&input(JPEG.to_vec())));
+    assert!(has_quality(&input(png.clone()).with_choice("to", "webp")));
+    assert_eq!(Image.trigger(&input(png)), Trigger::Live);
+    let long = input(vec![0; LIVE_AVIF_LIMIT as usize + 1]);
+    assert_eq!(Image.trigger(&long), Trigger::Live);
+    assert!(matches!(
+        Image.trigger(&long.with_choice("to", "avif")),
+        Trigger::Request { .. }
+    ));
 }
 
 /// Adds a segment after the first two bytes of a JPEG.

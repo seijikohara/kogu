@@ -6,9 +6,9 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, FocusHandle, InteractiveElement as _, IntoElement as _,
-    KeyDownEvent, ParentElement as _, PathPromptOptions, Role, StatefulInteractiveElement as _,
-    Styled as _, Window,
+    AnyElement, AppContext as _, ClipboardEntry, Context, FocusHandle, InteractiveElement as _,
+    IntoElement as _, KeyDownEvent, ParentElement as _, PathPromptOptions, Role,
+    StatefulInteractiveElement as _, Styled as _, Window,
     base::TestSupportExt as _,
     component::{ActiveTheme as _, Sizable as _, StyledExt as _, button::Button, h_flex, v_flex},
     div,
@@ -87,7 +87,7 @@ pub(crate) fn takes_many(wants: Wants) -> bool {
 fn wants(field: &Field) -> Option<Wants> {
     match field.kind {
         Kind::Text { .. } | Kind::Content { .. } => Some(Wants::File),
-        Kind::Paths { wants } => Some(wants),
+        Kind::Paths { wants, .. } => Some(wants),
         _ => None,
     }
 }
@@ -150,6 +150,47 @@ impl Form {
             Ok(Ok(None)) | Err(_) => {}
         })
         .detach();
+    }
+
+    /// Gives the files of the clipboard to a field. `or_picture` also allows an image, which
+    /// replaces the files.
+    pub(crate) fn paste_files(
+        &mut self,
+        id: &'static str,
+        or_picture: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let item = cx.read_from_clipboard();
+        let entries = item.iter().flat_map(|item| item.entries());
+        let paths: Vec<PathBuf> = entries
+            .clone()
+            .filter_map(|entry| match entry {
+                ClipboardEntry::ExternalPaths(paths) => Some(paths.paths()),
+                _ => None,
+            })
+            .flatten()
+            .cloned()
+            .collect();
+        let mut pictures = entries.filter_map(|entry| match entry {
+            ClipboardEntry::Image(image) if !image.bytes.is_empty() => Some(&image.bytes),
+            _ => None,
+        });
+        if !paths.is_empty() {
+            self.receive(id, paths, window, cx);
+        } else if or_picture && let Some(bytes) = pictures.next() {
+            self.change(id, Value::Picture(bytes.as_slice().into()), cx);
+            self.go_to(id, None, window, cx);
+        } else {
+            let (title, message) = if or_picture {
+                let title = "The clipboard has no file and no image";
+                (title, "Copy a file or an image first.")
+            } else {
+                let title = "The clipboard has no file";
+                (title, "Copy a file in the Finder first.")
+            };
+            notices::inform(title, message, window, cx);
+        }
     }
 
     /// Checks paths in the background, and gives the suitable ones to a field.

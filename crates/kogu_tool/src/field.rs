@@ -76,6 +76,9 @@ pub enum Kind {
     Paths {
         /// What the user can choose.
         wants: Wants,
+        /// Whether the value can also be a [`crate::Value::Picture`]. An image from the
+        /// clipboard has no file.
+        or_picture: bool,
     },
     /// Rows with a name and a value, such as the headers of a request.
     Pairs {
@@ -180,7 +183,24 @@ impl Field {
 
     /// Creates a required list of files or folders.
     pub const fn paths(id: &'static str, label: &'static str, wants: Wants) -> Self {
-        Self::new(id, label, true, Kind::Paths { wants })
+        let kind = Kind::Paths {
+            wants,
+            or_picture: false,
+        };
+        Self::new(id, label, true, kind)
+    }
+
+    /// Lets a list of files also take an image from the clipboard.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the field is not a list of files.
+    pub const fn or_picture(mut self) -> Self {
+        match &mut self.kind {
+            Kind::Paths { or_picture, .. } => *or_picture = true,
+            _ => panic!("only a list of files takes an image"),
+        }
+        self
     }
 
     /// Creates an optional list of names and values. The window offers the texts in

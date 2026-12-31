@@ -14,6 +14,8 @@ use crate::color;
 /// The longest file, in bytes. An image with [`PIXELS_LIMIT`] pixels and 16 bits per color
 /// has 800 MB without compression.
 pub const FILE_LIMIT: u64 = 1_000_000_000;
+/// The name of an image without a file at the start of a sentence.
+pub const UNNAMED: &str = "The image";
 /// The largest image. A conversion needs up to 8 bytes per pixel for each copy.
 pub const PIXELS_LIMIT: u64 = 100_000_000;
 /// The memory that a decoder can use, in bytes. It is sufficient for [`PIXELS_LIMIT`].
@@ -58,6 +60,19 @@ impl Loaded {
         self.image.apply_orientation(self.orientation);
         self.image
     }
+}
+
+/// Applies the limit of a file to an image without a file.
+///
+/// # Errors
+///
+/// Returns a problem if the image has more than [`FILE_LIMIT`] bytes.
+pub fn check_length(length: usize) -> Result<(), Problem> {
+    if length as u64 <= FILE_LIMIT {
+        return Ok(());
+    }
+    let limit = format::bytes(FILE_LIMIT);
+    Err(Problem::new(format!("{UNNAMED} is larger than {limit}.")).hint("Choose a smaller image."))
 }
 
 /// Finds a format that the crate `image` decodes.

@@ -119,8 +119,8 @@ impl Form {
         match (control, &field.kind) {
             (Control::Text(control), _) => Some(self.render_text(field, control, cx)),
             (Control::Line(control), _) => Some(self.render_line(field, control, cx)),
-            (Control::Paths(control), Kind::Paths { wants }) => {
-                Some(self.render_paths(field, *wants, control, cx))
+            (Control::Paths(control), Kind::Paths { wants, or_picture }) => {
+                Some(self.render_paths(field, (*wants, *or_picture), control, cx))
             }
             (Control::Pairs(control), _) => Some(self.render_pairs(field, control, cx)),
             _ => None,

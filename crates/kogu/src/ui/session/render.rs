@@ -16,7 +16,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, relative,
 };
-use kogu_tool::{Field, Input, Kind, Problem, Tone, Value};
+use kogu_tool::{Field, Input, Kind, Problem, Tone, Value, format};
 use kogu_ui::{
     assets::IconName,
     elements::{Placeholder, caption, code, quiet_icon},
@@ -96,6 +96,9 @@ fn value_text(field: &Field, input: &Input) -> Option<String> {
                 1 => first,
                 count => format!("{first} and {} more", count - 1),
             }
+        }
+        (Value::Picture(bytes), _) => {
+            format!("Pasted image, {}", format::bytes(bytes.len() as u64))
         }
         (_, Kind::Choice { choices, .. }) => {
             let choice = input.choice(field.id);

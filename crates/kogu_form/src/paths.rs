@@ -4,10 +4,10 @@ use std::path::Path;
 
 use gpui_kit::{
     AnyElement, App, Context, ExternalPaths, FocusHandle, InteractiveElement as _,
-    IntoElement as _, KeyDownEvent, ParentElement as _, Rems, Role, ScrollStrategy,
+    IntoElement as _, KeyDownEvent, Modifiers, ParentElement as _, Rems, Role, ScrollStrategy,
     StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window,
     base::TestSupportExt as _,
-    component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex},
+    component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, input::Paste},
     div,
     prelude::FluentBuilder as _,
     rems, uniform_list,
@@ -30,6 +30,8 @@ use crate::{
 /// The height of a row. All rows have the same height, so the list draws only the visible
 /// ones.
 const ROW: Rems = rems(1.75);
+/// The name of an image without a file.
+const PICTURE: &str = "Pasted image";
 
 pub(crate) struct PathsControl {
     focus: FocusHandle,
@@ -56,14 +58,54 @@ impl PathsControl {
     }
 }
 
+/// The parts of a row.
+struct Entry {
+    icon: IconName,
+    name: String,
+    /// The folder of a file. An image has none.
+    folder: String,
+    /// The size, or the reason why the app has none.
+    size: String,
+    label: String,
+}
+
+impl Entry {
+    fn of_path(path: &Path, facts: &Facts) -> Self {
+        let folder = path.parent().unwrap_or_else(|| Path::new(""));
+        Self {
+            icon: facts.icon(),
+            name: format::file_name(path),
+            folder: folder.display().to_string(),
+            size: facts.text(),
+            label: path.display().to_string(),
+        }
+    }
+
+    fn of_picture(content: &[u8]) -> Self {
+        let size = format::bytes(content.len() as u64);
+        Self {
+            icon: IconName::Image,
+            name: PICTURE.to_owned(),
+            folder: String::new(),
+            label: format!("{PICTURE}, {size}"),
+            size,
+        }
+    }
+}
+
 /// Returns the text in an empty list.
-fn invitation(wants: Wants) -> &'static str {
-    match wants {
+fn invitation(wants: Wants, or_picture: bool) -> String {
+    let text = match wants {
         Wants::File => "Drop a file here",
         Wants::Files => "Drop files here",
         Wants::Folder => "Drop a folder here",
         Wants::Folders => "Drop folders here",
         Wants::Any => "Drop files and folders here",
+    };
+    if or_picture {
+        format!("{text}, or paste an image")
+    } else {
+        text.to_owned()
     }
 }
 
@@ -76,7 +118,22 @@ impl Form {
         }
     }
 
+    /// Returns the number of rows. An image and files are never in the same list.
+    fn count(&self, id: &str) -> usize {
+        match self.input.picture(id) {
+            Some(_) => 1,
+            None => self.input.paths(id).len(),
+        }
+    }
+
     fn remove_path(&mut self, id: &'static str, index: usize, cx: &mut Context<Self>) {
+        if self.input.picture(id).is_some() {
+            if let Some(control) = self.paths_control(id) {
+                control.selected = None;
+            }
+            self.change(id, Value::Paths(Vec::new()), cx);
+            return;
+        }
         let mut paths = self.input.paths(id).to_vec();
         if index >= paths.len() {
             return;
@@ -92,7 +149,7 @@ impl Form {
 
     /// Selects and removes paths with the keyboard.
     fn press_in_paths(&mut self, id: &'static str, key: &str, cx: &mut Context<Self>) -> bool {
-        let Some(last) = self.input.paths(id).len().checked_sub(1) else {
+        let Some(last) = self.count(id).checked_sub(1) else {
             return false;
         };
         let Some(control) = self.paths_control(id) else {
@@ -115,12 +172,12 @@ impl Form {
     pub(crate) fn render_paths(
         &self,
         field: &Field,
-        wants: Wants,
+        (wants, or_picture): (Wants, bool),
         control: &PathsControl,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = field.id;
-        let count = self.input.paths(id).len();
+        let count = self.count(id);
         let choose = command(part(id, "choose"), "Choose…")
             .on_click(cx.listener(move |form, _, window, cx| form.choose(id, window, cx)));
         let clear = command(part(id, "clear"), "Clear")
@@ -128,14 +185,19 @@ impl Form {
             .on_click(cx.listener(move |form, _, _, cx| {
                 form.change(id, Value::Paths(Vec::new()), cx);
             }));
+        let paste = or_picture.then(|| {
+            command(part(id, "paste"), "Paste").on_click(cx.listener(move |form, _, window, cx| {
+                form.paste_files(id, true, window, cx);
+            }))
+        });
         let is_list = takes_many(wants);
         let info = (is_list && count > 0).then(|| format::count(count, "item"));
         let ring = cx.theme().ring;
         let content = if count == 0 {
             let text = if field.hint.is_empty() {
-                invitation(wants)
+                invitation(wants, or_picture)
             } else {
-                field.hint
+                field.hint.to_owned()
             };
             div()
                 .flex_1()
@@ -183,9 +245,21 @@ impl Form {
             .on_drop(cx.listener(move |form, paths: &ExternalPaths, window, cx| {
                 form.receive(id, paths.paths().to_vec(), window, cx);
             }))
+            // The key has no binding in the list. The command of the menu sends the action.
+            .on_action(cx.listener(move |form, _: &Paste, window, cx| {
+                form.paste_files(id, or_picture, window, cx);
+            }))
+            .on_key_down(cx.listener(move |form, event: &KeyDownEvent, window, cx| {
+                let key = &event.keystroke;
+                if key.key == "v" && key.modifiers == Modifiers::command() {
+                    cx.stop_propagation();
+                    form.paste_files(id, or_picture, window, cx);
+                }
+            }))
             .child(
                 heading(field.label)
                     .child(choose)
+                    .children(paste)
                     .child(clear)
                     .children(info.map(|info| extent(id, info, cx))),
             )
@@ -202,11 +276,20 @@ impl Form {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let is_selected = self.paths_control(id)?.selected == Some(index);
-        let count = self.input.paths(id).len();
-        let path = self.input.paths(id).get(index)?;
-        let facts = self.facts.get(path).unwrap_or(&Facts::Unknown);
-        let name = format::file_name(path);
-        let folder = path.parent().unwrap_or_else(|| Path::new(""));
+        let count = self.count(id);
+        let entry = if let Some(content) = self.input.picture(id) {
+            Entry::of_picture(content)
+        } else {
+            let path = self.input.paths(id).get(index)?;
+            Entry::of_path(path, self.facts.get(path).unwrap_or(&Facts::Unknown))
+        };
+        let Entry {
+            icon,
+            name,
+            folder,
+            size,
+            label,
+        } = entry;
         let remove = icon_button(
             part(id, &format!("remove-{index}")),
             IconName::X,
@@ -224,7 +307,7 @@ impl Form {
             .id(part(id, &format!("path-{index}")))
             .test_support()
             .role(Role::ListBoxOption)
-            .aria_label(path.display().to_string())
+            .aria_label(label)
             .aria_selected(is_selected)
             .aria_position_in_set(index + 1)
             .aria_size_of_set(count)
@@ -247,15 +330,10 @@ impl Form {
                     cx.notify();
                 }
             }))
-            .child(quiet_icon(facts.icon(), cx).flex_none())
+            .child(quiet_icon(icon, cx).flex_none())
             .child(div().flex_none().max_w_1_2().truncate().child(name))
-            .child(
-                caption(folder.display().to_string(), cx)
-                    .flex_1()
-                    .min_w_0()
-                    .truncate(),
-            )
-            .child(caption(facts.text(), cx).flex_none())
+            .child(caption(folder, cx).flex_1().min_w_0().truncate())
+            .child(caption(size, cx).flex_none())
             .child(remove);
         Some(row.into_any_element())
     }
