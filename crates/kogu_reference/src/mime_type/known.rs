@@ -175,9 +175,13 @@ pub const DATA: &[Known] = &[
     (
         "application/graphql-response+json",
         "",
-        "Response of a GraphQL server",
+        "Response of a GraphQL server, not registered",
     ),
-    ("application/grpc", "", "Message of a gRPC call"),
+    (
+        "application/grpc",
+        "",
+        "Message of a gRPC call, not registered",
+    ),
     ("application/json", "json map", "JSON data"),
     (
         "application/json-patch+json",
@@ -219,12 +223,12 @@ pub const DATA: &[Known] = &[
     (
         "application/openapi+json",
         "",
-        "Description of an HTTP interface as JSON (OpenAPI)",
+        "Description of an HTTP interface as JSON (OpenAPI), not registered",
     ),
     (
         "application/openapi+yaml",
         "",
-        "Description of an HTTP interface as YAML (OpenAPI)",
+        "Description of an HTTP interface as YAML (OpenAPI), not registered",
     ),
     (
         "application/problem+json",

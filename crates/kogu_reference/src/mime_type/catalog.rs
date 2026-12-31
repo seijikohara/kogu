@@ -4,6 +4,9 @@ use std::{collections::BTreeMap, sync::LazyLock};
 
 use super::known;
 
+/// The end of the description of a type outside the registry of the IANA.
+const NOT_REGISTERED: &str = "not registered";
+
 /// Whether a compression such as gzip makes a content smaller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Compressible {
@@ -90,6 +93,16 @@ pub fn find(name: &str) -> Option<&'static Entry> {
     ENTRIES.get(name)
 }
 
+/// Returns whether the registry of the IANA contains a type of a standard. `None` means
+/// that nobody compared the type with the registry.
+pub fn is_registered(name: &str) -> Option<bool> {
+    /// Usual types without a source for their registration.
+    const UNVERIFIED: &[&str] = &["application/protobuf"];
+    let entry = find(name).filter(|entry| !entry.description.is_empty())?;
+    let is_verified = !UNVERIFIED.contains(&name);
+    is_verified.then(|| !entry.description.ends_with(NOT_REGISTERED))
+}
+
 /// Returns the types for a lowercase extension. The usual types are first.
 pub fn with_extension(extension: &str) -> Vec<(&'static str, &'static Entry)> {
     let mut found: Vec<_> = entries()
@@ -101,7 +114,7 @@ pub fn with_extension(extension: &str) -> Vec<(&'static str, &'static Entry)> {
         let is_alias = [
             "an alias of application/xml",
             "an obsolete name",
-            "not registered",
+            NOT_REGISTERED,
         ]
         .iter()
         .any(|ending| entry.description.ends_with(ending));

@@ -92,8 +92,46 @@ fn a_type_has_its_extensions() {
     // The registry of the IANA contains the type for forms.
     let report = run("application/x-www-form-urlencoded").unwrap();
     assert_eq!(report.fact("Registration"), Some("Standards"));
-    let report = run("application/x-tar").unwrap();
-    assert_eq!(report.fact("Registration"), Some("Unregistered"));
+}
+
+/// The package `mime-db` 1.54.0 marks the types from the registry of the IANA. RFC 9239
+/// registers the obsolete names for JavaScript. The registry had no row for the types that
+/// are not registered.
+#[test]
+fn only_a_verified_type_is_a_standard() {
+    let cases = [
+        ("text/html", "Standards"),
+        ("application/javascript", "Standards"),
+        ("application/graphql-response+json", "Not registered"),
+        ("application/grpc", "Not registered"),
+        ("application/openapi+json", "Not registered"),
+        ("application/openapi+yaml", "Not registered"),
+        ("audio/wav", "Not registered"),
+        ("text/event-stream", "Not registered"),
+        ("application/schema+json", "Not registered"),
+        ("application/x-tar", "Not registered"),
+        ("application/x-unknown", "Not registered"),
+        ("application/protobuf", "Unknown"),
+        ("application/example-of-kogu", "Unknown"),
+    ];
+    for (name, expected) in cases {
+        let report = run(name).unwrap();
+        assert_eq!(report.fact("Registration"), Some(expected), "{name}");
+        let description = report.fact("Description").unwrap_or_default();
+        let is_named = description.ends_with("not registered");
+        assert!(expected != "Standards" || !is_named, "{name}");
+    }
+    // The sentence and the row cannot contradict each other.
+    for (name, entry) in catalog::entries() {
+        if entry.description.ends_with("not registered") {
+            let report = run(name).unwrap();
+            assert_eq!(
+                report.fact("Registration"),
+                Some("Not registered"),
+                "{name}"
+            );
+        }
+    }
 }
 
 // RFC 9110, section 8.3.1, has the rules and the examples.

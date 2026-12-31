@@ -194,14 +194,19 @@ fn explain(media_type: &MediaType) -> Report {
             report = report.note(Tone::Plain, "The list of Kogu does not contain the type.");
         }
     }
-    let tree = media_type.tree();
-    let note = match tree {
+    let registration = match (media_type.tree(), catalog::is_registered(name)) {
+        ("Standards", Some(false)) => "Not registered",
+        ("Standards", None) => "Unknown",
+        (tree, _) => tree,
+    };
+    let note = match registration {
         "Vendor" => "a company or a project defines the type",
         "Personal" => "a person defines the type",
-        "Unregistered" => "the registry of the IANA does not contain the type",
+        "Unknown" => "the tool does not know whether the registry of the IANA contains the type",
+        "Not registered" => "the registry of the IANA does not contain the type",
         _ => "the form of the types that a standard defines",
     };
-    facts.push(Fact::new("Registration", tree).note(note));
+    facts.push(Fact::new("Registration", registration).note(note));
     if let Some(suffix) = media_type.suffix() {
         let fact = Fact::new("Structure", structure(suffix));
         facts.push(fact.note("a general program can read the content"));

@@ -58,7 +58,7 @@ impl MediaType {
         } else if (subtype.starts_with("x.") || subtype.starts_with("x-"))
             && self.name != REGISTERED_FORM
         {
-            "Unregistered"
+            "Not registered"
         } else {
             "Standards"
         }
