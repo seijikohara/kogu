@@ -7,12 +7,13 @@ mod tools;
 
 mod list;
 mod page;
+mod palette;
 mod quit;
 mod real;
 mod runner;
-mod trash;
 mod session;
 mod start;
+mod trash;
 
 use std::time::Duration;
 
@@ -23,7 +24,7 @@ use gpui_kit::{
 use kogu::{
     actions,
     catalog::Catalog,
-    settings::{Settings, Values},
+    settings::{Appearance, Settings, Values},
     ui::{
         Page, Shell,
         page::{Outcome, trash::Trash},

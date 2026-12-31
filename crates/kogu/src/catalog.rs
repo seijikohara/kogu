@@ -44,22 +44,17 @@ impl Catalog {
             .filter(move |tool| tool.info().group == group)
     }
 
-    /// Returns the tools that match all words of the search. The best match is the first
-    /// one. An empty search returns all tools.
-    pub fn search(&self, query: &str) -> Vec<Arc<dyn Tool>> {
-        let query = query.to_lowercase();
-        let words: Vec<&str> = query.split_whitespace().collect();
-        let mut ranked: Vec<(u32, &Arc<dyn Tool>)> = self
-            .tools
-            .iter()
-            .filter_map(|tool| {
-                let ranks = words.iter().map(|word| rank(tool.info(), word));
-                Some((ranks.sum::<Option<u32>>()?, tool))
-            })
-            .collect();
-        // The sort is stable, so equal matches keep the order of the sidebar.
-        ranked.sort_by_key(|(rank, _)| *rank);
-        ranked.into_iter().map(|(_, tool)| tool.clone()).collect()
+    /// Returns the tools that match all words of the search, as [`search`] does. An empty
+    /// search returns all tools.
+    pub fn search(&self, query: &str) -> Vec<(u32, &Arc<dyn Tool>)> {
+        search(query, self.tools(), |tool| {
+            let info = tool.info();
+            Terms {
+                name: info.name,
+                summary: info.summary,
+                keywords: info.keywords,
+            }
+        })
     }
 
     /// Asks all tools for the meaning of a value. The most certain tool is the first one.
@@ -87,12 +82,41 @@ impl Catalog {
     }
 }
 
-/// Returns how well a tool matches a word. A lower number is better.
-fn rank(info: &Info, word: &str) -> Option<u32> {
-    let name = info.name.to_lowercase();
-    let summary = info.summary.to_lowercase();
+/// The words that find a tool or a command.
+#[derive(Clone, Copy, Debug)]
+pub struct Terms {
+    pub name: &'static str,
+    pub summary: &'static str,
+    /// Lowercase words.
+    pub keywords: &'static [&'static str],
+}
+
+/// Returns the items that match all words of a search, with their ranks. The best match
+/// is the first one, and has the lowest rank.
+pub fn search<'a, T>(
+    query: &str,
+    items: impl IntoIterator<Item = &'a T>,
+    terms: impl Fn(&T) -> Terms,
+) -> Vec<(u32, &'a T)> {
+    let query = query.to_lowercase();
+    let words: Vec<&str> = query.split_whitespace().collect();
+    let ranked = items.into_iter().filter_map(|item| {
+        let terms = terms(item);
+        let ranks = words.iter().map(|word| rank(terms, word));
+        Some((ranks.sum::<Option<u32>>()?, item))
+    });
+    let mut ranked: Vec<_> = ranked.collect();
+    // The sort is stable, so equal matches keep their order.
+    ranked.sort_by_key(|(rank, _)| *rank);
+    ranked
+}
+
+/// Returns how well the terms match a word. A lower number is better.
+fn rank(terms: Terms, word: &str) -> Option<u32> {
+    let name = terms.name.to_lowercase();
+    let summary = terms.summary.to_lowercase();
     let is_keyword = |matches: fn(&str, &str) -> bool| {
-        let mut keywords = info.keywords.iter();
+        let mut keywords = terms.keywords.iter();
         keywords.any(|keyword| matches(keyword, word))
     };
     let matches = [
@@ -282,7 +306,10 @@ mod tests {
     #[test]
     fn the_search_prefers_the_start_of_a_word_in_the_name() {
         let catalog = catalog();
-        let search = |query: &str| ids(&catalog.search(query));
+        let search = |query: &str| {
+            let tools = catalog.search(query).into_iter();
+            ids(&tools.map(|(_, tool)| tool.clone()).collect::<Vec<_>>())
+        };
         assert_eq!(search(" "), ["json", "token", "broken", "hash"]);
         assert_eq!(search("Json"), ["json", "token"]);
         assert_eq!(search("jwt"), ["token"]);

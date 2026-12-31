@@ -153,7 +153,24 @@ const SCENES: &[(&str, Act)] = &[
         scene.press("cmd-w")
     }),
     ("palette", |scene| scene.press("cmd-k")),
+    ("palette-search", |scene| {
+        scene.open("letters", "alt-cmd-e cmd-k")?;
+        scene.write("te")
+    }),
+    ("palette-value", |scene| {
+        scene.press("cmd-k")?;
+        scene.write("example.com")
+    }),
+    ("palette-use", |scene| {
+        scene.open("letters", "alt-cmd-e")?;
+        let value = Clipping::text("example.com");
+        scene.shell(|shell, window, cx| shell.use_value(value, window, cx))
+    }),
     ("real", |_| Ok(())),
+    ("real-palette", |scene| {
+        scene.press("cmd-k")?;
+        scene.write("text")
+    }),
     ("real-found", |scene| {
         scene.write(r#"{"name": "Kogu", "parts": 10, "length": 2.0}"#)
     }),

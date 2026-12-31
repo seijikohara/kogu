@@ -251,15 +251,6 @@ impl Shell {
         self.show_start(window, cx);
     }
 
-    /// Asks for the tool that gets a part of a result.
-    pub fn use_value(&mut self, clipping: Clipping, window: &mut Window, cx: &mut Context<Self>) {
-        palette::open(Purpose::Use(clipping), self.catalog.clone(), window, cx);
-    }
-
-    /// Tells the window that a tool has changes that are not on the disk. The window asks
-    /// before it closes. `loss` explains what the user loses, as a sentence, and `None`
-    /// means that all changes are on the disk.
-    pub fn set_unsaved(&mut self, tool: &'static str, loss: Option<String>) {
     /// Shows the tools for the content of the clipboard.
     fn fill_from_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let item = cx.read_from_clipboard();
@@ -271,6 +262,15 @@ impl Shell {
         }
     }
 
+    /// Asks for the tool that gets a part of a result.
+    pub fn use_value(&mut self, clipping: Clipping, window: &mut Window, cx: &mut Context<Self>) {
+        palette::open(Purpose::Use(clipping), self, window, cx);
+    }
+
+    /// Tells the window that a tool has changes that are not on the disk. The window asks
+    /// before it closes. `loss` explains what the user loses, as a sentence, and `None`
+    /// means that all changes are on the disk.
+    pub fn set_unsaved(&mut self, tool: &'static str, loss: Option<String>) {
         match loss {
             Some(loss) => self.unsaved.insert(tool, loss),
             None => self.unsaved.remove(tool),
@@ -360,10 +360,13 @@ impl Shell {
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &Zoom, window, _| window.zoom_window())
             .on_action(cx.listener(|this, _: &FindTool, window, cx| {
-                palette::open(Purpose::Find, this.catalog.clone(), window, cx);
+                palette::open(Purpose::Find, this, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ShowStart, window, cx| {
                 this.show_start(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FillFromClipboard, window, cx| {
+                this.fill_from_clipboard(window, cx);
             }))
             .on_action(|_: &ToggleSidebar, _, cx| {
                 Settings::update(cx, |values| values.hides_sidebar = !values.hides_sidebar);
@@ -374,9 +377,6 @@ impl Shell {
                     .update(cx, |sidebar, cx| sidebar.focus(window, cx));
             }))
             .on_action(|_: &ToggleWrap, _, cx| {
-            .on_action(cx.listener(|this, _: &FillFromClipboard, window, cx| {
-                this.fill_from_clipboard(window, cx);
-            }))
                 Settings::update(cx, |values| values.wraps_lines = !values.wraps_lines);
             })
             .on_action(move |_: &MatchSystem, _, cx| system(cx))

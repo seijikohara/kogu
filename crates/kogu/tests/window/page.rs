@@ -238,8 +238,7 @@ fn a_value_of_a_result_goes_to_another_tool(cx: &mut TestAppContext) {
     desk.open("letters");
     desk.fill("source", "ruler");
     desk.shell(|shell, window, cx| shell.use_value(Clipping::text("RULER"), window, cx));
-    // The tool that knows the value is the first one. The other tools follow in the order
-    // of the sidebar.
+    // The tool that knows the value is the first one. The other tools follow.
     desk.press("down");
     desk.press("down");
     desk.press("enter");

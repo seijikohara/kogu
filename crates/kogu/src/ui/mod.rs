@@ -1,5 +1,6 @@
 //! The window and its parts.
 
+pub mod commands;
 pub mod dialogs;
 pub mod page;
 pub mod palette;
