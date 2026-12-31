@@ -1,11 +1,8 @@
 //! Trees that the user opens and closes.
 
-use std::{
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::path::PathBuf;
 
-use gpui_kit::{ScrollDelta, TestAppContext, point, px, test::TestWindowExt as _};
+use gpui_kit::{TestAppContext, px, test::TestWindowExt as _};
 use kogu_report::ReportEvent;
 use kogu_tool::{Clipping, Report, Tone, Tree, TreeNode};
 
@@ -14,11 +11,6 @@ use crate::Desk;
 const TREE: (&str, usize) = ("section", 0);
 /// More entries than a window can show.
 const HUGE: usize = 100_000;
-const STEPS: u32 = 20;
-/// The window draws several times for a step of a test.
-const DRAWINGS: u32 = 3;
-/// A build for tests is much slower than the app.
-const SLOW: Duration = Duration::from_millis(100);
 
 fn node(label: &str, detail: &str, children: Vec<TreeNode>) -> TreeNode {
     TreeNode {
@@ -161,18 +153,9 @@ fn a_huge_tree_does_not_block_the_window(cx: &mut TestAppContext) {
         node(&format!("folder {folder}"), "99 KB", files.collect())
     });
     let report = tree(roots.collect());
-    let mut desk = Desk::new(cx);
-    let start = Instant::now();
-    desk.show(report);
-    println!("The first drawing needed {:?}", start.elapsed());
+    let mut desk = Desk::with(report.clone(), cx);
     desk.click(TREE, "open-all");
-    let start = Instant::now();
-    for _ in 0..STEPS {
-        let delta = ScrollDelta::Pixels(point(px(0.), px(-3_000.)));
-        desk.act(|window, cx| window.scroll("tree", delta, cx));
-    }
-    let time = start.elapsed() / STEPS / DRAWINGS;
-    println!("A drawing needed {time:?}");
-    assert!(time < SLOW, "{time:?}");
+    // A new result keeps the open entries.
+    desk.scroll_quickly(report, "tree");
     assert_ne!(labels(&mut desk)[0], "folder 0, 99 KB");
 }

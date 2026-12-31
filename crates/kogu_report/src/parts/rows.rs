@@ -55,7 +55,7 @@ pub fn page(scroll: &UniformListScrollHandle, row_height: Pixels) -> usize {
     ((height / row_height) as usize).saturating_sub(1).max(1)
 }
 
-/// Shows rows that accept the focus, with a scroll bar.
+/// Shows rows that accept the focus, with scroll bars.
 pub fn focusable_rows(
     id: &'static str,
     rows: UniformList,
@@ -75,7 +75,7 @@ pub fn focusable_rows(
         .border_color(ring.opacity(0.))
         .focus_visible(move |style| style.border_color(ring))
         .child(rows.size_full().track_scroll(scroll))
-        .child(Scrollbar::vertical(scroll))
+        .child(Scrollbar::new(scroll))
 }
 
 #[cfg(test)]

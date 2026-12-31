@@ -3,6 +3,7 @@
 //! To add a type, implement [`Content`] here and [`Section`](crate::section::Section) in a
 //! new module, and select the section in [`create`].
 
+mod bytes;
 mod download;
 mod facts;
 mod meter;
@@ -110,7 +111,7 @@ pub fn create(
         Part::Marks(_) => section::<pending::Pending<Marks>>,
         Part::Diff(_) => section::<pending::Pending<Diff>>,
         Part::Tree(_) => section::<tree::TreeSection>,
-        Part::Bytes(_) => section::<pending::Pending<Bytes>>,
+        Part::Bytes(_) => section::<bytes::BytesSection>,
         Part::Markdown(_) => section::<pending::Pending<String>>,
         Part::Files(_) => section::<pending::Pending<Files>>,
     };

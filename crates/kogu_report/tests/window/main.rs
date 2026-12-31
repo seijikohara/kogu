@@ -1,5 +1,6 @@
 //! Operates the view of a result like a user.
 
+mod bytes;
 mod facts;
 mod layout;
 mod parts;
@@ -8,13 +9,19 @@ mod table;
 mod text;
 mod tree;
 
-use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, ClipboardItem, Context, ElementId, Entity, MouseButton,
-    Pixels, Point, Subscription, TestAppContext, Window,
+    Pixels, Point, ScrollDelta, Subscription, TestAppContext, Window,
     base::Root,
     component::{WindowExt as _, input::EditorState},
+    point, px,
     test::{ElementSnapshot, TestEventExt as _, TestQueryExt as _, TestWindowExt as _},
 };
 use kogu_report::{ReportEvent, ReportView, SecretClipboard};
@@ -24,6 +31,12 @@ use kogu_tool::Report;
 const DELAY: Duration = Duration::from_secs(1);
 /// The mark of a secret on the clipboard of a test.
 const SECRET_MARK: &str = "secret";
+/// The number of scroll steps for the measurement of a drawing.
+const STEPS: u32 = 20;
+/// The window draws several times for a step of a test.
+const DRAWINGS: u32 = 3;
+/// A build for tests is much slower than the app.
+const SLOW: Duration = Duration::from_millis(100);
 
 /// A window with only the view.
 struct Desk<'a> {
@@ -126,6 +139,21 @@ impl<'a> Desk<'a> {
             window.pointer_down(position, MouseButton::Left, cx);
             window.pointer_up(position, MouseButton::Left, cx);
         });
+    }
+
+    /// Shows a large report, scrolls in an element, and checks the time of a drawing.
+    fn scroll_quickly(&mut self, report: Report, id: &'static str) {
+        let start = Instant::now();
+        self.show(report);
+        println!("The first drawing of {id} needed {:?}", start.elapsed());
+        let start = Instant::now();
+        for _ in 0..STEPS {
+            let delta = ScrollDelta::Pixels(point(px(0.), px(-3_000.)));
+            self.act(|window, cx| window.scroll(id, delta, cx));
+        }
+        let time = start.elapsed() / STEPS / DRAWINGS;
+        println!("A drawing of {id} needed {time:?}");
+        assert!(time < SLOW, "{time:?}");
     }
 
     fn elements(&mut self) -> Vec<ElementSnapshot> {
