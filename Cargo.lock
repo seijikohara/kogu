@@ -5140,6 +5140,7 @@ version = "0.1.0"
 dependencies = [
  "encoding_rs",
  "fast_image_resize",
+ "gif",
  "image",
  "kamadak-exif",
  "kogu_macos",
@@ -5191,6 +5192,7 @@ dependencies = [
  "kogu_security",
  "kogu_tool",
  "mime_guess",
+ "percent-encoding",
  "plist",
  "rcgen",
  "rustls",
