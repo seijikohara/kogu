@@ -37,7 +37,7 @@ static INFO: Info = Info {
     ],
     icon: "send",
     contacts: Some(
-        "Kogu contacts the server of the URL, and the servers of its redirects, after a click on Send.",
+        "Kogu contacts the server of the URL, and the servers of its redirects, after a click on Send. macOS can contact the authority of the certificate.",
     ),
 };
 

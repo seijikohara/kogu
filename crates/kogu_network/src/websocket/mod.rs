@@ -46,7 +46,7 @@ static INFO: Info = Info {
     keywords: &["ws", "wss", "socket", "realtime", "message"],
     icon: "arrow-left-right",
     contacts: Some(
-        "Kogu contacts the server of the URL from a click on Connect until a click on Disconnect.",
+        "Kogu contacts the server of the URL from a click on Connect until a click on Disconnect. macOS can contact the authority of the certificate.",
     ),
 };
 
