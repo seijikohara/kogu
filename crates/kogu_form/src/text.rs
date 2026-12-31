@@ -3,8 +3,10 @@
 use std::ops::Range;
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, InteractiveElement as _,
-    IntoElement, ParentElement as _, Styled as _, Subscription, Task, Window,
+    AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, Subscription, Task,
+    Window,
+    base::TestSupportExt as _,
     component::{
         ActiveTheme as _, Disableable as _, RopeExt as _,
         highlighter::{Diagnostic, DiagnosticSeverity},
@@ -36,6 +38,8 @@ pub(crate) struct TextControl {
     selection: Range<usize>,
     /// Reads a dropped file. A newer file or a change of the text cancels the task.
     pub reading: Option<Task<()>>,
+    /// The focus of the file in the place of the text.
+    pub file_focus: FocusHandle,
     _subscriptions: [Subscription; 2],
 }
 
@@ -146,6 +150,7 @@ impl Form {
             is_colored,
             selection: 0..0,
             reading: None,
+            file_focus: cx.focus_handle().tab_stop(true),
             _subscriptions: subscriptions,
         }
     }
@@ -298,9 +303,13 @@ impl Form {
             .on_click(cx.listener(move |form, _, window, cx| form.clear(id, window, cx)));
         let info = control.describe(cx).filter(|_| !has_file);
         let content = if has_file {
-            self.render_file(field, cx)
+            self.render_file(field, &control.file_focus, cx)
         } else {
             div()
+                .id(part(id, "editor"))
+                .test_support()
+                .flex()
+                .flex_col()
                 .flex_1()
                 .min_h_0()
                 // Tab moves the focus, so the keyboard can leave the editor. ⌘] and ⌘[
@@ -315,7 +324,7 @@ impl Form {
                 })
                 .child(
                     Editor::new(&control.state)
-                        .h_full()
+                        .flex_1()
                         .aria_label(field.label)
                         .font_family(cx.theme().mono_font_family.clone())
                         .text_size(BODY),

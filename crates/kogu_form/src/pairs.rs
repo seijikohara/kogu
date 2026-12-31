@@ -5,7 +5,7 @@ use gpui_kit::{
     ParentElement as _, Styled as _, Subscription, Window,
     base::TestSupportExt as _,
     component::{
-        ActiveTheme as _, Disableable as _, Sizable as _,
+        ActiveTheme as _, Sizable as _,
         checkbox::Checkbox,
         h_flex,
         input::{Enter, Input as InputBox, InputEvent, InputState},
@@ -261,7 +261,6 @@ fn render_row(
     let is_free = is_last && row.is_empty(cx);
     let mark = Checkbox::new(part(id, &format!("on-{index}")))
         .checked(row.is_on)
-        .disabled(is_free)
         .accessibility_label(format!("Use row {number}"))
         .on_click(cx.listener(move |form, is_on: &bool, window, cx| {
             form.turn_pair(id, index, *is_on, window, cx);
@@ -300,9 +299,9 @@ fn render_row(
         .id(part(id, &format!("row-{index}")))
         .test_support()
         .gap_2()
-        .child(mark)
+        // The empty row keeps the space of the buttons, so all cells have the same width.
+        .child(div().flex_none().w_4().children((!is_free).then_some(mark)))
         .children(cells)
-        // The empty row keeps the space, so all cells have the same width.
         .child(
             div()
                 .flex_none()

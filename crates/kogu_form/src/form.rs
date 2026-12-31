@@ -105,6 +105,12 @@ impl Form {
         cx: &mut Context<Self>,
     ) {
         if let Some(index) = self.position(field) {
+            if let Control::Text(control) = &self.controls[index]
+                && self.has_file(field)
+            {
+                control.file_focus.focus(window, cx);
+                return;
+            }
             self.controls[index].focus(place, self.input.choice(field), window, cx);
         }
     }
@@ -117,8 +123,13 @@ impl Form {
                 Kind::Text { .. } | Kind::Content { .. } | Kind::Line | Kind::Secret
             )
         };
-        if let Some(index) = self.fields.iter().position(is_text) {
-            self.controls[index].focus(None, "", window, cx);
+        if let Some(id) = self
+            .fields
+            .iter()
+            .find(|field| is_text(field))
+            .map(|field| field.id)
+        {
+            self.go_to(id, None, window, cx);
         }
     }
 

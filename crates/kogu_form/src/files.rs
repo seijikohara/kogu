@@ -6,8 +6,9 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, PathPromptOptions, Styled as _, Window,
+    AnyElement, AppContext as _, Context, FocusHandle, InteractiveElement as _, IntoElement as _,
+    KeyDownEvent, ParentElement as _, PathPromptOptions, Role, StatefulInteractiveElement as _,
+    Styled as _, Window,
     base::TestSupportExt as _,
     component::{ActiveTheme as _, Sizable as _, StyledExt as _, button::Button, h_flex, v_flex},
     div,
@@ -199,7 +200,7 @@ impl Form {
                     }
                     Some(Err(problem)) => Some(problem),
                     None => {
-                        form.accept(id, sorted.accepted, takes_many(wants), cx);
+                        form.accept(id, sorted.accepted, takes_many(wants), window, cx);
                         sorted.refusal
                     }
                 };
@@ -221,6 +222,7 @@ impl Form {
         id: &'static str,
         accepted: Vec<(PathBuf, Facts)>,
         is_list: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if accepted.is_empty() {
@@ -238,6 +240,8 @@ impl Form {
             self.facts.insert(path, facts);
         }
         self.change(id, Value::Paths(paths), cx);
+        // The editor of a text disappears, so the file receives its focus.
+        self.go_to(id, None, window, cx);
     }
 
     /// Reads the size of the paths that the page set.
@@ -274,7 +278,12 @@ impl Form {
     }
 
     /// Shows the file in the place of a text.
-    pub(crate) fn render_file(&self, field: &Field, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_file(
+        &self,
+        field: &Field,
+        focus: &FocusHandle,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let id = field.id;
         let Some(path) = self.input.paths(id).first().cloned() else {
             return div().into_any_element();
@@ -286,6 +295,7 @@ impl Form {
             .small()
             .label("Remove")
             .on_click(cx.listener(move |form, _, window, cx| form.remove_file(id, window, cx)));
+        let ring = cx.theme().ring;
         let shown = path.clone();
         let reveal = Button::new(part(id, "reveal"))
             .outline()
@@ -295,6 +305,16 @@ impl Form {
         v_flex()
             .id(part(id, "file"))
             .test_support()
+            .track_focus(focus)
+            .role(Role::Group)
+            .aria_label(format!("File {}", format::file_name(&path)))
+            .on_key_down(cx.listener(move |form, event: &KeyDownEvent, window, cx| {
+                let key = &event.keystroke;
+                if matches!(key.key.as_str(), "backspace" | "delete") && !key.modifiers.modified() {
+                    cx.stop_propagation();
+                    form.remove_file(id, window, cx);
+                }
+            }))
             .flex_1()
             .min_h_0()
             .items_center()
@@ -304,6 +324,7 @@ impl Form {
             .rounded(cx.theme().radius)
             .border_1()
             .border_color(cx.theme().input)
+            .focus(|style| style.border_color(ring))
             .child(
                 h_flex()
                     .max_w_full()

@@ -178,6 +178,19 @@ fn a_dropped_file_replaces_the_text_of_a_content(cx: &mut TestAppContext) {
     assert_eq!(desk.text("data"), "mine");
     assert!(!desk.has("data-file"));
 
+    // The file receives the focus, so the keyboard also removes it.
+    desk.drop_on("data-field", std::slice::from_ref(&file));
+    desk.events();
+    desk.press("cmd-enter backspace");
+    assert_eq!(desk.text("data"), "mine");
+    assert_eq!(desk.events(), [FormEvent::Submit, FormEvent::Changed]);
+    desk.write("!");
+    assert!(
+        desk.text("data").contains('!'),
+        "the editor has the focus again"
+    );
+    desk.press("cmd-z");
+
     desk.events();
     desk.drop_on("data-field", &[folder.path().to_owned()]);
     assert_eq!(desk.text("data"), "mine");
@@ -256,6 +269,8 @@ fn the_large_fields_share_the_height(cx: &mut TestAppContext) {
     let (left, right) = bounds(&mut desk);
     assert_eq!(left.size, right.size);
     assert!(left.bottom() <= right.top());
+    let editor = desk.act(|window, _| window.find("left-editor").bounds());
+    assert_eq!(left.bottom(), editor.bottom(), "the editor fills the field");
 
     desk.arrange(Arrangement::Row);
     let (left, right) = bounds(&mut desk);

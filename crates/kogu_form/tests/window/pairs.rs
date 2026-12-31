@@ -1,5 +1,6 @@
 //! The rows with names and values.
 
+use gpui_kit::px;
 use kogu_tool::Pair;
 
 use super::*;
@@ -97,4 +98,16 @@ fn the_rows_offer_names_and_values(cx: &mut TestAppContext) {
     desk.press("down enter");
     let expected = rows(&[("Authorization", "text/plain")]);
     assert_eq!(pairs(&mut desk), expected);
+}
+
+#[gpui_kit::test]
+fn the_rows_take_only_the_necessary_height(cx: &mut TestAppContext) {
+    let mut desk = Desk::with_input(fields, with(&[("a", "1")]), cx);
+    let (field, result) = desk.act(|window, _| {
+        let bounds = |id| window.find(id).bounds();
+        (bounds("headers-field"), bounds("result"))
+    });
+    assert!(field.size.height > px(60.), "two rows and the title");
+    assert!(field.bottom() < result.top());
+    assert!(result.top() - field.bottom() < px(20.));
 }

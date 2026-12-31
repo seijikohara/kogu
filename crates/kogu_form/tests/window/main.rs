@@ -11,15 +11,15 @@ use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, ExternalPaths,
-    FileDropEvent, IntoElement, ParentElement as _, PlatformInput, Render, Styled as _,
-    TestAppContext, Window,
-    base::Root,
+    FileDropEvent, InteractiveElement as _, IntoElement, ParentElement as _, PlatformInput, Render,
+    Styled as _, TestAppContext, Window,
+    base::{Root, TestSupportExt as _},
     component::{WindowExt as _, input::AnyInputState, v_flex},
     div,
     test::TestWindowExt as _,
 };
 use kogu_form::{Arrangement, Form, FormEvent, Inputs, Options};
-use kogu_tool::{Field, Input, Value};
+use kogu_tool::{Field, Input, Kind, Value};
 use kogu_ui::theme;
 
 /// Longer than every delay of the window.
@@ -30,16 +30,26 @@ type Fields = fn(&Input) -> Vec<Field>;
 
 /// Shows both halves of the form.
 struct Page {
+    form: Entity<Form>,
     options: Entity<Options>,
     inputs: Entity<Inputs>,
 }
 
 impl Render for Page {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A page without a large field shows its result below the inputs.
+        let is_small = |field: &Field| matches!(field.kind, Kind::Line | Kind::Pairs { .. });
+        let is_short = self.form.read(cx).fields().iter().all(is_small);
+        let inputs = div().w_full().child(self.inputs.clone());
         v_flex()
             .size_full()
             .child(self.options.clone())
-            .child(div().flex_1().min_h_0().child(self.inputs.clone()))
+            .child(if is_short {
+                inputs.flex_none()
+            } else {
+                inputs.flex_1().min_h_0()
+            })
+            .child(div().id("result").test_support())
     }
 }
 
@@ -86,8 +96,13 @@ impl<'a> Desk<'a> {
                 },
             )
             .detach();
+            let page_form = form.clone();
             parts = Some((form, inputs.clone()));
-            let page = cx.new(|_| Page { options, inputs });
+            let page = cx.new(|_| Page {
+                form: page_form,
+                options,
+                inputs,
+            });
             // Only an active window tells its elements about the focus.
             window.activate_window();
             Root::new(page, window, cx)
