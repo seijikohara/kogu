@@ -241,6 +241,7 @@ fn a_header_with_a_secret_has_a_mark_and_stays_at_its_server() {
         "X-Auth-Token",
         "X_Auth",
         "X-Hub-Signature-256",
+        "DD-APPLICATION-KEY",
     ];
     let mut headers: Vec<_> = secrets
         .iter()
@@ -255,9 +256,9 @@ fn a_header_with_a_secret_has_a_mark_and_stays_at_its_server() {
     let report = send(input.clone()).unwrap();
     assert!(notes(&report).contains(&(
         Tone::Plain,
-        "The redirect leads to another server, so Kogu did not send some headers to it: Authorization, PRIVATE-TOKEN, X-Auth-Token, X_Auth, X-Hub-Signature-256."
+        "The redirect leads to another server, so Kogu did not send some headers to it: Authorization, PRIVATE-TOKEN, X-Auth-Token, X_Auth, X-Hub-Signature-256, DD-APPLICATION-KEY."
     )));
-    assert_eq!(first.requests()[0].matches("hunter2").count(), 5);
+    assert_eq!(first.requests()[0].matches("hunter2").count(), 6);
     assert!(first.requests()[0].contains("host: internal.example\r\n"));
     let request = &second.requests()[0];
     assert!(!request.contains("hunter2"), "{request}");
@@ -271,7 +272,7 @@ fn a_header_with_a_secret_has_a_mark_and_stays_at_its_server() {
     let report = send(input.clone()).unwrap();
     let sent = rows(table(&report, "Sent headers").unwrap());
     let hidden = sent.iter().filter(|row| row[1] == "(hidden)").count();
-    assert_eq!(hidden, 5, "{sent:?}");
+    assert_eq!(hidden, 6, "{sent:?}");
     assert!(sent.contains(&vec!["x-author", "someone"]), "{sent:?}");
     let mut input = input;
     input.set_mode(CODE);
@@ -305,6 +306,10 @@ fn a_name_shows_whether_a_header_has_a_secret() {
         "Session-Id",
         "X-Amz-Credential",
         "X-Amz-Security-Token",
+        "X-Key",
+        "DD-APPLICATION-KEY",
+        "Ocp-Apim-Subscription-Key",
+        "X_Functions_Key",
     ] {
         assert!(request::is_secret_header(name), "{name}");
     }
@@ -314,8 +319,14 @@ fn a_name_shows_whether_a_header_has_a_secret() {
         "X-Authority",
         "Accept",
         "Host",
-        "X-Key",
         "OAuthor",
+        "Keyboard",
+        "X-Monkey",
+        "Keep-Alive",
+        "Idempotency-Key",
+        "idempotency_key",
+        "Sec-WebSocket-Key",
+        "Sec-WebSocket-Accept",
     ] {
         assert!(!request::is_secret_header(name), "{name}");
     }
@@ -652,6 +663,22 @@ fn the_options_of_a_command_change_the_fields() {
     assert_eq!(input.text("url"), "https://example.com/?a=2&q=1#b");
     assert_eq!(input.choice("body_kind"), "");
 
+    // `/usr/bin/curl` 8.7.1 also adds the content of the file to the URL.
+    for (options, method) in [
+        ("-G -d @q.txt", "GET"),
+        ("-d a=1 --data-urlencode b@q.txt -G", "GET"),
+        ("-G --json @q.txt", "GET"),
+        ("-G -d @q.txt -X POST", "POST"),
+        ("-G -T q.txt", "PUT"),
+        ("-G -F a=b", "POST"),
+    ] {
+        let input = import(&format!("curl {options} https://example.com"));
+        assert_eq!(input.choice("method"), method, "{options}");
+        let kind = if method == "PUT" { "file" } else { "" };
+        assert_eq!(input.choice("body_kind"), kind, "{options}");
+        assert_ne!(input.text("unsupported"), "", "{options}");
+    }
+
     let input =
         import("curl --json '{}' -H 'X-Api-Key: hunter2' -H 'A;' -H 'B:' https://example.com");
     assert_eq!(input.choice("body_kind"), "json");
@@ -776,6 +803,10 @@ fn a_command_names_each_part_that_changes_the_request() {
             "$NAME (a variable)\n$B (a variable)",
         ),
         (
+            "https://a.example -H \"Authorization: Bearer $2\" -H 'X: $1'",
+            "$2 (a variable)",
+        ),
+        (
             "https://a.example -H \"X: $(echo hunter2)\"",
             "$(…) (a command)",
         ),
@@ -797,6 +828,60 @@ fn a_command_names_each_part_that_changes_the_request() {
         "https://a.example/{",
     ] {
         assert_eq!(parts(&format!("'{url}'")).1, "", "{url}");
+    }
+}
+
+/// `/usr/bin/curl` 8.7.1 sent each request to a server on `127.0.0.1`. The request had no
+/// header with the removed name.
+#[test]
+fn a_command_can_remove_a_header() {
+    for (options, name) in [
+        ("-H 'Accept:'", "Accept"),
+        ("-H 'accept: '", "accept"),
+        ("-H 'User-Agent:'", "User-Agent"),
+        ("-A x -H 'User-Agent:'", "User-Agent"),
+        ("-H 'Host:'", "Host"),
+        ("-H 'Content-Type:' -d a=1", "Content-Type"),
+        ("-d @a.txt -H 'Content-Type:'", "Content-Type"),
+        ("-H 'Content-Length:' -d a=1", "Content-Length"),
+        ("-H 'Authorization:' -u alice:hunter2", "Authorization"),
+        (
+            "-H 'Authorization:' --oauth2-bearer hunter2",
+            "Authorization",
+        ),
+        ("-H 'Cookie:' -b a=hunter2", "Cookie"),
+        ("-H 'Referer:' -e https://b.example", "Referer"),
+        ("-H 'Accept-Encoding:' --compressed", "Accept-Encoding"),
+    ] {
+        let input = import(&format!("curl {options} https://a.example"));
+        let expected = format!("-H {name}: (removes the header)");
+        let mut parts = input.text("unsupported").lines();
+        assert!(parts.any(|part| part == expected), "{options}: {input:?}");
+        assert!(!input.text("unsupported").contains("hunter2"));
+    }
+    let input = import("curl https://alice:hunter2@a.example --header 'Authorization:'");
+    assert_eq!(
+        input.text("unsupported"),
+        "--header Authorization: (removes the header)"
+    );
+    // The option without a text also removes the header.
+    let input = import("curl -A '' https://a.example");
+    assert_eq!(input.text("unsupported"), "-A (removes the header)");
+
+    for options in [
+        // Kogu does not send the headers.
+        "-H 'Expect:' -H 'X-Other:' -d a=1",
+        "-H 'Content-Type:' -H 'Content-Length:' -H 'Authorization:'",
+        "-H 'Cookie:' -H 'Referer:' -H 'Accept-Encoding:' -e ''",
+        "-G -d a=1 -H 'Content-Type:'",
+        // cURL sends the header with a value.
+        "-H 'Accept:' -H 'Accept: a/b'",
+        "-H 'Accept;' -H 'Accept:'",
+        "-A '' -H 'User-Agent: b'",
+        "-u alice:pw -H 'Authorization: Bearer x' -H 'Authorization:'",
+    ] {
+        let input = import(&format!("curl {options} https://a.example"));
+        assert_eq!(input.text("unsupported"), "", "{options}");
     }
 }
 

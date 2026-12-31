@@ -16,6 +16,9 @@ struct Command {
     addresses: Vec<(String, bool)>,
     method: Option<String>,
     headers: Vec<(String, String)>,
+    /// The names of the headers that cURL must not send, and the options as the user wrote
+    /// them.
+    removed: Vec<(String, String)>,
     user_agent: Option<String>,
     referer: Option<String>,
     cookies: Vec<String>,
@@ -173,8 +176,14 @@ impl Command {
             "url" => self.addresses.push((value, false)),
             "request" => self.method = Some(value.to_ascii_uppercase()),
             "header" if value.starts_with('@') => self.add_file(shown, &value),
-            "header" => self.header(&value),
-            "user-agent" => self.user_agent = Some(value),
+            "header" => self.header(shown, &value),
+            "user-agent" => {
+                if value.is_empty() {
+                    let name = "User-Agent".to_owned();
+                    self.removed.push((name, shown.to_owned()));
+                }
+                self.user_agent = Some(value);
+            }
             "referer" => {
                 // The end tells cURL to write the header after a redirect.
                 let value = value.strip_suffix(";auto").unwrap_or(&value);
@@ -256,16 +265,41 @@ impl Command {
         }
     }
 
-    fn header(&mut self, line: &str) {
+    fn header(&mut self, shown: &str, line: &str) {
         if let Some((name, value)) = line.split_once(':') {
-            // cURL sends no header without a value.
-            let value = value.trim();
-            if !value.is_empty() && !name.eq_ignore_ascii_case("content-length") {
-                self.headers
-                    .push((name.trim().to_owned(), value.to_owned()));
+            let (name, value) = (name.trim(), value.trim());
+            if value.is_empty() {
+                // cURL then sends no header with the name, and also not its own one.
+                self.removed
+                    .push((name.to_owned(), format!("{shown} {name}:")));
+            } else if !name.eq_ignore_ascii_case("content-length") {
+                self.headers.push((name.to_owned(), value.to_owned()));
             }
         } else if let Some(name) = line.strip_suffix(';') {
             self.headers.push((name.trim().to_owned(), String::new()));
+        }
+    }
+
+    /// Records the removed headers that Kogu would send. `has_body` and `has_user` tell
+    /// whether the request has a body, and whether the URL contains a name or a password.
+    fn add_removed(&mut self, has_body: bool, has_user: bool) {
+        for (name, shown) in std::mem::take(&mut self.removed) {
+            let is_sent = match name.to_ascii_lowercase().as_str() {
+                "accept" | "host" | "user-agent" => true,
+                "content-type" | "content-length" => has_body,
+                "authorization" => has_user || self.user.is_some() || self.token.is_some(),
+                "cookie" => !self.cookies.is_empty(),
+                "referer" => self.referer.as_ref().is_some_and(|text| !text.is_empty()),
+                "accept-encoding" => self.is_compressed,
+                _ => false,
+            };
+            // cURL still sends a header of the user with a value.
+            if is_sent && !self.has_header(&name) {
+                add(
+                    &mut self.unsupported,
+                    format!("{shown} (removes the header)"),
+                );
+            }
         }
     }
 
@@ -343,7 +377,9 @@ impl Command {
             .host_str()
             .filter(|_| matches!(parsed.scheme(), "http" | "https"))?;
         if self.is_get {
+            // cURL also adds the content of the files to the URL, except for an upload.
             self.query.extend(self.data.take());
+            self.has_file = self.is_upload;
         }
         if !self.query.is_empty() {
             let (start, fragment) = url.split_once('#').unwrap_or((&url, ""));
@@ -376,8 +412,9 @@ impl Command {
         if let Some(limit) = self.limit.filter(|limit| *limit > 0) {
             input = input.with("timeout", limit.min(TIMEOUT_LIMIT));
         }
-        self.add_headers();
         let has_user = !parsed.username().is_empty() || parsed.password().is_some();
+        self.add_removed(has_body, has_user);
+        self.add_headers();
         input = self.add_user(input, has_user);
         input = self.add_body(input);
         let headers: Vec<_> = self
@@ -452,7 +489,7 @@ impl Command {
             self.headers.push(("Accept".to_owned(), JSON.to_owned()));
         }
         let Some(data) = self.data.take() else {
-            if !self.has_file || self.is_get {
+            if !self.has_file {
                 return input;
             }
             // cURL writes the same type for all files. An upload has no type.

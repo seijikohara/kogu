@@ -2,12 +2,15 @@
 
 use std::{iter::Peekable, str::Chars};
 
+/// The parameters of a shell with a name of one character, such as `$?` for the last status.
+const SPECIAL_PARAMETERS: &str = "?#@*!$-";
+
 /// The words of one command.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Words {
     /// The words without their quotes.
     pub words: Vec<String>,
-    /// The parts that a shell would replace: the names of variables, such as `$TOKEN`, and
+    /// The parts that a shell would replace: variables, such as `$TOKEN`, `$1`, or `$?`, and
     /// `$(…)` or `` `…` `` for a command. The words still contain the parts.
     pub variables: Vec<String>,
     /// Whether the text contains more after the end of the command, such as `| jq`.
@@ -101,7 +104,7 @@ fn replaced(
         push(word, '(');
         (')', "$(…)")
     } else {
-        variable(characters, variables);
+        variable(characters, word, variables);
         return Some(());
     };
     // The text of the command can contain a secret, so the name does not contain it.
@@ -145,16 +148,35 @@ fn command(end: char, characters: &mut Peekable<Chars<'_>>, word: &mut Vec<u8>) 
     Some(())
 }
 
-/// Records the variable at the position after a `$`.
-fn variable(characters: &Peekable<Chars<'_>>, variables: &mut Vec<String>) {
-    let name: String = characters
-        .clone()
-        .skip_while(|character| *character == '{')
-        .take_while(|character| character.is_ascii_alphanumeric() || *character == '_')
-        .collect();
-    let is_name = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+/// Records the variable at the position after a `$`: a name, a number, or a special
+/// parameter. The caller copies the text of the variable.
+fn variable(characters: &mut Peekable<Chars<'_>>, word: &mut Vec<u8>, variables: &mut Vec<String>) {
+    let is_part = |character: &char| character.is_ascii_alphanumeric() || *character == '_';
+    let mut rest = characters.clone();
+    let has_brace = rest.next_if_eq(&'{').is_some();
+    if has_brace {
+        // `${#NAME}` is the length of a variable, and `${!NAME}` contains a name.
+        let mut name = rest.clone();
+        if name.next_if(|next| matches!(next, '#' | '!')).is_some()
+            && name.peek().is_some_and(is_part)
+        {
+            rest = name;
+        }
+    }
+    let name: String = match rest.peek() {
+        // A number without a `{` has one digit.
+        Some('0'..='9') if !has_brace => rest.take(1).collect(),
+        Some('0'..='9') => rest.take_while(char::is_ascii_digit).collect(),
+        Some(first) if is_part(first) => rest.take_while(is_part).collect(),
+        Some(first) if SPECIAL_PARAMETERS.contains(*first) => rest.take(1).collect(),
+        _ => return,
+    };
+    if name == "$" && characters.next_if_eq(&'$').is_some() {
+        // The second `$` does not start another variable.
+        push(word, '$');
+    }
     let name = format!("${name}");
-    if is_name && !variables.contains(&name) {
+    if !variables.contains(&name) {
         variables.push(name);
     }
 }
@@ -311,7 +333,45 @@ mod tests {
     fn a_variable_keeps_its_name() {
         let found = words(r#"a "x $TOKEN ${B_2}" '$no' $5 $TOKEN"#).unwrap();
         assert_eq!(found.words[1], "x $TOKEN ${B_2}");
-        assert_eq!(found.variables, ["$TOKEN", "$B_2"]);
+        assert_eq!(found.variables, ["$TOKEN", "$B_2", "$5"]);
+    }
+
+    #[test]
+    fn a_special_parameter_is_a_variable() {
+        // `/bin/sh -c 'printf "[%s]" …' sh one two` replaces each part.
+        for (text, expected) in [
+            ("$1", "$1"),
+            ("${1}", "$1"),
+            ("${1:-x}", "$1"),
+            ("${12}", "$12"),
+            // A shell reads only one digit without a `{`.
+            ("$12", "$1"),
+            ("$?", "$?"),
+            ("${?}", "$?"),
+            ("$#", "$#"),
+            ("${#}", "$#"),
+            ("${#NAME}", "$NAME"),
+            ("$@", "$@"),
+            ("$*", "$*"),
+            ("$!", "$!"),
+            ("$$", "$$"),
+            // The second `$` belongs to the first one.
+            ("$$NAME", "$$"),
+            ("$-", "$-"),
+        ] {
+            for word in [text.to_owned(), format!("\"{text}\"")] {
+                let found = words(&format!("a {word} b")).unwrap();
+                assert_eq!(found.words, ["a", text, "b"], "{word}");
+                assert_eq!(found.variables, [expected], "{word}");
+            }
+            let quoted = words(&format!("a '{text}'")).unwrap();
+            assert_eq!(quoted.words, ["a", text]);
+            assert_eq!(quoted.variables, Vec::<String>::new(), "{text}");
+        }
+        // A shell keeps a `$` before another character.
+        let found = words("a $ \"$\" $/ $% \\$1 $").unwrap();
+        assert_eq!(found.words, ["a", "$", "$", "$/", "$%", "$1", "$"]);
+        assert_eq!(found.variables, Vec::<String>::new());
     }
 
     #[test]

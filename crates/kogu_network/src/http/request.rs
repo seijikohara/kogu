@@ -27,9 +27,15 @@ const SECRET_NAMES: &[&str] = &[
     "signature",
     "token",
 ];
-/// A complete word in the names of headers with a secret. As a part, the word would also
-/// match `Author`.
-const SECRET_WORD: &str = "auth";
+/// The complete words in the names of headers with a secret. As parts, the words would also
+/// match `Author` and `Keyboard`.
+const SECRET_WORDS: &[&str] = &["auth", "key"];
+/// The headers with a secret word that contain no secret.
+const PUBLIC_NAMES: &[&str] = &[
+    "idempotency-key",
+    "sec-websocket-accept",
+    "sec-websocket-key",
+];
 /// The schemes with and without encryption.
 const SCHEMES: [&str; 2] = ["https", "http"];
 const USER_AGENT: &str = concat!("Kogu/", env!("CARGO_PKG_VERSION"));
@@ -271,8 +277,9 @@ impl Request {
 /// Returns whether a header usually contains a secret.
 pub fn is_secret_header(name: &str) -> bool {
     let name = name.to_ascii_lowercase().replace('_', "-");
-    SECRET_NAMES.iter().any(|part| name.contains(part))
-        || name.split('-').any(|word| word == SECRET_WORD)
+    let has_part = SECRET_NAMES.iter().any(|part| name.contains(part))
+        || name.split('-').any(|word| SECRET_WORDS.contains(&word));
+    has_part && !PUBLIC_NAMES.contains(&name.as_str())
 }
 
 /// Returns the header for the identity of the user.
