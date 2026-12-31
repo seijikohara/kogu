@@ -12,6 +12,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# The portable code needs no C compiler.
+blake3 = { version = "1.8.9", default-features = false, features = ["pure", "std"] }
 jiff.workspace = true
 kogu_tool.workspace = true
 rustix = { version = "1.1.7", features = ["fs"] }

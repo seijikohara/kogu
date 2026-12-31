@@ -1,14 +1,19 @@
 //! The tools for files, folders, and disks.
 
 mod disk;
+mod duplicates;
 mod folder_sizes;
+pub mod removal;
 mod walk;
 
 use kogu_tool::Tool;
 
 /// Returns the tools of the crate in the order of the sidebar.
 pub fn tools() -> Vec<Box<dyn Tool>> {
-    vec![Box::new(folder_sizes::FolderSizes)]
+    vec![
+        Box::new(folder_sizes::FolderSizes),
+        Box::new(duplicates::Duplicates),
+    ]
 }
 
 #[cfg(test)]
