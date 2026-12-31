@@ -1,6 +1,6 @@
 //! Creates passwords, passphrases, and PINs from random values.
 
-use kogu_tool::{Control, Input, Language, Meter, Problem, Report, Text, Tone};
+use kogu_tool::{Control, Fact, Input, Meter, Problem, Report, Tone};
 
 use super::{PIN, WORDS};
 use crate::random;
@@ -37,15 +37,19 @@ const FULL: f64 = 128.0;
 /// Returns a problem if macOS returns no random numbers, or if the user stops the tool.
 pub fn create(input: &Input, control: &Control) -> Result<Report, Problem> {
     let recipe = Recipe::read(input);
+    let name = recipe.name();
+    let amount = input.number("amount");
     let mut passwords = Vec::new();
-    for _ in 0..input.number("amount") {
-        passwords.push(recipe.password(control)?);
+    for number in 1..=amount {
+        let name = if amount == 1 {
+            name.to_owned()
+        } else {
+            format!("{name} {number}")
+        };
+        passwords.push(Fact::new(name, recipe.password(control)?).secret());
     }
-    let [one, several] = recipe.titles();
-    let title = if passwords.len() == 1 { one } else { several };
     let bits = recipe.bits();
-    let text = Text::new(title, passwords.join("\n"), Language::Plain, "passwords");
-    let report = Report::new().with(text.secret()).with(meter(bits));
+    let report = Report::new().facts("", passwords).with(meter(bits));
     Ok(match recipe.warning(bits) {
         Some(warning) => report.note(Tone::Caution, warning),
         None => report,
@@ -91,12 +95,11 @@ impl Recipe {
         }
     }
 
-    /// Returns the titles for one password and for several passwords.
-    const fn titles(&self) -> [&'static str; 2] {
+    const fn name(&self) -> &'static str {
         match self {
-            Self::Characters { .. } => ["Password", "Passwords"],
-            Self::Words(_) => ["Passphrase", "Passphrases"],
-            Self::Pin(_) => ["PIN", "PINs"],
+            Self::Characters { .. } => "Password",
+            Self::Words(_) => "Passphrase",
+            Self::Pin(_) => "PIN",
         }
     }
 

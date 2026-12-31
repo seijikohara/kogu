@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use kogu_tool::{Input, Meter, Part, Report, Text, Tone, Tool as _, Trigger, testing};
+use kogu_tool::{Input, Meter, Part, Report, Tone, Tool as _, Trigger, testing};
 
 use super::*;
 
@@ -16,12 +16,21 @@ fn check(password: &str) -> Report {
     run(Input::new(CHECK).with("source", password))
 }
 
-fn text(report: &Report) -> &Text {
-    let text = report.parts.iter().find_map(|part| match part {
-        Part::Text(text) => Some(text),
+/// Returns the names and the passwords. The window hides each password, and the user can
+/// copy each one.
+fn passwords(report: &Report) -> Vec<(&str, &str)> {
+    let facts = report.parts.iter().find_map(|part| match part {
+        Part::Facts(facts) => Some(&facts.facts),
         _ => None,
     });
-    text.unwrap()
+    let facts = facts.unwrap();
+    assert!(facts.iter().all(|fact| fact.is_secret));
+    let values = facts.iter().map(|fact| (&*fact.name, &*fact.value));
+    values.collect()
+}
+
+fn characters(report: &Report) -> String {
+    passwords(report).iter().map(|(_, value)| *value).collect()
 }
 
 fn meter(report: &Report) -> &Meter {
@@ -43,12 +52,13 @@ fn notes(report: &Report) -> Vec<(Tone, &str)> {
 #[test]
 fn the_defaults_create_five_strong_passwords() {
     let report = run(Input::new(CREATE));
-    let text = text(&report);
-    assert!(text.is_secret);
-    assert_eq!(text.title, "Passwords");
-    let passwords: BTreeSet<_> = text.content.lines().collect();
-    assert_eq!(passwords.len(), 5);
-    for password in passwords {
+    let list = passwords(&report);
+    let names: Vec<_> = list.iter().map(|(name, _)| *name).collect();
+    let expected = [1, 2, 3, 4, 5].map(|number| format!("Password {number}"));
+    assert_eq!(names, expected);
+    let different: BTreeSet<_> = list.iter().map(|(_, password)| *password).collect();
+    assert_eq!(different.len(), 5);
+    for password in different {
         assert_eq!(password.len(), 20);
         assert!(password.bytes().all(|byte| byte.is_ascii_graphic()));
         assert!(password.contains(|c: char| c.is_ascii_lowercase()));
@@ -73,16 +83,17 @@ fn each_switch_changes_the_characters() {
         .with("has_symbols", false)
         .with("has_digits", false);
     let report = run(letters);
-    let is_letter = |c: char| c.is_ascii_alphabetic() || c == '\n';
-    assert!(report.first_text().chars().all(is_letter));
-    assert!(report.first_text().contains(['O', 'l', 'I']));
+    let letters = characters(&report);
+    assert!(letters.chars().all(|c| c.is_ascii_alphabetic()));
+    assert!(letters.contains(['O', 'l', 'I']));
 
     let report = run(input.with("avoids_similar", true));
-    assert!(!report.first_text().contains(['0', 'O', '1', 'l', 'I']));
-    assert!(report.first_text().contains(['2', '9']));
+    let all = characters(&report);
+    assert!(!all.contains(['0', 'O', '1', 'l', 'I']));
+    assert!(all.contains(['2', '9']));
     // 50 passwords have 6,400 characters, so each symbol occurs.
     for symbol in create::SYMBOLS.chars() {
-        assert!(report.first_text().contains(symbol), "{symbol}");
+        assert!(all.contains(symbol), "{symbol}");
     }
 }
 
@@ -91,7 +102,7 @@ fn each_switch_changes_the_characters() {
 fn the_strength_counts_only_passwords_with_all_types() {
     let input = create("characters").with("length", 4_i64);
     let report = run(input.clone().with("amount", 50_i64));
-    for password in report.first_text().lines() {
+    for (_, password) in passwords(&report) {
         assert_eq!(password.len(), 4);
         assert!(password.contains(|c: char| c.is_ascii_digit()));
         assert!(password.contains(|c: char| c.is_ascii_punctuation()));
@@ -114,11 +125,11 @@ fn the_strength_counts_only_passwords_with_all_types() {
 #[test]
 fn words_come_from_the_list() {
     let report = run(create("words"));
-    assert_eq!(text(&report).title, "Passphrases");
-    assert!(text(&report).is_secret);
     let words: BTreeSet<_> = create::words().into_iter().collect();
-    assert_eq!(report.first_text().lines().count(), 5);
-    for passphrase in report.first_text().lines() {
+    let list = passwords(&report);
+    assert_eq!(list.len(), 5);
+    assert_eq!(list[4].0, "Passphrase 5");
+    for (_, passphrase) in list {
         let parts: Vec<_> = passphrase.split('-').collect();
         assert_eq!(parts.len(), 7);
         assert!(parts.iter().all(|word| words.contains(word)));
@@ -152,14 +163,12 @@ fn the_list_has_1024_different_words() {
 #[test]
 fn a_pin_has_digits_and_a_warning() {
     let report = run(create("pin").with("amount", 1_i64));
-    assert_eq!(text(&report).title, "PIN");
-    assert_eq!(report.first_text().len(), 6);
-    assert!(
-        report
-            .first_text()
-            .bytes()
-            .all(|byte| byte.is_ascii_digit())
-    );
+    let [(name, pin)] = passwords(&report)[..] else {
+        panic!("the report has one PIN");
+    };
+    assert_eq!(name, "PIN");
+    assert_eq!(pin.len(), 6);
+    assert!(pin.bytes().all(|byte| byte.is_ascii_digit()));
     // 6 × log2(10) is 19.9.
     assert_eq!(meter(&report).value, "19 bits");
     assert_eq!(meter(&report).tone, Tone::Bad);
@@ -298,8 +307,11 @@ fn the_password_is_never_in_the_debug_output() {
     let secret = "a secret of the test";
     let report = check(secret);
     assert!(!format!("{report:?}").contains(secret));
-    let report = run(Input::new(CREATE).with("amount", 1_i64));
-    assert!(!format!("{report:?}").contains(report.first_text()));
+    let report = run(Input::new(CREATE));
+    let output = format!("{report:?}");
+    for (_, password) in passwords(&report) {
+        assert!(!output.contains(password));
+    }
 }
 
 #[test]
