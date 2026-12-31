@@ -5,9 +5,34 @@ use gpui_kit::{Role, test::TestQueryExt as _};
 use super::*;
 
 impl Desk<'_> {
-    /// Selects an appearance by its position.
-    fn select_appearance(&mut self, position: usize) {
-        self.act(|window, cx| window.within("appearance").click(position, cx));
+    /// Clicks the only element with a role and a label.
+    fn click_label(&mut self, role: Role, label: &str) {
+        self.act(|window, cx| {
+            let elements = window.find_all_by_role(role);
+            let mut elements = elements.iter().filter(|other| other.label() == Some(label));
+            let position = elements.next().unwrap().bounds().center();
+            assert!(elements.next().is_none(), "{label} is not unique");
+            window.drag(position, position, cx);
+        });
+    }
+
+    /// Presses Tab until the element with a label has the focus.
+    fn tab_to(&mut self, label: &str) {
+        for _ in 0..12 {
+            self.press("tab");
+            let has_focus = self.start(|window, _| {
+                let element = window.try_find_by_label(label);
+                element.is_some_and(|element| element.focused() == Some(true))
+            });
+            if has_focus {
+                return;
+            }
+        }
+        panic!("Tab does not reach {label}");
+    }
+
+    fn is_wrap_visible(&mut self) -> bool {
+        self.start(|window, _| window.try_find_by_label("Wrap long lines").is_some())
     }
 }
 
@@ -20,16 +45,17 @@ fn the_settings_change_at_once(cx: &mut TestAppContext) {
     let mut desk = Desk::with(tools::all(), values, cx);
     desk.press("cmd-,");
     assert!(desk.has_dialog());
-    desk.select_appearance(2);
+    desk.click_label(Role::RadioButton, "Dark");
     assert_eq!(desk.settings().appearance, Appearance::Dark);
-    desk.select_appearance(0);
+    desk.click_label(Role::RadioButton, "Match macOS");
     assert_eq!(desk.settings().appearance, Appearance::System);
     desk.click("larger-text");
     assert_eq!(desk.settings().text_size, 17);
     desk.click("smaller-text");
     desk.click("smaller-text");
     assert_eq!(desk.settings().text_size, 15);
-    desk.click("wrap-lines");
+    desk.click_label(Role::TreeItem, "Tools");
+    desk.click_label(Role::Switch, "Wrap long lines");
     assert!(!desk.settings().wraps_lines);
     desk.click("clear-recent");
     assert!(desk.settings().recent.is_empty());
@@ -43,17 +69,20 @@ fn the_settings_change_at_once(cx: &mut TestAppContext) {
 fn the_keyboard_operates_the_settings(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.press("cmd-,");
-    // The first control has the focus, and the arrow keys select another tab.
-    for _ in 0..12 {
-        desk.press("tab");
-        let has_focus =
-            |window: &mut Window, _: &mut App| window.find("wrap-lines").focused() == Some(true);
-        if desk.start(has_focus) {
-            break;
-        }
-    }
+    desk.act(|window, cx| window.input("long lines", cx));
+    // The Return key in the search field keeps the dialog.
+    desk.press("enter");
+    assert!(desk.has_dialog());
+    assert!(desk.is_wrap_visible(), "the search shows the page");
+    desk.tab_to("Wrap long lines");
     desk.press("space");
     assert!(!desk.settings().wraps_lines);
+    // The command opens no second dialog.
+    desk.press("cmd-,");
+    desk.press("escape");
+    assert!(!desk.has_dialog());
+    let has_focus = desk.start(|window, cx| window.focused(cx).is_some());
+    assert!(has_focus, "the window has the focus again");
 }
 
 #[gpui_kit::test]

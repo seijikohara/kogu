@@ -159,7 +159,11 @@ fn the_list_scrolls_to_the_open_tool(cx: &mut TestAppContext) {
     let is_visible = |desk: &mut Desk<'_>, is_first: bool| {
         let rows: Vec<Row> = desk.list();
         let mut tools = rows.iter().filter(|row| row.tool.is_some());
-        let row = if is_first { tools.next() } else { tools.next_back() };
+        let row = if is_first {
+            tools.next()
+        } else {
+            tools.next_back()
+        };
         row.unwrap().is_visible
     };
     assert!(is_visible(&mut desk, true) && !is_visible(&mut desk, false));

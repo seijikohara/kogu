@@ -25,13 +25,13 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px, rems, transparent_black,
+    rems, transparent_black,
 };
 use kogu_tool::{Group, Tone, Tool};
 use kogu_ui::{
     assets::IconName,
     elements::{caption, quiet_icon},
-    theme::{BODY, CAPTION, ruler_color, tone_color},
+    theme::{BODY, CAPTION, tone_color},
 };
 
 use crate::{
@@ -44,8 +44,6 @@ use crate::{
 const ROW_HEIGHT: f32 = 1.75;
 /// The size of the mark at a tool that works in the background.
 const ACTIVE_SIZE: f32 = 0.5;
-/// The width of the yellow mark at the open tool, in pixels.
-const MARK_WIDTH: f32 = 3.;
 
 /// What the user wants to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,6 +213,8 @@ impl Sidebar {
             .click_to_toggle(true)
             .text_size(CAPTION)
             .text_color(quiet)
+            .border_1()
+            .border_color(transparent_black())
             .children(tools)
     }
 
@@ -237,11 +237,6 @@ impl Sidebar {
         } else {
             icon.text_color(cx.theme().muted_foreground)
         };
-        let mark = if is_shown {
-            ruler_color(cx)
-        } else {
-            transparent_black()
-        };
         let activity = self.active.get(info.id).copied();
         let label = match activity {
             Some(Activity::Active) => format!("{}, active", info.name),
@@ -255,8 +250,9 @@ impl Sidebar {
             .accessibility_label(label)
             .active(is_shown)
             .text_size(BODY)
-            .border_l(px(MARK_WIDTH))
-            .border_color(mark)
+            // The menu cuts the ring of the focus. It also colors the border.
+            .border_1()
+            .border_color(transparent_black())
             .suffix(move |_, cx| {
                 // The menu draws the suffix only for a tool in an open section.
                 closed.borrow_mut().remove(&section);
@@ -336,7 +332,7 @@ fn activity_mark(tool: &'static str, activity: Activity, cx: &App) -> impl IntoE
         .aria_label(label)
         .flex_none()
         .size(rems(ACTIVE_SIZE))
-        .rounded_full()
+        .rounded(cx.theme().radius_full())
         .tooltip(move |window, cx| Tooltip::new(explanation).build(window, cx));
     match activity {
         Activity::Active => mark.bg(tone_color(Tone::Good, cx)),
