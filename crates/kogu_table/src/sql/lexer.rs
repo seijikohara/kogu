@@ -354,7 +354,7 @@ impl<'a> Lexer<'a> {
         let length = match (self.peek(0), self.dialect) {
             (b'?', Standard | MySql) => 0,
             (b'?', _) | (b'$', Postgres) => length_while(name, |c| c.is_ascii_digit()),
-            _ => length_while(name, |c| self.continues_word(c)),
+            _ => self.word_length(self.position + marks),
         };
         if length == 0 && self.peek(0) != b'?' {
             return None;
@@ -394,15 +394,7 @@ impl<'a> Lexer<'a> {
     fn scan_word(&mut self) -> Option<TokenKind> {
         let rest = self.rest();
         let start = self.position;
-        // "END//" is a word and a delimiter.
-        let length = rest
-            .char_indices()
-            .find(|(index, c)| {
-                !self.continues_word(*c)
-                    || self.starts_delimiter(start + index)
-                    || self.starts_hash_operator(start + index)
-            })
-            .map_or(rest.len(), |(index, _)| index);
+        let length = self.word_length(start);
         if length == 0 {
             return None;
         }
@@ -419,6 +411,18 @@ impl<'a> Lexer<'a> {
         } else {
             Some(TokenKind::Identifier)
         }
+    }
+
+    /// Returns the length of the word or the name that starts at a position, or 0.
+    fn word_length(&self, start: usize) -> usize {
+        let rest = &self.text[start..];
+        // "END//" is a word and a delimiter.
+        let end = rest.char_indices().find(|(index, c)| {
+            !self.continues_word(*c)
+                || self.starts_delimiter(start + index)
+                || self.starts_hash_operator(start + index)
+        });
+        end.map_or(rest.len(), |(index, _)| index)
     }
 
     fn scan_operator(&mut self) -> TokenKind {
@@ -478,8 +482,14 @@ impl<'a> Lexer<'a> {
     fn starts_hash_operator(&self, position: usize) -> bool {
         let (before, rest) = self.text.split_at(position);
         // The first mark in a row decides for all of them.
-        let is_first = position == self.position || !before.ends_with('#');
-        if self.dialect != Dialect::Standard || !rest.starts_with('#') || !is_first {
+        let is_first = match self.dialect {
+            Dialect::Standard => position == self.position || !before.ends_with('#'),
+            // A name of SQL Server can end with the mark, so only a mark at the start of a
+            // token is an operator.
+            Dialect::SqlServer => position == self.position,
+            _ => false,
+        };
+        if !rest.starts_with('#') || !is_first {
             return false;
         }
         let marks = rest.bytes().take(LONGEST_OPERATOR);

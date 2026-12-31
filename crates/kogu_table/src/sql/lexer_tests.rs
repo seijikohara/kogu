@@ -231,6 +231,17 @@ fn the_common_form_reads_an_operator_as_postgres() {
         assert_eq!(lex(Standard, &text)[1], (Operator, operator), "{text}");
     }
     assert_eq!(lex(Standard, "a#>>'{b}'")[1], (Operator, "#>>"));
+    for parameter in ["$1", ":p", "@p", "$p"] {
+        for operator in ["#>", "#>>", "#-"] {
+            let text = format!("{parameter}{operator}'{{b}}'");
+            let expected = [
+                (Parameter, parameter),
+                (Operator, operator),
+                (String, "'{b}'"),
+            ];
+            assert_eq!(lex(Standard, &text), expected, "{text}");
+        }
+    }
     assert_eq!(lex(Standard, "a=-1")[1], (Operator, "="));
     assert_eq!(lex(Standard, "a||-b")[1], (Operator, "||-"));
     assert_eq!(lex(Standard, "a*--b")[2], (Comment, "--b"));
@@ -255,6 +266,12 @@ fn the_common_form_keeps_the_marks_of_the_other_servers() {
     assert_eq!(lex(Standard, "FROM #a")[1], (Identifier, "#a"));
     assert_eq!(lex(Standard, "FROM ##a")[1], (Identifier, "##a"));
     is_one(Standard, "serial#", Identifier);
+    is_one(Standard, "@serial#", Parameter);
+    // SQL Server permits the mark at the end of a name.
+    assert_eq!(lex(SqlServer, "@a#>1")[0], (Parameter, "@a#"));
+    assert_eq!(lex(SqlServer, "a#>1")[0], (Identifier, "a#"));
     let tokens = lex(Standard, "DELIMITER //\nSELECT *//");
     assert_eq!(tokens[2..], [(Operator, "*"), (Separator, "//")]);
+    let tokens = lex(MySql, "DELIMITER $$\nSELECT @a$$");
+    assert_eq!(tokens[2..], [(Parameter, "@a"), (Separator, "$$")]);
 }

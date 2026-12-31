@@ -354,6 +354,9 @@ fn the_common_form_keeps_the_operators_of_postgres() {
         ("a#>>'{b}'", "a#>>'{b}'"),
         ("a #>> '{b}'", "a #>> '{b}'"),
         ("a #- '{b}'", "a #- '{b}'"),
+        ("$1#>>'{a}'", "$1#>>'{a}'"),
+        (":p#>'{a}'", ":p#>'{a}'"),
+        ("a->$1#>>'{b}'", "a->$1#>>'{b}'"),
         ("a <-> b < 1", "a <-> b < 1"),
         ("a @@ b", "a @@ b"),
         ("a=-1", "a = -1"),
@@ -381,15 +384,17 @@ fn an_ambiguous_mark_stays_next_to_its_name() {
 /// The user can select a dialect that does not fit. The operators keep their form.
 #[test]
 fn no_dialect_divides_the_operators_of_the_text() {
-    const OPERATORS: [&str; 15] = [
+    const OPERATORS: [&str; 18] = [
         "?|", "?&", "<@", "@>", "~*", "!~", "!~*", "<<=", "&&", "@@", "=>", "<->", "|/", "||-",
-        "=~",
+        "=~", "#>", "#>>", "#-",
     ];
     for dialect in ALL {
         for operator in OPERATORS {
             for text in [
                 format!("select a {operator} b"),
                 format!("select \"a\"{operator}(b)"),
+                format!("select \"a\"{operator}'{{b}}'"),
+                format!("select (a){operator}'{{b}}'"),
             ] {
                 let result = print(dialect, &text, &STYLE);
                 assert!(result.contains(operator), "{dialect:?}\n{text}\n{result}");
