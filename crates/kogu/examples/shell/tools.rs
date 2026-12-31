@@ -66,7 +66,7 @@ impl Tool for Letters {
         ]
     }
 
-    /// Fails for an exclamation mark, and panics for `panic`.
+    /// Fails for an exclamation mark and for a question mark, and panics for `panic`.
     fn run(&self, input: &Input, control: &Control) -> Result<Report, Problem> {
         control.check()?;
         let source = input.text("source");
@@ -76,6 +76,11 @@ impl Tool for Letters {
                 .hint("Remove the exclamation mark.")
                 .in_field("source")
                 .at(place..place + 1));
+        }
+        if source.contains('?') {
+            return Err(Problem::new("The text has a question mark.")
+                .hint("Remove the question mark.")
+                .in_field("source"));
         }
         let text = if input.mode() == "upper" {
             source.to_uppercase()

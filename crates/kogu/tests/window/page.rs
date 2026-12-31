@@ -49,6 +49,18 @@ fn a_problem_replaces_the_result(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_problem_is_at_its_field_only_with_a_place(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open("letters");
+    desk.fill("source", "stop!");
+    assert!(desk.has("problem"));
+    assert!(desk.has("source-problem") && desk.has("source-place"));
+    desk.fill("source", "stop?");
+    assert!(desk.has("problem"));
+    assert!(!desk.has("source-problem"), "the result has the message");
+}
+
+#[gpui_kit::test]
 fn the_modes_keep_only_the_values_of_the_user(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.open("letters");

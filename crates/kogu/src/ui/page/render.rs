@@ -214,7 +214,7 @@ impl Page {
         placeholder.render(cx).into_any_element()
     }
 
-    /// Shows a problem. The form also shows it at its field, with a link to the place.
+    /// Shows a problem. If it has a place, the form also shows the message and a link.
     fn render_problem(problem: &Problem, cx: &App) -> AnyElement {
         let placeholder = Placeholder::new(IconName::CircleX, problem.message.clone());
         let placeholder = if problem.hint.is_empty() {

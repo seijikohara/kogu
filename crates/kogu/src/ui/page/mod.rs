@@ -123,10 +123,6 @@ impl Page {
             rows: cx.new(|_| ResizableState::default()),
             _subscriptions: subscriptions,
         };
-        // The large fields use the height of the page only in a row.
-        page.inputs.update(cx, |inputs, cx| {
-            inputs.set_arrangement(Arrangement::Row, cx)
-        });
         page.apply_wrap(window, cx);
         page.load(first, window, cx);
         page
@@ -304,6 +300,13 @@ impl Page {
             has_example: self.tool.example(input.mode()).is_some(),
             large_fields: large_fields(&fields),
         };
+        let arrangement = if self.state.large_fields > 1 {
+            Arrangement::Row
+        } else {
+            Arrangement::Column
+        };
+        self.inputs
+            .update(cx, |inputs, cx| inputs.set_arrangement(arrangement, cx));
         self.form.update(cx, |form, cx| {
             form.show(fields, input.clone(), window, cx);
         });
@@ -366,12 +369,23 @@ impl Page {
                 } else {
                     Outcome::Problem(problem.clone())
                 };
-                (!problem.is_canceled()).then_some(problem)
+                self.placed(problem, cx)
             }
         };
-        self.form
-            .update(cx, |form, cx| form.show_problem(problem, window, cx));
+        self.form.update(cx, |form, cx| {
+            form.show_problem(problem.as_ref(), window, cx)
+        });
         cx.notify();
+    }
+
+    /// Returns the part of a problem that belongs to its field: the message, and the link
+    /// to the place. The page shows the hint, and all problems without a visible place.
+    fn placed(&self, problem: &Problem, cx: &App) -> Option<Problem> {
+        let form = self.form.read(cx);
+        let field = problem.field.filter(|_| form.shows(problem))?;
+        let has_file = !form.input(cx).paths(field).is_empty();
+        let is_placed = !problem.is_canceled() && problem.place.is_some() && !has_file;
+        is_placed.then(|| problem.clone().hint(""))
     }
 
     fn handle_report(
