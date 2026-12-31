@@ -37,6 +37,10 @@ const LOST_HINT: &str = "Open the file again, and repeat your changes.";
 /// The number of bytes that the app copies at once.
 const BLOCK: u64 = 1 << 20;
 
+/// Creates a clone of a file at a new path. The tests replace the function, because they
+/// have no volume without clones.
+type CloneFile = fn(&File, &Path) -> io::Result<()>;
+
 /// The result of a save.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Saved {
@@ -49,17 +53,16 @@ pub struct Saved {
 
 /// The file that gives its permissions, its extended attributes, and its access control
 /// list to the new file.
-struct Template<'a> {
-    file: &'a File,
-    path: &'a Path,
-    metadata: Metadata,
+pub(super) struct Template<'a> {
+    pub file: &'a File,
+    pub metadata: Metadata,
     /// Whether the content is equal to the unchanged bytes of the document.
-    is_base: bool,
+    pub is_base: bool,
 }
 
 /// A complete file with a temporary name.
-struct Written {
-    file: NamedTempFile,
+pub(super) struct Written {
+    pub file: NamedTempFile,
     /// The unchanged bytes of the new document. No other program knows the temporary file,
     /// so they are equal to the content.
     base: Base,
@@ -83,7 +86,6 @@ impl Document {
         let other_names = metadata.nlink().saturating_sub(1);
         let template = Template {
             file: &self.file,
-            path: &path,
             metadata,
             is_base: true,
         };
@@ -120,7 +122,6 @@ impl Document {
             let other_names = metadata.nlink().saturating_sub(1);
             let template = Template {
                 file: &file,
-                path: &target,
                 metadata,
                 is_base: false,
             };
@@ -137,7 +138,6 @@ impl Document {
         })?;
         let folder = fs::canonicalize(folder(path)).map_err(failed)?;
         let target = folder.join(name);
-        let source = self.path().to_path_buf();
         self.check_old_content()?;
         let metadata = self.file.metadata().ok();
         // The new file could not change if it had the protection of the present file.
@@ -146,7 +146,6 @@ impl Document {
         });
         let template = metadata.map(|metadata| Template {
             file: &self.file,
-            path: &source,
             metadata,
             is_base: true,
         });
@@ -203,14 +202,30 @@ impl Document {
         template: Option<&Template<'_>>,
         control: &Control,
     ) -> Result<Written, Problem> {
+        self.write_with(clone_file, target, template, control)
+    }
+
+    /// Writes the content like [`Self::write`], with another function for the clone.
+    pub(super) fn write_with(
+        &self,
+        clone: CloneFile,
+        target: &Path,
+        template: Option<&Template<'_>>,
+        control: &Control,
+    ) -> Result<Written, Problem> {
         control.check()?;
         let failed = |error| cannot_write(target, &error);
+        let mut has_content = false;
         let file = Builder::new()
             .prefix(".kogu-")
-            .make_in(folder(target), |path| create(path, template))
+            .make_in(folder(target), |path| {
+                let file;
+                (file, has_content) = create(path, template, clone)?;
+                Ok(file)
+            })
             .map_err(failed)?;
-        let is_copy = template.is_some_and(|template| template.is_base);
-        self.write_pieces(file.as_file(), is_copy, target, control)?;
+        let is_clone = has_content && template.is_some_and(|template| template.is_base);
+        self.write_pieces(file.as_file(), is_clone, target, control)?;
         if let Some(template) = template {
             keep_owner(&file, &template.metadata, target)?;
             let mode = template.metadata.mode() & PERMISSIONS;
@@ -225,12 +240,12 @@ impl Document {
         Ok(Written { file, base, stamp })
     }
 
-    /// Writes all pieces. A copy of the open file already contains the pieces that did
+    /// Writes all pieces. A clone of the open file already contains the pieces that did
     /// not move.
     fn write_pieces(
         &self,
         file: &File,
-        is_copy: bool,
+        is_clone: bool,
         target: &Path,
         control: &Control,
     ) -> Result<(), Problem> {
@@ -239,7 +254,7 @@ impl Document {
         let mut buffer = Vec::new();
         let mut position = 0;
         for piece in self.content.pieces() {
-            if is_copy && piece.position_in(&self.base.file) == Some(position) {
+            if is_clone && piece.position_in(&self.base.file) == Some(position) {
                 position += piece.len();
                 continue;
             }
@@ -322,33 +337,40 @@ fn check_permission(path: &Path, metadata: &Metadata) -> Result<(), Problem> {
     Ok(())
 }
 
-/// Creates a file at a new path. The file is a copy of the template with all of its
-/// information.
-fn create(path: &Path, template: Option<&Template<'_>>) -> io::Result<File> {
-    let Some(template) = template else {
+/// Creates a file at a new path with the information of the template. Returns also
+/// whether the file has the content of the template.
+fn create(
+    path: &Path,
+    template: Option<&Template<'_>>,
+    clone: CloneFile,
+) -> io::Result<(File, bool)> {
+    let open = |is_new| {
         let mut options = OpenOptions::new();
-        return options.read(true).write(true).create_new(true).open(path);
+        options.read(true).write(true).create_new(is_new).open(path)
     };
-    match rustix::fs::fclonefileat(template.file, CWD, path, CLONE_ACL) {
-        Ok(()) => {}
-        Err(rustix::io::Errno::EXIST) => return Err(io::ErrorKind::AlreadyExists.into()),
-        // Only APFS has clones, and both files must be on one volume.
-        Err(_) => copy(template.path, path)?,
-    }
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).open(path).inspect_err(|_| {
+    let remove = |_: &io::Error| {
         let _ = fs::remove_file(path);
-    })
+    };
+    let Some(template) = template else {
+        return Ok((open(true)?, false));
+    };
+    match clone(template.file, path) {
+        Ok(()) => Ok((open(false).inspect_err(remove)?, true)),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(error),
+        // A copy of the content here could not stop, and it would report no progress. The
+        // caller writes the content in blocks.
+        Err(_) => {
+            let file = open(true)?;
+            kogu_macos::copy_metadata(template.file, &file).inspect_err(remove)?;
+            Ok((file, false))
+        }
+    }
 }
 
-/// Copies a file with all of its information. On macOS, `fs::copy` copies the access
-/// control list only if the new file already exists.
-pub(super) fn copy(from: &Path, to: &Path) -> io::Result<()> {
-    File::create_new(to)?;
-    fs::copy(from, to).inspect_err(|_| {
-        let _ = fs::remove_file(to);
-    })?;
-    Ok(())
+/// Creates a clone with all information of the file. Only APFS has clones, and both files
+/// must be on one volume.
+fn clone_file(file: &File, path: &Path) -> io::Result<()> {
+    Ok(rustix::fs::fclonefileat(file, CWD, path, CLONE_ACL)?)
 }
 
 /// Gives the new file the owner and the group of the old file.

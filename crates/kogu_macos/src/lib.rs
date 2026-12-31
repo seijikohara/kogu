@@ -15,7 +15,9 @@ mod services;
 mod termination;
 mod window_frame;
 
-pub use attributes::{check_removal, copy_access_list, copy_attributes, remove_attribute};
+pub use attributes::{
+    check_removal, copy_access_list, copy_attributes, copy_metadata, remove_attribute,
+};
 pub use clipboard::copy_secret;
 pub use defaults::{read_text, write_text};
 pub use ending::{Ending, ending, jpeg_channels};

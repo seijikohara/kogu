@@ -33,6 +33,18 @@ pub fn copy_access_list(from: &File, to: &File) -> io::Result<()> {
     copy(from, to, libc::COPYFILE_ACL)
 }
 
+/// Copies the information about a file: the permissions, the flags, the times, the extended
+/// attributes, and the access control list. The content of the new file stays.
+///
+/// macOS ignores a failure for the flags and for the owner, because some volumes have none.
+///
+/// # Errors
+///
+/// Returns an error in the cases of [`copy_attributes`] and [`copy_access_list`].
+pub fn copy_metadata(from: &File, to: &File) -> io::Result<()> {
+    copy(from, to, libc::COPYFILE_METADATA)
+}
+
 fn copy(from: &File, to: &File, parts: libc::copyfile_flags_t) -> io::Result<()> {
     let (from, to) = (from.as_raw_fd(), to.as_raw_fd());
     // SAFETY: Both descriptors are open until the end of the call. The function accepts a
@@ -113,5 +125,24 @@ mod tests {
             run("/bin/chmod", &["-N"], path);
         }
         assert!(check_removal(&folder.path().join("missing")).is_err());
+    }
+
+    #[test]
+    fn a_copy_of_the_information_keeps_the_content() {
+        let folder = tempfile::tempdir().unwrap();
+        let (from, to) = (folder.path().join("from"), folder.path().join("to"));
+        fs::write(&from, "from").unwrap();
+        fs::write(&to, "to").unwrap();
+        run("/bin/chmod", &["751"], &from);
+        run("/bin/chmod", &["+a", "everyone allow execute"], &from);
+        run("/usr/bin/chflags", &["hidden"], &from);
+        run("/usr/bin/xattr", &["-w", "com.example.a", "1"], &from);
+        copy_metadata(&File::open(&from).unwrap(), &File::open(&to).unwrap()).unwrap();
+        let list = run("/bin/ls", &["-leO"], &to);
+        for part in ["-rwxr-x--x", "hidden", "everyone allow execute"] {
+            assert!(list.contains(part), "{part}: {list}");
+        }
+        assert!(run("/usr/bin/xattr", &[], &to).contains("com.example.a"));
+        assert_eq!(fs::read(&to).unwrap(), b"to");
     }
 }

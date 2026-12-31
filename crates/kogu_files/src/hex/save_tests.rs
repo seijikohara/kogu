@@ -1,15 +1,19 @@
 use std::{
-    fs,
+    fs, io,
     os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink},
     path::{Path, PathBuf},
     process::Command,
     sync::Arc,
+    thread,
 };
 
 use kogu_tool::Control;
 use tempfile::TempDir;
 
-use super::*;
+use super::{
+    save::{Template, Written},
+    *,
+};
 
 fn document(content: &[u8]) -> (TempDir, PathBuf, Document) {
     let folder = tempfile::tempdir().unwrap();
@@ -93,22 +97,95 @@ fn a_save_keeps_the_information_about_the_file() {
     run("/bin/chmod", &["-N"], &path);
 }
 
-/// The app copies a file on a volume without clones.
+/// Fails like a volume without clones.
+fn no_clone(_: &fs::File, _: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+/// Writes a document beside its file, as on a volume without clones.
+fn write_without_a_clone(document: &Document, control: &Control) -> Result<Written, Problem> {
+    let template = Template {
+        file: &document.file,
+        metadata: document.file.metadata().unwrap(),
+        is_base: true,
+    };
+    let target = document.path().with_file_name("copy.bin");
+    document.write_with(no_clone, &target, Some(&template), control)
+}
+
 #[test]
-fn a_copy_without_a_clone_has_the_same_information() {
-    let (_folder, path, _) = document(b"0123");
+fn a_file_without_a_clone_has_the_same_information() {
+    let (_folder, path, _) = document(b"0123456789");
     fs::set_permissions(&path, fs::Permissions::from_mode(0o751)).unwrap();
     xattr::set(&path, "com.example.note", b"value").unwrap();
     run("/bin/chmod", &["+a", "group:staff allow execute"], &path);
-    let copy = path.with_file_name("copy.bin");
-    save::copy(&path, &copy).unwrap();
-    assert_eq!(fs::read(&copy).unwrap(), b"0123");
-    assert_eq!(fs::metadata(&copy).unwrap().mode() & 0o777, 0o751);
-    let value = xattr::get(&copy, "com.example.note").unwrap();
+    run("/usr/bin/chflags", &["hidden"], &path);
+    let mut document = Document::open(&path).unwrap();
+    document.overwrite(3, b"abc").unwrap();
+    let written = write_without_a_clone(&document, &Control::default()).unwrap();
+    let copy = written.file.path();
+    assert_eq!(fs::read(copy).unwrap(), b"012abc6789");
+    assert_eq!(fs::metadata(copy).unwrap().mode() & 0o7777, 0o751);
+    let value = xattr::get(copy, "com.example.note").unwrap();
     assert_eq!(value.as_deref(), Some(&b"value"[..]));
-    let list = run("/bin/ls", &["-le"], &copy);
+    let list = run("/bin/ls", &["-leO"], copy);
     assert!(list.contains("group:staff allow execute"), "{list}");
-    assert!(save::copy(&path, &copy).is_err());
+    assert!(list.contains("hidden"), "{list}");
+    drop(written);
+    assert_eq!(names(&path), ["data.bin"]);
+}
+
+#[test]
+fn a_save_without_a_clone_reports_its_progress() {
+    let (_folder, _, document) = document(&[7; 3 << 20]);
+    let control = Control::default();
+    write_without_a_clone(&document, &control).unwrap();
+    let progress = control.progress().unwrap();
+    assert_eq!((progress.done, progress.total), (3 << 20, Some(3 << 20)));
+}
+
+#[test]
+fn a_save_without_a_clone_stops_between_two_blocks() {
+    let (_folder, path, document) = document(&vec![7; 64 << 20]);
+    let control = Control::default();
+    let save = {
+        let control = control.clone();
+        thread::spawn(move || write_without_a_clone(&document, &control))
+    };
+    while control.progress().is_none() && !save.is_finished() {
+        thread::yield_now();
+    }
+    control.cancel();
+    let result = save.join().unwrap();
+    assert!(result.is_err_and(|problem| problem.is_canceled()));
+    let progress = control.progress().unwrap();
+    assert!(Some(progress.done) < progress.total, "{progress:?}");
+    assert_eq!(names(&path), ["data.bin"]);
+}
+
+#[test]
+fn a_compressed_file_without_a_clone_has_the_new_content() {
+    let (_folder, path, _) = document(&[b'a'; 200_000]);
+    let compressed = path.with_file_name("compressed.bin");
+    let output = Command::new("/usr/bin/ditto")
+        .arg("--hfsCompression")
+        .args([&path, &compressed])
+        .output();
+    assert!(output.unwrap().status.success());
+    let mut document = Document::open(&compressed).unwrap();
+    document.remove(100_000..200_000).unwrap();
+    document.overwrite(0, b"b").unwrap();
+    let written = write_without_a_clone(&document, &Control::default()).unwrap();
+    let copy = written.file.path();
+    let mut expected = vec![b'a'; 100_000];
+    expected[0] = b'b';
+    assert_eq!(fs::read(copy).unwrap(), expected);
+    // The compressed bytes are in hidden attributes, and the new content needs none.
+    let list = run("/bin/ls", &["-lO"], copy);
+    assert!(!list.contains("compressed"), "{list}");
+    for name in ["com.apple.decmpfs", "com.apple.ResourceFork"] {
+        assert_eq!(xattr::get(copy, name).unwrap(), None, "{name}");
+    }
 }
 
 #[test]
