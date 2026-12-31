@@ -5,6 +5,7 @@ mod http_status;
 mod ip_address;
 mod list;
 mod mac_address;
+mod mime_type;
 mod network;
 mod purpose;
 mod subnet;
@@ -18,6 +19,7 @@ pub fn tools() -> Vec<Box<dyn Tool>> {
         Box::new(ip_address::IpAddress),
         Box::new(mac_address::MacAddress),
         Box::new(http_status::HttpStatus),
+        Box::new(mime_type::MimeType),
     ]
 }
 
