@@ -158,6 +158,13 @@ flowchart TD
 - **No `unsafe` code outside `kogu_macos`:** Describe in a `SAFETY` comment why each `unsafe` block is correct.
 - **Commands:** Add a new command to `actions.rs` and to `ui/commands.rs`. The search and the list of the keys read the second file.
 
+## Components and dependencies
+
+- **Components:** Build the window with the components of [GPUI Kit](https://gpui-kit.com). Create an own element only if GPUI Kit has no component with the function, and describe the reason in a comment.
+- **Versions:** Keep each crate at its latest version. The command `cargo update --dry-run --verbose` lists the crates with a newer version.
+- **Older versions:** If another crate needs an older version, write the reason above the entry in `Cargo.toml`.
+- **Unused crates:** Remove each crate and each feature that the code does not use.
+
 ## Sign the app with your own certificate
 
 By default, `script/bundle` creates an ad hoc signature, so macOS cannot recognize two builds as the same app.

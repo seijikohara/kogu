@@ -10,7 +10,7 @@
 [![Latest release](https://img.shields.io/github/v/release/seijikohara/kogu?label=release)](https://github.com/seijikohara/kogu/releases/latest)
 [![License](https://img.shields.io/github/license/seijikohara/kogu)](LICENSE)
 
-[Install](#install) | [First steps](#first-steps) | [Tools](#tools) | [Privacy](#privacy) | [Limits](#limits) | [User guide](docs/guide.md) | [Contribute](CONTRIBUTING.md)
+[Install](#install) | [First steps](#first-steps) | [Tools](#tools) | [Privacy](#privacy) | [Performance](#performance) | [Limits](#limits) | [User guide](docs/guide.md) | [Contribute](CONTRIBUTING.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/start-dark.png">
@@ -212,6 +212,24 @@ Kogu treats a secret, such as a created password or a private key, differently f
 
 > [!WARNING]
 > A server that you contact receives the values that you enter in the tool. Check the address before you send a password or a token.
+
+## Performance
+
+| State | Measurement | Value |
+| --- | --- | --- |
+| Open window | Memory | 30 MB |
+| Open window without use | CPU time in 10 min | 0.19 s |
+| On the disk | Size of the app | 71 MB |
+
+<details>
+<summary>Conditions of the measurement</summary>
+
+- **Build:** A release build on December 31, 2026
+- **Mac:** Apple M2 Pro with 32 GB of memory and macOS 26.7.5
+- **Memory:** The physical footprint that the command `footprint` reports
+- **Open window:** The start page was open, and the display slept during the measurement.
+
+</details>
 
 ## Limits
 
