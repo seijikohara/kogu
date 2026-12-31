@@ -4,3 +4,7 @@
     missing_debug_implementations,
     reason = "the library exists only for the app and its tests"
 )]
+
+mod view;
+
+pub use view::{ReportEvent, ReportView};

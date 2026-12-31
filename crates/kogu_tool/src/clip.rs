@@ -1,6 +1,6 @@
 //! What the user pastes or drops.
 
-use std::{fmt, path::PathBuf};
+use std::{fmt, path::PathBuf, sync::Arc};
 
 use crate::Input;
 
@@ -22,6 +22,60 @@ impl fmt::Debug for Clip<'_> {
             Self::Text(text) => write!(formatter, "Text({} bytes)", text.len()),
             Self::Paths(paths) => write!(formatter, "Paths({})", paths.len()),
             Self::Picture(bytes) => write!(formatter, "Picture({} bytes)", bytes.len()),
+        }
+    }
+}
+
+/// A value that moves from one tool to another, or from macOS to a tool.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Clipping {
+    /// A text.
+    Text {
+        /// The text.
+        text: String,
+        /// Whether the window must not show the text.
+        is_secret: bool,
+    },
+    /// Files and folders.
+    Paths(Vec<PathBuf>),
+    /// The bytes of an image, for example a PNG.
+    Picture(Arc<[u8]>),
+}
+
+/// The value can be a secret, so the output contains only its size.
+impl fmt::Debug for Clipping {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Text { text, is_secret } => write!(
+                formatter,
+                "Text({} bytes, is_secret: {is_secret})",
+                text.len()
+            ),
+            Self::Paths(paths) => write!(formatter, "Paths({})", paths.len()),
+            Self::Picture(bytes) => write!(formatter, "Picture({} bytes)", bytes.len()),
+        }
+    }
+}
+
+impl Clipping {
+    /// Creates a text that the window can show.
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::Text {
+            text: text.into(),
+            is_secret: false,
+        }
+    }
+
+    /// Returns the value for [`crate::Tool::recognize`], or `None` for an empty value.
+    /// The spaces at both ends of a text are not a part of the value.
+    pub fn as_clip(&self) -> Option<Clip<'_>> {
+        match self {
+            Self::Text { text, .. } => {
+                let text = text.trim();
+                (!text.is_empty()).then_some(Clip::Text(text))
+            }
+            Self::Paths(paths) => (!paths.is_empty()).then_some(Clip::Paths(paths)),
+            Self::Picture(bytes) => (!bytes.is_empty()).then_some(Clip::Picture(bytes)),
         }
     }
 }
@@ -57,5 +111,24 @@ impl Recognition {
             description: description.into(),
             input,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_value_is_no_clip() {
+        assert_eq!(Clipping::text(" a b\n").as_clip(), Some(Clip::Text("a b")));
+        assert_eq!(Clipping::text(" \n").as_clip(), None);
+        assert_eq!(Clipping::Paths(Vec::new()).as_clip(), None);
+        assert_eq!(Clipping::Picture(Arc::from([])).as_clip(), None);
+    }
+
+    #[test]
+    fn the_debug_output_contains_no_content() {
+        let output = format!("{:?}", Clipping::text("hunter2"));
+        assert!(!output.contains("hunter2"), "{output}");
     }
 }

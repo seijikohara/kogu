@@ -29,7 +29,7 @@ mod session;
 pub mod testing;
 mod tool;
 
-pub use clip::{Clip, Confidence, Recognition};
+pub use clip::{Clip, Clipping, Confidence, Recognition};
 pub use control::{Control, Progress};
 pub use field::{Choice, Field, Kind, Wants};
 pub use info::{Group, Info};
