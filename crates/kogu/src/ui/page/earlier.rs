@@ -71,7 +71,7 @@ impl Page {
 
 /// Returns whether two inputs have the same mode and the same values in the visible
 /// fields. The other values have no effect on the tool.
-fn are_equal(earlier: &Input, present: &Input, fields: &[Field]) -> bool {
+pub(super) fn are_equal(earlier: &Input, present: &Input, fields: &[Field]) -> bool {
     earlier.mode() == present.mode()
         && fields.iter().all(|field| {
             earlier.value(field.id) == present.value(field.id)

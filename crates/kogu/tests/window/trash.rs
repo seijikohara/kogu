@@ -146,3 +146,72 @@ fn the_user_stops_the_check(cx: &mut TestAppContext) {
     assert!(!desk.has("progress"));
     assert_eq!(desk.files(), 1);
 }
+
+#[gpui_kit::test]
+fn a_second_click_opens_no_second_question(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let folder = Folder::new(&["a", "b"], &mut desk);
+    let held = desk.cx.update(Held::install);
+    folder.remove(&["a"], &mut desk);
+    folder.remove(&["a"], &mut desk);
+    assert_eq!(held.count(), 1, "the app reads the sizes once");
+    assert!(held.run_next());
+    desk.wait(DELAY);
+    assert!(desk.has_dialog());
+    folder.remove(&["a"], &mut desk);
+    assert_eq!(held.count(), 0);
+    desk.click("cancel");
+    assert!(!desk.has_dialog());
+    // The next question is possible after the answer.
+    folder.remove(&["a"], &mut desk);
+    assert_eq!(held.count(), 1);
+}
+
+#[gpui_kit::test]
+fn a_question_belongs_to_one_result(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let folder = Folder::new(&["a", "b"], &mut desk);
+    folder.remove(&["a"], &mut desk);
+    desk.fill("files", folder.paths(&["b", "a"]));
+    assert_eq!(desk.notices(), 0);
+    desk.click("perform");
+    assert_eq!(desk.notices(), 1, "the user learns why the file stays");
+    assert!(folder.trash().is_empty());
+
+    // The result changes before the app knows the sizes.
+    desk.act(|window, cx| window.clear_notifications(cx));
+    let held = desk.cx.update(Held::install);
+    folder.remove(&["a"], &mut desk);
+    desk.cx.update(|cx| cx.remove_global::<Held>());
+    desk.fill("files", folder.paths(&["a", "b"]));
+    assert!(held.run_next());
+    desk.wait(DELAY);
+    assert!(!desk.has_dialog());
+    assert_eq!(desk.notices(), 1);
+}
+
+#[gpui_kit::test]
+fn the_end_of_a_move_replaces_no_other_result(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let folder = Folder::new(&["a", "b", "c", "d", "e"], &mut desk);
+    // The next result is there before the end of the move, or it arrives later.
+    for (file, is_late) in [("a", false), ("b", true)] {
+        desk.fill("files", folder.paths(&["a", "b", "c"]));
+        folder.remove(&[file], &mut desk);
+        let held = desk.cx.update(Held::install);
+        desk.start(|window, cx| window.click("perform", cx));
+        desk.cx.update(|cx| cx.remove_global::<Held>());
+        desk.change("files", folder.paths(&["d", "e"]));
+        if !is_late {
+            desk.wait(DELAY);
+        }
+        assert!(held.run_next());
+        desk.wait(DELAY);
+        assert_eq!(folder.trash().last().map(String::as_str), Some(file));
+        let Outcome::Report(input) = desk.outcome() else {
+            panic!("the tool has a result");
+        };
+        assert_eq!(input.paths("files"), folder.paths(&["d", "e"]));
+        assert_eq!(desk.files(), 2);
+    }
+}

@@ -6,13 +6,21 @@ use std::{
     sync::Arc,
 };
 
-use gpui_kit::{App, Context, Global, Task, Window};
+use gpui_kit::{
+    App, Context, Global, Task, Window,
+    component::{WindowExt as _, dialog::DialogId},
+};
 use kogu_files::removal::{self, Stop};
-use kogu_tool::{Control, Problem, format};
+use kogu_tool::{Control, Input, Problem, format};
 use kogu_ui::notices;
 
-use super::{Outcome, Page};
+use super::{Outcome, Page, earlier::are_equal};
 use crate::{runner::PROGRESS_INTERVAL, ui::dialogs, work};
+
+/// The number of the files whose names the question contains.
+const NAMES_SHOWN: usize = 3;
+/// The longest name in the question, in characters. The name uses at most two lines.
+const NAME_LIMIT: usize = 60;
 
 type Move = dyn Fn(&Path) -> Result<(), String> + Send + Sync;
 
@@ -33,6 +41,14 @@ impl Trash {
     pub fn of_macos() -> Self {
         Self::new(|path| kogu_macos::move_to_trash(path).map_err(|failure| failure.reason))
     }
+}
+
+/// The way to the answer of the user.
+pub(super) enum Question {
+    /// The app reads the sizes of the files. The end of the task forgets the question.
+    Measuring { _task: Task<()> },
+    /// The user can answer in the dialog.
+    Asking(DialogId),
 }
 
 /// The files that the app checks and moves now.
@@ -63,32 +79,81 @@ impl Page {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if paths.is_empty() || self.removal.is_some() {
+        if paths.is_empty() || self.removal.is_some() || self.is_asking(window, cx) {
             return;
         }
-        let measured = paths.clone();
+        let (measured, revision) = (paths.clone(), self.revision);
         let size = work::perform(move || size(&measured), cx);
-        cx.spawn_in(window, async move |this, cx| {
+        let task = cx.spawn_in(window, async move |this, cx| {
             let size = size.await.unwrap_or_default();
             // The window can be closed.
-            let _ = this.update_in(cx, |_, window, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.question = None;
+                if !this.still_shows(revision, window, cx) {
+                    return;
+                }
                 let page = cx.weak_entity();
                 let title = format!("Move {} to the Trash?", format::count(paths.len(), "file"));
-                let explanation = format!(
-                    "Size: {}. Kogu checks the files again before they move.",
-                    format::bytes(size)
-                );
+                let explanation = describe(&paths, size);
                 let perform = move |window: &mut Window, cx: &mut App| {
                     let paths = paths.clone();
-                    let _ = page.update(cx, |page, cx| page.remove(paths, window, cx));
+                    let _ = page.update(cx, |page, cx| page.remove(paths, revision, window, cx));
                 };
-                dialogs::confirm(title, "Move to Trash", explanation, perform, window, cx);
+                let dialog =
+                    dialogs::confirm(title, "Move to Trash", explanation, perform, window, cx);
+                this.question = Some(Question::Asking(dialog));
             });
-        })
-        .detach();
+        });
+        self.question = Some(Question::Measuring { _task: task });
     }
 
-    fn remove(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+    fn is_asking(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match &self.question {
+            Some(Question::Measuring { .. }) => true,
+            // The dialog tells nobody that the user canceled it.
+            Some(Question::Asking(dialog)) => window.active_dialog(cx) == Some(*dialog),
+            None => false,
+        }
+    }
+
+    /// Returns whether the page still shows the result of a question. Otherwise it tells
+    /// the user why no file moves.
+    fn still_shows(&self, revision: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.is_outdated {
+            self.refuse_removal(window, cx);
+        } else if self.revision != revision {
+            let title = "No file moved to the Trash";
+            let message = "The result changed, so Kogu moved no file. Select the files again.";
+            notices::inform(title, message, window, cx);
+        }
+        !self.is_outdated && self.revision == revision
+    }
+
+    /// Runs the tool again if the page still shows or awaits the result for the values of
+    /// the moved files. Another result stays.
+    fn renew_list(&self, input: Input, cx: &mut Context<Self>) {
+        let is_present = if self.runner.read(cx).is_active() {
+            let form = self.form.read(cx);
+            are_equal(&input, &form.input(cx), form.fields())
+        } else {
+            matches!(&self.outcome, Outcome::Report(present) if *present == input)
+        };
+        if is_present {
+            self.runner
+                .update(cx, |runner, cx| runner.run_now(input, cx));
+        }
+    }
+
+    fn remove(
+        &mut self,
+        paths: Vec<PathBuf>,
+        revision: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.still_shows(revision, window, cx) {
+            return;
+        }
         // The check compares the files as the tool did, so it needs the values of the
         // result.
         let Outcome::Report(input) = self.outcome.clone() else {
@@ -120,8 +185,7 @@ impl Page {
                     }
                 };
                 if has_moved {
-                    this.runner
-                        .update(cx, |runner, cx| runner.run_now(input, cx));
+                    this.renew_list(input, cx);
                 }
                 cx.notify();
             });
@@ -198,6 +262,48 @@ fn explain(removal: &removal::Removal<String>) -> (String, String) {
     (title, format!("{reason}\n{rest}"))
 }
 
+/// Returns the text of the question.
+fn describe(paths: &[PathBuf], size: u64) -> String {
+    let mut names: Vec<_> = paths
+        .iter()
+        .take(NAMES_SHOWN)
+        .map(|path| short_name(path))
+        .collect();
+    let more = paths.len() - names.len();
+    if more > 0 {
+        names.push(format!(
+            "{more} more file{}",
+            if more == 1 { "" } else { "s" }
+        ));
+    }
+    let names = match names.as_slice() {
+        [first, second] => format!("{first} and {second}"),
+        [first @ .., last] if !first.is_empty() => format!("{}, and {last}", first.join(", ")),
+        _ => names.concat(),
+    };
+    format!(
+        "{names}. Size: {}. Kogu checks the files again before they move.",
+        format::bytes(size)
+    )
+}
+
+/// Returns the name of a file in one line. A long name keeps its start and its end, which
+/// contains the type.
+fn short_name(path: &Path) -> String {
+    let name = format::file_name(path);
+    let characters: Vec<char> = name
+        .chars()
+        .map(|part| if part.is_control() { ' ' } else { part })
+        .collect();
+    if characters.len() <= NAME_LIMIT {
+        return characters.into_iter().collect();
+    }
+    let half = NAME_LIMIT / 2;
+    let start = characters[..half].iter();
+    let end = characters[characters.len() - half..].iter();
+    start.chain(['…'].iter()).chain(end).collect()
+}
+
 /// Returns the size of the files. A file that is not readable has no size.
 fn size(paths: &[PathBuf]) -> u64 {
     let sizes = paths.iter().filter_map(|path| {
@@ -218,6 +324,36 @@ mod tests {
             left: paths(left),
             stop,
         })
+    }
+
+    #[test]
+    fn the_question_names_three_files() {
+        let paths: Vec<_> = ["a", "b", "c", "d", "e", "f", "g"]
+            .map(|name| PathBuf::from(format!("/x/{name}.txt")))
+            .to_vec();
+        let end = "Size: 1.20 MB. Kogu checks the files again before they move.";
+        for (count, names) in [
+            (1, "a.txt"),
+            (2, "a.txt and b.txt"),
+            (3, "a.txt, b.txt, and c.txt"),
+            (4, "a.txt, b.txt, c.txt, and 1 more file"),
+            (7, "a.txt, b.txt, c.txt, and 4 more files"),
+        ] {
+            let text = describe(&paths[..count], 1_200_000);
+            assert_eq!(text, format!("{names}. {end}"));
+        }
+    }
+
+    #[test]
+    fn a_long_name_keeps_its_start_and_its_end() {
+        let name = |text: &str| short_name(&Path::new("/x").join(text));
+        assert_eq!(name("a\nb"), "a b");
+        let text = "あ".repeat(NAME_LIMIT);
+        assert_eq!(name(&text), text);
+        let long = name(&format!("start{}.txt", "あ".repeat(100)));
+        assert_eq!(long.chars().count(), NAME_LIMIT + 1);
+        assert!(long.starts_with("startあ") && long.ends_with("あ.txt"));
+        assert!(long.contains('…'));
     }
 
     #[test]

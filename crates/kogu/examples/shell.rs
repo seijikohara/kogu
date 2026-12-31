@@ -27,6 +27,7 @@ use kogu::{
     ui::{Shell, page::trash::Trash},
     work::Held,
 };
+use kogu_report::ReportEvent;
 use kogu_tool::{Clipping, Input, Progress, Tool};
 use kogu_ui::{assets::Assets, theme};
 
@@ -108,6 +109,19 @@ impl Scene<'_> {
     }
 }
 
+/// Asks whether seven files can move to the Trash.
+fn ask_to_remove(scene: &mut Scene<'_>, name: &str) -> Result<()> {
+    let folder = Path::new("/Users/ana/Pictures");
+    let paths: Vec<_> = (1..=7)
+        .map(|number| folder.join(format!("{number} {name}")))
+        .collect();
+    scene.load("copies", Input::new("").with("files", paths.clone()))?;
+    let page = scene.cx.update(|cx| scene.shell.read(cx).page().cloned());
+    let report = page.context("The window shows a tool")?;
+    let report = scene.cx.update(|cx| report.read(cx).report().clone());
+    scene.update(|_, cx| report.update(cx, |_, cx| cx.emit(ReportEvent::Trash(paths))))
+}
+
 const SCENES: &[(&str, Act)] = &[
     ("start", |_| Ok(())),
     ("start-quick", |scene| {
@@ -177,6 +191,10 @@ const SCENES: &[(&str, Act)] = &[
         let loss = "The file data.bin has 3 changes that are not on the disk.";
         scene.shell(|shell, _, _| shell.set_unsaved("letters", Some(loss.to_owned())))?;
         scene.press("cmd-w")
+    }),
+    ("trash", |scene| ask_to_remove(scene, "photo.png")),
+    ("trash-long", |scene| {
+        ask_to_remove(scene, &format!("{}.png", "photo".repeat(40)))
     }),
     ("trail-two", |scene| {
         scene.open("letters", "alt-cmd-e")?;

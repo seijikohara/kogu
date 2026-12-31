@@ -16,7 +16,10 @@ use kogu_report::{ReportEvent, ReportView};
 use kogu_tool::{Choice, Clipping, Field, Input, Kind, Problem, Tool, Trigger};
 use kogu_ui::notices;
 
-use self::{defaults::Defaults, trash::Removal};
+use self::{
+    defaults::Defaults,
+    trash::{Question, Removal},
+};
 use super::{
     hex::{self, HexEvent, HexView},
     session::{SessionEvent, SessionView},
@@ -84,6 +87,10 @@ pub struct Page {
     /// Whether the outcome belongs to other values than the present ones, and only a click
     /// replaces it. The comparison of long texts is slow, so the drawing does not repeat it.
     is_outdated: bool,
+    /// The number of the changes of the result. A question about its files belongs to one
+    /// result.
+    revision: usize,
+    question: Option<Question>,
     removal: Option<Removal>,
     /// The width of the page in the previous frame.
     width: Option<Pixels>,
@@ -153,6 +160,8 @@ impl Page {
             outcome: Outcome::Nothing,
             failed: None,
             is_outdated: false,
+            revision: 0,
+            question: None,
             removal: None,
             width: None,
             columns: cx.new(|_| ResizableState::default()),
@@ -496,6 +505,7 @@ impl Page {
         self.report.update(cx, ReportView::clear);
         self.outcome = Outcome::Nothing;
         self.is_outdated = false;
+        self.revision += 1;
     }
 
     fn handle_form(
@@ -543,6 +553,7 @@ impl Page {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.revision += 1;
         let problem = match &event.result {
             Ok(report) => {
                 let report = report.clone();
