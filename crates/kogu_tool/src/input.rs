@@ -345,7 +345,7 @@ mod tests {
             Field::choice("indent", "Indent", INDENTS).preselect("tab"),
             Field::switch("sorted", "Sort the keys", true),
             Field::number("width", "Width", 80, 20, 200),
-            Field::pairs("headers", "Headers", &[]),
+            Field::pairs("headers", "Headers", &[], &[]),
             Field::paths("folder", "Folder", Wants::Folder).optional(),
         ]
     }

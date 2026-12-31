@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Prints the license texts of all crates that the app contains.
+
+The licenses of the dependencies require that a binary release includes their
+notices.
+"""
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT_PACKAGE = "kogu"
+TARGET = "aarch64-apple-darwin"
+LICENSE_FILE_PREFIXES = ("license", "licence", "copying", "notice", "unlicense")
+# Some packages contain only the path of a license file that is not in the package.
+SHORTEST_LICENSE = 200
+MIT_LICENSE = Path(__file__).parent.parent / "LICENSE"
+APACHE_LICENSE = Path(__file__).parent / "Apache-2.0.txt"
+APACHE_TITLE = "Apache License"
+SEPARATOR = "=" * 80
+
+
+def read_metadata() -> dict:
+    command = ["cargo", "metadata", "--format-version", "1", "--locked"]
+    command += ["--filter-platform", TARGET]
+    return json.loads(subprocess.check_output(command))
+
+
+def linked_packages(metadata: dict) -> list[dict]:
+    """Returns the third-party packages that the app links.
+
+    Build scripts and tests are not part of the app, so the walk follows only
+    normal dependencies.
+    """
+    packages = {package["id"]: package for package in metadata["packages"]}
+    nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
+    pending = [id for id, package in packages.items() if package["name"] == ROOT_PACKAGE]
+    visited = set()
+    while pending:
+        id = pending.pop()
+        if id in visited:
+            continue
+        visited.add(id)
+        for dependency in nodes[id]["deps"]:
+            if any(kind["kind"] is None for kind in dependency["dep_kinds"]):
+                pending.append(dependency["pkg"])
+    linked = (packages[id] for id in visited)
+    third_party = (package for package in linked if package["source"] is not None)
+    return sorted(third_party, key=lambda package: (package["name"], package["version"]))
+
+
+def license_texts(package: dict) -> list[str]:
+    directory = Path(package["manifest_path"]).parent
+    files = sorted(
+        path
+        for path in directory.iterdir()
+        if path.is_file() and path.name.lower().startswith(LICENSE_FILE_PREFIXES)
+    )
+    texts = [path.read_text(encoding="utf-8", errors="replace").strip() for path in files]
+    texts = [text for text in texts if len(text) >= SHORTEST_LICENSE]
+    # A package can contain only the license of its images.
+    is_incomplete = package["license"] == "Apache-2.0" and not any(
+        APACHE_TITLE in text for text in texts
+    )
+    if not texts or is_incomplete:
+        texts.append(standard_license(package))
+    return texts
+
+
+def standard_license(package: dict) -> str:
+    """Returns the standard text for a package without a license file."""
+    licenses = re.split(r"[^\w.-]+", package["license"] or "")
+    if "MIT" in licenses:
+        return mit_license(package)
+    if "Apache-2.0" in licenses:
+        return APACHE_LICENSE.read_text(encoding="utf-8").strip("\n")
+    sys.exit(f"error: {package['name']} contains no license text")
+
+
+def mit_license(package: dict) -> str:
+    """Returns the MIT license with the names of the authors."""
+    names = [author.split("<")[0].strip() for author in package["authors"]]
+    holders = ", ".join(names) or f"The {package['name']} contributors"
+    lines = MIT_LICENSE.read_text(encoding="utf-8").strip().splitlines()
+    return "\n".join(
+        f"Copyright (c) {holders}" if line.startswith("Copyright") else line for line in lines
+    )
+
+
+def main() -> None:
+    packages = linked_packages(read_metadata())
+    if not packages:
+        sys.exit("error: found no third-party packages")
+    print("Kogu contains the following third-party software.")
+    for package in packages:
+        print(f"\n{SEPARATOR}\n{package['name']} {package['version']}")
+        print(f"License: {package['license'] or 'see the license text'}")
+        if package["repository"]:
+            print(f"Source: {package['repository']}")
+        for text in license_texts(package):
+            print(f"\n{text}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,24 @@
+[package]
+name = "kogu"
+description = "Developer tools in one window for Macs with Apple silicon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+kogu_data.workspace = true
+kogu_encode.workspace = true
+kogu_files.workspace = true
+kogu_macos.workspace = true
+kogu_network.workspace = true
+kogu_numbers.workspace = true
+kogu_reference.workspace = true
+kogu_security.workspace = true
+kogu_text.workspace = true
+kogu_tool.workspace = true

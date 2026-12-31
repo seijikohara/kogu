@@ -1,0 +1,99 @@
+name: Release
+
+# Publishes each new state of main as a release. The tag contains the date in
+# Japan and the number of the release on that day, such as v2026.12.28-1.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Two releases at the same time would select the same tag.
+  group: release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    # This shell also stops at an error inside a pipeline.
+    shell: bash
+
+env:
+  ARCHIVE: Kogu-arm64.zip
+
+jobs:
+  version:
+    name: Select the tag
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      archive: ${{ env.ARCHIVE }}
+      version: ${{ steps.version.outputs.version }}
+      number: ${{ steps.version.outputs.number }}
+      label: ${{ steps.version.outputs.label }}
+    steps:
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          date="$(TZ=Asia/Tokyo date +%Y.%m.%d)"
+          last="$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v$date-" \
+            --jq '.[].ref | split("-") | last' | sort -n | tail -n 1)"
+          number=$((${last:-0} + 1))
+          {
+            echo "version=$date-$number"
+            echo "number=$number"
+            echo "label=Release build of commit ${GITHUB_SHA::7}"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    name: Build
+    needs: version
+    uses: ./.github/workflows/build.yml
+    with:
+      archive: ${{ needs.version.outputs.archive }}
+      version: ${{ needs.version.outputs.version }}
+      build-number: ${{ needs.version.outputs.number }}
+      label: ${{ needs.version.outputs.label }}
+
+  publish:
+    name: Publish the release
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # Creates the release and its tag.
+      contents: write
+      # Signs and stores the build provenance.
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.ARCHIVE }}
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cat >notes.md <<NOTES
+          For the installation steps, read the
+          [README]($GITHUB_SERVER_URL/$GH_REPO#install).
+          NOTES
+          options=(--target "$GITHUB_SHA" --title "Kogu $VERSION" --latest
+            --notes-file notes.md --generate-notes)
+          # Without this option, the notes can start at the nightly prerelease.
+          previous="$(gh release list --exclude-pre-releases --exclude-drafts \
+            --limit 1 --json tagName --jq '.[].tagName')"
+          if [[ -n "$previous" ]]; then
+            options+=(--notes-start-tag "$previous")
+          fi
+          gh release create "v$VERSION" "$ARCHIVE" "${options[@]}"

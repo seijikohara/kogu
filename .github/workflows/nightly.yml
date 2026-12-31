@@ -1,0 +1,102 @@
+name: Nightly
+
+# Replaces the "nightly" prerelease with a build of the latest commit of develop.
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A running build finishes. Of the waiting builds, only the latest one starts.
+  group: nightly
+  cancel-in-progress: false
+
+env:
+  ARCHIVE: Kogu-nightly-arm64.zip
+
+jobs:
+  version:
+    name: Select the version
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      archive: ${{ env.ARCHIVE }}
+      version: ${{ steps.version.outputs.version }}
+      label: ${{ steps.version.outputs.label }}
+    steps:
+      - id: version
+        run: |
+          {
+            echo "version=$(TZ=Asia/Tokyo date +%Y.%m.%d)"
+            echo "label=Nightly build of commit ${GITHUB_SHA::7}"
+          } >>"$GITHUB_OUTPUT"
+
+  build:
+    name: Build
+    needs: version
+    uses: ./.github/workflows/build.yml
+    with:
+      archive: ${{ needs.version.outputs.archive }}
+      version: ${{ needs.version.outputs.version }}
+      build-number: ${{ github.run_number }}
+      label: ${{ needs.version.outputs.label }}
+
+  publish:
+    name: Publish the prerelease
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # Updates the release and its tag.
+      contents: write
+      # Signs and stores the build provenance.
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ env.ARCHIVE }}
+      - name: Replace the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cat >notes.md <<NOTES
+          This build contains commit $GITHUB_SHA of the \`develop\` branch.
+          The next commit on \`develop\` replaces the build.
+          The build passed the automated tests. Nobody tested the build by hand.
+
+          For the installation steps, read the
+          [README]($GITHUB_SERVER_URL/$GH_REPO#install).
+          NOTES
+          title="Nightly $VERSION"
+
+          if gh release view nightly >/dev/null 2>&1; then
+            gh release upload nightly "$ARCHIVE" --clobber
+            # The release has only this build. An older build can have another name.
+            gh release view nightly --json assets --jq '.assets[].name' |
+              while read -r name; do
+                if [[ "$name" != "$ARCHIVE" ]]; then
+                  gh release delete-asset nightly "$name" --yes
+                fi
+              done
+            # The explicit target matters: GitHub rejects the edit if the old
+            # target has different workflow files than develop. An interrupted
+            # first run can leave a draft, which this command publishes.
+            gh release edit nightly --target "$GITHUB_SHA" --draft=false \
+              --title "$title" --notes-file notes.md --prerelease
+            # The tag moves last, so it never names a commit without a build.
+            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/nightly" \
+              -f sha="$GITHUB_SHA" -F force=true --silent
+          else
+            gh release create nightly "$ARCHIVE" --target "$GITHUB_SHA" \
+              --title "$title" --notes-file notes.md --prerelease
+          fi

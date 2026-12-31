@@ -81,6 +81,8 @@ pub enum Kind {
     Pairs {
         /// The names that the window offers.
         names: &'static [&'static str],
+        /// The values that the window offers.
+        values: &'static [&'static str],
     },
 }
 
@@ -99,6 +101,9 @@ pub struct Field {
     pub hint: &'static str,
     /// An explanation below the field. Empty if the label is sufficient.
     pub help: &'static str,
+    /// The texts that the window offers for a [`Kind::Line`], such as time zones. The
+    /// user can also type another text.
+    pub suggestions: &'static [&'static str],
     /// Whether the tool needs the value. The window runs a tool only after all required
     /// fields have a value.
     pub is_required: bool,
@@ -113,6 +118,7 @@ impl Field {
             label,
             hint: "",
             help: "",
+            suggestions: &[],
             is_required,
             kind,
         }
@@ -174,13 +180,15 @@ impl Field {
         Self::new(id, label, true, Kind::Paths { wants })
     }
 
-    /// Creates an optional list of names and values.
+    /// Creates an optional list of names and values. The window offers the texts in
+    /// `names` and `values`, and accepts all others.
     pub const fn pairs(
         id: &'static str,
         label: &'static str,
         names: &'static [&'static str],
+        values: &'static [&'static str],
     ) -> Self {
-        Self::new(id, label, false, Kind::Pairs { names })
+        Self::new(id, label, false, Kind::Pairs { names, values })
     }
 
     /// Sets the text in the empty field.
@@ -192,6 +200,12 @@ impl Field {
     /// Sets the explanation below the field.
     pub const fn help(mut self, help: &'static str) -> Self {
         self.help = help;
+        self
+    }
+
+    /// Offers texts for a field with one line.
+    pub const fn suggest(mut self, suggestions: &'static [&'static str]) -> Self {
+        self.suggestions = suggestions;
         self
     }
 

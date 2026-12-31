@@ -1,1 +1,20 @@
-//! The connection of Kogu to macOS. All unsafe code of the app is in this crate.
+//! The macOS functions that Kogu needs.
+//!
+//! This crate contains all calls to the frameworks of macOS and therefore all
+//! `unsafe` code of the app. It does not depend on a user interface framework.
+
+mod clipboard;
+mod defaults;
+mod files;
+mod instance;
+mod services;
+mod termination;
+mod window_frame;
+
+pub use clipboard::copy_secret;
+pub use defaults::{read_text, write_text};
+pub use files::{TrashFailure, file_from_url, move_to_trash, reveal_in_finder};
+pub use instance::show_earlier_instance;
+pub use services::{Shared, provide_services};
+pub use termination::ask_before_quit;
+pub use window_frame::WindowFrame;

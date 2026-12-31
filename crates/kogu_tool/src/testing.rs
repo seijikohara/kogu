@@ -121,6 +121,12 @@ fn check_fields(tool: &dyn Tool, fields: &[Field]) {
         assert!(!field.label.is_empty(), "{name}: {} has no label", field.id);
         let help = field.help;
         assert!(help.is_empty() || help.ends_with('.'), "{name}: {help}");
+        let is_line = matches!(field.kind, Kind::Line);
+        assert!(
+            is_line || field.suggestions.is_empty(),
+            "{name}: {}",
+            field.id
+        );
         match &field.kind {
             Kind::Choice { choices, default } => {
                 assert!(

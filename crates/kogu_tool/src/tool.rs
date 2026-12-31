@@ -36,8 +36,8 @@ pub enum Trigger {
 
 /// A tool of Kogu.
 ///
-/// All functions except for [`Tool::run`] and [`Tool::start`] run on the main thread
-/// after each change, so they return at once.
+/// [`Tool::run`], [`Tool::start`], and [`Tool::recognize`] run on a background thread.
+/// All other functions run on the main thread after each change, so they return at once.
 pub trait Tool: Send + Sync {
     /// Describes the tool.
     fn info(&self) -> &'static Info;
@@ -85,8 +85,8 @@ pub trait Tool: Send + Sync {
     }
 
     /// Returns what a pasted or dropped value is, or `None` if the tool does not know
-    /// the form. A long text can have several megabytes, so the function first reads the
-    /// start of the text.
+    /// the form. The start page asks all tools after each change, so the function needs
+    /// some milliseconds at most. It reads the start of a long text or of a file first.
     fn recognize(&self, clip: Clip<'_>) -> Option<Recognition> {
         let _ = clip;
         None
