@@ -4,7 +4,7 @@ mod code;
 mod cookie;
 mod curl;
 mod decode;
-mod request;
+pub mod request;
 mod result;
 mod send;
 #[cfg(test)]

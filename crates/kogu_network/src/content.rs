@@ -1,6 +1,8 @@
 //! The display of a received body.
 
-use kogu_tool::{Bytes, Download, Language, Picture, Report, Text, Tone, format};
+use kogu_tool::{
+    Bytes, Cell, Column, Download, Language, Picture, Report, Table, Text, Tone, format,
+};
 use serde::de::IgnoredAny;
 
 use crate::json;
@@ -52,23 +54,12 @@ pub fn push(
     content: &[u8],
     media_type: &str,
 ) {
-    if let Some((extension, is_picture)) = from_signature(content) {
-        let file_name = format!("{name}.{extension}");
-        if is_picture {
-            report.push(Picture {
-                title: title.to_owned(),
-                content: content.into(),
-                file_name: file_name.clone(),
-            });
-        } else {
-            push_numbers(report, title, content);
-        }
-        report.push(download(file_name, content));
-        return;
-    }
-    let Some(text) = read(content, media_type) else {
-        push_numbers(report, title, content);
-        report.push(download(format!("{name}.bin"), content));
+    let text = match from_signature(content) {
+        Some(_) => None,
+        None => read(content, media_type),
+    };
+    let Some(text) = text else {
+        push_bytes(report, title, name, content);
         return;
     };
     let language = language(&text, media_type);
@@ -101,6 +92,22 @@ pub fn push(
         format!("{name}.{}", language.extension()),
         content,
     ));
+}
+
+/// Adds binary data as an image or as bytes, and as a file.
+fn push_bytes(report: &mut Report, title: &str, name: &str, content: &[u8]) {
+    let (extension, is_picture) = from_signature(content).unwrap_or(("bin", false));
+    let file_name = format!("{name}.{extension}");
+    if is_picture {
+        report.push(Picture {
+            title: title.to_owned(),
+            content: content.into(),
+            file_name: file_name.clone(),
+        });
+    } else {
+        push_numbers(report, title, content);
+    }
+    report.push(download(file_name, content));
 }
 
 fn from_signature(content: &[u8]) -> Option<(&'static str, bool)> {
@@ -136,6 +143,17 @@ fn download(file_name: String, content: &[u8]) -> Download {
         file_name,
         content: content.into(),
         detail: format::bytes(content.len() as u64),
+    }
+}
+
+/// Returns a table with names and values, such as headers.
+pub fn pairs(title: impl Into<String>, pairs: impl Iterator<Item = (String, String)>) -> Table {
+    Table {
+        title: title.into(),
+        columns: vec![Column::code("Name"), Column::code("Value")],
+        rows: pairs
+            .map(|(name, value)| vec![Cell::from(name), Cell::from(value)])
+            .collect(),
     }
 }
 

@@ -4,8 +4,9 @@ use std::{borrow::Cow, fmt, path::PathBuf, time::Duration};
 
 use hyper::header::{HeaderName, HeaderValue};
 use kogu_tool::{Content, Input, Problem};
-use percent_encoding::percent_decode_str;
 use url::Url;
+
+use crate::address;
 
 /// The longest body of a request, in bytes. The app keeps the body in the memory.
 const BODY_LIMIT: u64 = 100_000_000;
@@ -18,6 +19,8 @@ const SECRET_HEADERS: &[&str] = &[
     "proxy-authorization",
     "x-api-key",
 ];
+/// The schemes with and without encryption.
+const SCHEMES: [&str; 2] = ["https", "http"];
 const USER_AGENT: &str = concat!("Kogu/", env!("CARGO_PKG_VERSION"));
 const FORM: &str = "application/x-www-form-urlencoded";
 const JSON: &str = "application/json";
@@ -132,7 +135,8 @@ impl Request {
     ///
     /// Returns a problem for a wrong URL or for a wrong header.
     pub fn read(input: &Input) -> Result<Self, Problem> {
-        let mut url = read_url(input.text("url"))?;
+        let mut url = address::read(input.text("url"), SCHEMES)?;
+        let user = address::take_user(&mut url);
         let mut authentication = match input.choice("authentication") {
             "bearer" => Authentication::Bearer(input.text("token").trim().to_owned()),
             "basic" => Authentication::Basic {
@@ -145,16 +149,11 @@ impl Request {
             },
             _ => Authentication::None,
         };
-        if authentication == Authentication::None && has_user(&url) {
-            let decode = |text| percent_decode_str(text).decode_utf8_lossy().into_owned();
-            authentication = Authentication::Basic {
-                user: decode(url.username()),
-                password: decode(url.password().unwrap_or_default()),
-            };
+        if authentication == Authentication::None
+            && let Some((user, password)) = user
+        {
+            authentication = Authentication::Basic { user, password };
         }
-        // Both functions fail only for a URL without a host.
-        let _ = url.set_username("");
-        let _ = url.set_password(None);
         url.set_fragment(None);
 
         let headers = input.pairs("headers");
@@ -255,8 +254,7 @@ fn authorization(authentication: &Authentication) -> Option<(Cow<'_, str>, Cow<'
             Some(("authorization".into(), format!("Bearer {token}").into()))
         }
         Authentication::Basic { user, password } => {
-            let value = data_encoding::BASE64.encode(format!("{user}:{password}").as_bytes());
-            Some(("authorization".into(), format!("Basic {value}").into()))
+            Some(("authorization".into(), basic(user, password).into()))
         }
         Authentication::Key { header, key } => {
             let header = if header.is_empty() {
@@ -267,6 +265,12 @@ fn authorization(authentication: &Authentication) -> Option<(Cow<'_, str>, Cow<'
             Some((header.into(), key.into()))
         }
     }
+}
+
+/// Returns the value of the header `Authorization` for a name and a password.
+pub fn basic(user: &str, password: &str) -> String {
+    let value = data_encoding::BASE64.encode(format!("{user}:{password}").as_bytes());
+    format!("Basic {value}")
 }
 
 /// Creates a header. The problem contains only the name, because the value can be a secret.
@@ -287,47 +291,6 @@ pub fn header(name: &str, value: &str) -> Result<(HeaderName, HeaderValue), Prob
     })?;
     value.set_sensitive(is_secret_header(name));
     Ok((found, value))
-}
-
-/// Reads an address. An address without a scheme gets `https`, or `http` for a server on
-/// the same Mac.
-fn read_url(text: &str) -> Result<Url, Problem> {
-    let text = text.trim();
-    let text = if text.contains("://") {
-        Cow::Borrowed(text)
-    } else {
-        let scheme = if is_on_this_mac(text) {
-            "http"
-        } else {
-            "https"
-        };
-        Cow::Owned(format!("{scheme}://{text}"))
-    };
-    let url = Url::parse(&text).map_err(|error| {
-        Problem::new(format!("Kogu cannot read the URL: {error}."))
-            .hint("Type a URL such as https://api.example.com/users.")
-            .in_field("url")
-    })?;
-    if !matches!(url.scheme(), "http" | "https") {
-        let scheme = url.scheme();
-        return Err(
-            Problem::new(format!("The tool cannot send a request to {scheme}://."))
-                .hint("Use a URL with http:// or https://.")
-                .in_field("url"),
-        );
-    }
-    Ok(url)
-}
-
-fn is_on_this_mac(text: &str) -> bool {
-    ["localhost", "127.0.0.1", "[::1]"].iter().any(|host| {
-        text.strip_prefix(host)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/', '?']))
-    })
-}
-
-fn has_user(url: &Url) -> bool {
-    !url.username().is_empty() || url.password().is_some()
 }
 
 fn read_body(input: &Input) -> Body {

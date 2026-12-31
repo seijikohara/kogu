@@ -16,6 +16,7 @@ brotli = "9.1.6"
 data-encoding = "2.12.0"
 encoding_rs.workspace = true
 flate2 = "1.2.0"
+futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
 # The feature `dnssec-ring` reads the records DS and DNSKEY.
 hickory-proto = { version = "0.26.4", features = ["dnssec-ring"] }
 http-body-util = "0.1.5"

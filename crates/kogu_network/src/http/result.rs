@@ -71,9 +71,9 @@ pub fn report(request: &Request, answer: Answer) -> Report {
     }
     let headers = answer.headers.iter().map(|(name, value)| {
         let value = String::from_utf8_lossy(value.as_bytes());
-        (name.to_string(), Some(value.into_owned()))
+        (name.to_string(), value.into_owned())
     });
-    report.push(headers_table("Headers", headers));
+    report.push(content::pairs("Headers", headers));
     if let Some(cookies) = cookie::table(&answer.headers) {
         report.push(cookies);
     }
@@ -81,10 +81,10 @@ pub fn report(request: &Request, answer: Answer) -> Report {
         report.push(redirects(&answer.redirects));
     }
     let (method, sent) = answer.sent;
-    report.push(headers_table(
-        &format!("Sent headers ({method})"),
-        sent.into_iter(),
-    ));
+    let sent = sent
+        .into_iter()
+        .map(|(name, value)| (name, value.unwrap_or_else(|| HIDDEN.to_owned())));
+    report.push(content::pairs(format!("Sent headers ({method})"), sent));
     report
 }
 
@@ -179,18 +179,6 @@ fn times(times: &Times) -> Vec<Fact> {
     facts.extend(times.tls.map(|time| fact("TLS", time)));
     facts.push(fact("First byte", times.first_byte).note("after the start of the request"));
     facts
-}
-
-fn headers_table(title: &str, headers: impl Iterator<Item = (String, Option<String>)>) -> Table {
-    let rows = headers.map(|(name, value)| {
-        let value = value.unwrap_or_else(|| HIDDEN.to_owned());
-        vec![Cell::from(name), Cell::from(value)]
-    });
-    Table {
-        title: title.to_owned(),
-        columns: vec![Column::code("Name"), Column::code("Value")],
-        rows: rows.collect(),
-    }
 }
 
 fn redirects(redirects: &[Redirect]) -> Table {
