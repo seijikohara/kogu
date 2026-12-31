@@ -5,6 +5,7 @@ use std::fs;
 use gpui_kit::{
     App, ClipboardItem, Entity, EntityInputHandler as _, TestAppContext, Window,
     component::{WindowExt as _, input::EditorState},
+    px,
     test::TestWindowExt as _,
 };
 use kogu_form::{Arrangement, FormEvent};
@@ -277,4 +278,49 @@ fn the_large_fields_share_the_height(cx: &mut TestAppContext) {
     assert_eq!(left.size, right.size);
     assert_eq!(left.top(), right.top());
     assert!(left.right() <= right.left());
+}
+
+/// Has a short field between two large ones.
+fn mixed(_: &Input) -> Vec<Field> {
+    vec![
+        Field::text("left", "Left", Language::Plain),
+        Field::line("name", "Name"),
+        Field::text("right", "Right", Language::Plain),
+    ]
+}
+
+#[gpui_kit::test]
+fn a_column_uses_the_height_of_the_page(cx: &mut TestAppContext) {
+    // The page has a margin below the last field.
+    const MARGIN: f32 = 12.;
+    for (fields, last) in [
+        (fields as super::Fields, "data"),
+        (two_texts, "right"),
+        (mixed, "right"),
+    ] {
+        let mut desk = Desk::new(fields, cx);
+        desk.act(|window, _| {
+            let field = window.find(format!("{last}-field")).bounds();
+            let editor = window.find(format!("{last}-editor")).bounds();
+            let result = window.find("result").bounds();
+            assert_eq!(field.bottom(), result.top() - px(MARGIN));
+            assert_eq!(field.bottom(), editor.bottom());
+        });
+    }
+    let mut desk = Desk::new(mixed, cx);
+    desk.act(|window, _| {
+        let of = |id| window.find(id).bounds();
+        assert!(of("left-field").bottom() < of("name-field").top());
+        assert!(of("name-field").bottom() < of("right-field").top());
+        assert_eq!(of("left-field").size, of("right-field").size);
+    });
+}
+
+#[gpui_kit::test]
+fn the_first_title_is_level_with_the_title_of_a_result(cx: &mut TestAppContext) {
+    // A result has a title bar of 40 points, and the title of a field has 24 points.
+    let expected = px((40. - 24.) / 2.);
+    let mut desk = Desk::new(two_texts, cx);
+    let top = desk.act(|window, _| window.find("left-field").bounds().top());
+    assert_eq!(top, expected);
 }

@@ -102,7 +102,9 @@ impl Form {
             .min_h_full()
             .gap_4()
             .px_4()
-            .py_3()
+            // The title of the first large field is level with the title of a result.
+            .pt_2()
+            .pb_3()
             .children(small)
             .children(has_row.then(|| h_flex().flex_1().items_stretch().gap_4().children(large)));
         Self::submits(column, cx).into_any_element()
