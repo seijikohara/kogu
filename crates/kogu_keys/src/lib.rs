@@ -2,6 +2,8 @@
 
 mod background;
 mod bytes;
+mod clock;
+mod open_pgp;
 mod pem;
 mod random;
 mod rsa_tool;
@@ -11,7 +13,11 @@ use kogu_tool::Tool;
 
 /// Returns the tools of the crate in the order of the sidebar.
 pub fn tools() -> Vec<Box<dyn Tool>> {
-    vec![Box::new(rsa_tool::Rsa), Box::new(ssh_key::SshKey)]
+    vec![
+        Box::new(rsa_tool::Rsa),
+        Box::new(ssh_key::SshKey),
+        Box::new(open_pgp::OpenPgp),
+    ]
 }
 
 #[cfg(test)]

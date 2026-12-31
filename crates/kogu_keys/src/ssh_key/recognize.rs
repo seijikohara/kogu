@@ -37,7 +37,7 @@ pub fn recognize(clip: Clip<'_>) -> Option<Recognition> {
 /// Returns the description of a text that starts with a key.
 pub fn describe(text: &str) -> Option<(Confidence, String)> {
     let is_key = |start: &&str| text.starts_with(*start);
-    if !text.starts_with(PRIVATE_START) && !PUBLIC_STARTS.iter().any(|start| is_key(start)) {
+    if !text.starts_with(PRIVATE_START) && !PUBLIC_STARTS.iter().any(is_key) {
         return None;
     }
     let found = entry::find(start(text), "", &Control::default());
