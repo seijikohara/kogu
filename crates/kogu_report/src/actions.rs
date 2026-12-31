@@ -64,6 +64,22 @@ pub fn copy_text(text: &str, name: &str, is_secret: bool, window: &mut Window, c
     }
 }
 
+/// Creates a text in the background, and gives it to a function.
+pub fn create_text(
+    content: impl FnOnce() -> String + Send + 'static,
+    window: &mut Window,
+    cx: &mut App,
+    then: impl FnOnce(String, &mut Window, &mut App) + 'static,
+) {
+    let text = cx.background_spawn(async move { content() });
+    let task = window.spawn(cx, async move |cx| {
+        let text = text.await;
+        cx.update(|window, cx| then(text, window, cx))
+    });
+    // The task fails only if the user closed the window.
+    task.detach();
+}
+
 /// Copies an item, and confirms the copy with the name.
 pub fn copy_item(item: ClipboardItem, name: &str, window: &mut Window, cx: &mut App) {
     cx.write_to_clipboard(item);
@@ -169,6 +185,30 @@ pub fn save_button(name: &str) -> Button {
 /// Returns the button that uses a part in another tool.
 pub fn use_button(name: &str) -> Button {
     text_button("use", "Use in…", format!("Use {name} in another tool…"))
+}
+
+/// Returns the buttons for a file or a folder.
+pub fn path_buttons(path: &Path) -> [Button; 2] {
+    let name = format::file_name(path);
+    let (file, text) = (path.to_path_buf(), path.to_path_buf());
+    [
+        icon_button(
+            "reveal",
+            IconName::FolderOpen,
+            format!("Show {name} in Finder"),
+        )
+        .on_click(move |_, _, cx| {
+            // A double click on the row must not follow a click on the button.
+            cx.stop_propagation();
+            kogu_macos::reveal_in_finder(std::slice::from_ref(&file));
+        }),
+        icon_button("copy-path", IconName::Copy, format!("Copy path of {name}")).on_click(
+            move |_, window, cx| {
+                cx.stop_propagation();
+                copy_text(&text.to_string_lossy(), "the path", false, window, cx);
+            },
+        ),
+    ]
 }
 
 pub fn text_button(

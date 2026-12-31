@@ -6,6 +6,7 @@ mod parts;
 mod picture;
 mod table;
 mod text;
+mod tree;
 
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 

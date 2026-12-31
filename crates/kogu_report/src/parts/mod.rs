@@ -9,8 +9,10 @@ mod meter;
 mod note;
 mod pending;
 mod picture;
+mod rows;
 mod table;
 mod text;
+mod tree;
 
 use std::sync::Arc;
 
@@ -107,7 +109,7 @@ pub fn create(
         Part::Picture(_) => section::<picture::PictureSection>,
         Part::Marks(_) => section::<pending::Pending<Marks>>,
         Part::Diff(_) => section::<pending::Pending<Diff>>,
-        Part::Tree(_) => section::<pending::Pending<Tree>>,
+        Part::Tree(_) => section::<tree::TreeSection>,
         Part::Bytes(_) => section::<pending::Pending<Bytes>>,
         Part::Markdown(_) => section::<pending::Pending<String>>,
         Part::Files(_) => section::<pending::Pending<Files>>,

@@ -30,11 +30,12 @@ use kogu_ui::{
 
 use self::{
     format::Format,
-    grid::{Delegate, HEADER_HEIGHT, ROW_HEIGHT, scale},
+    grid::{Delegate, HEADER_HEIGHT},
     rows::{Order, arrange},
 };
 use crate::{
-    actions::{copy_button, copy_text, save, save_button, use_button},
+    actions::{copy_button, copy_text, create_text, save, save_button, use_button},
+    parts::rows::{ROW_HEIGHT, scale},
     section::{Content as _, Header, Host, PartOf, Section},
 };
 
@@ -263,14 +264,8 @@ impl TableSection {
         then: impl FnOnce(String, &mut Window, &mut App) + 'static,
     ) {
         let table = self.grid.read(cx).delegate().table.clone();
-        let text =
-            cx.background_spawn(async move { format::write(&table, &rows, format, has_header) });
-        let task = window.spawn(cx, async move |cx| {
-            let text = text.await;
-            cx.update(|window, cx| then(text, window, cx))
-        });
-        // The task fails only if the user closed the window.
-        task.detach();
+        let content = move || format::write(&table, &rows, format, has_header);
+        create_text(content, window, cx, then);
     }
 
     /// Copies the visible rows with the titles of the columns.

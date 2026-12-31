@@ -1,6 +1,6 @@
 //! The cells of a table. The grid draws only the visible ones.
 
-use std::{borrow::Cow, sync::Arc};
+use std::sync::Arc;
 
 use gpui_kit::{
     App, Context, FontFeatures, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _,
@@ -26,12 +26,15 @@ use super::{
     TableSection,
     rows::{Order, arrange},
 };
-use crate::{parts::text_width, section::PartOf};
+use crate::{
+    parts::{
+        rows::{NORMAL_TEXT_SIZE, ROW_HEIGHT, scale, visible_text},
+        text_width,
+    },
+    section::PartOf,
+};
 
-pub const ROW_HEIGHT: Pixels = px(28.);
 pub const HEADER_HEIGHT: Pixels = px(32.);
-/// The text size of the heights and the widths in the module.
-const NORMAL_TEXT_SIZE: Pixels = px(16.);
 /// The space on both sides of a value. The first column aligns with the title of the part.
 const CELL_PADDING: Pixels = px(8.);
 const EDGE_PADDING: Pixels = px(16.);
@@ -44,9 +47,6 @@ const WIDTHS: (Pixels, Pixels) = (px(64.), px(320.));
 const LEAST_WIDTH: Pixels = px(40.);
 /// The number of rows that decide the width of a column.
 const MEASURED_ROWS: usize = 100;
-/// The part of a long value that a cell shows. The text system shapes the complete text
-/// otherwise.
-const VISIBLE_CHARACTERS: usize = 200;
 
 pub struct Delegate {
     pub table: PartOf<Table>,
@@ -57,23 +57,6 @@ pub struct Delegate {
     /// The widths for the normal text size.
     widths: Vec<Pixels>,
     has_user_widths: bool,
-}
-
-/// Returns the size of the text as a part of the normal size.
-pub fn scale(cx: &App) -> f32 {
-    cx.theme().font_size / NORMAL_TEXT_SIZE
-}
-
-/// Returns the visible part of a value in one line.
-fn visible_text(text: &str) -> Cow<'_, str> {
-    let is_control = |character: char| character.is_control();
-    let end = text.char_indices().nth(VISIBLE_CHARACTERS);
-    let start = &text[..end.map_or(text.len(), |(end, _)| end)];
-    if start.contains(is_control) {
-        Cow::Owned(start.replace(is_control, " "))
-    } else {
-        Cow::Borrowed(start)
-    }
 }
 
 impl Delegate {
