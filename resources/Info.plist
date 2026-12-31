@@ -42,8 +42,6 @@
 	<string>public.app-category.developer-tools</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
-	<key>LSMultipleInstancesProhibited</key>
-	<true/>
 	<key>NSDesktopFolderUsageDescription</key>
 	<string>Kogu reads the files that you select in the Desktop folder.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
