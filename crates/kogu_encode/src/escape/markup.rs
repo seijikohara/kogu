@@ -1,6 +1,6 @@
 //! Character references of HTML and XML.
 
-use std::{collections::HashMap, ops::Range, sync::LazyLock};
+use std::{collections::HashMap, convert::Infallible, sync::LazyLock};
 
 use encoding_rs::WINDOWS_1252;
 use entities::ENTITIES;
@@ -75,15 +75,28 @@ fn is_xml(character: char) -> bool {
     }
 }
 
-/// Replaces the character references of HTML. An unknown name stays, as in a browser.
-///
-/// # Errors
-///
-/// Returns a problem for a number without a character.
-pub fn unescape_html(text: &str) -> Result<String, Problem> {
-    replace(text, |text, start| {
+/// A text without the character references of HTML.
+#[derive(Debug)]
+pub struct Unescaped {
+    /// The text.
+    pub text: String,
+    /// The number of references that became U+FFFD.
+    pub replaced: usize,
+}
+
+/// Replaces the character references of HTML. An unknown name stays, as in a browser. A
+/// number without a character becomes U+FFFD, as the HTML Standard requires.
+pub fn unescape_html(text: &str) -> Unescaped {
+    let mut replaced = 0;
+    let Ok(text) = replace::<Infallible>(text, |text, start| {
         if text[start + 1..].starts_with('#') {
-            return number(text, start, false);
+            return Ok(number(text, start, false).map(|(value, end)| {
+                let character = html_character(value).unwrap_or_else(|| {
+                    replaced += 1;
+                    char::REPLACEMENT_CHARACTER
+                });
+                (character.to_string(), end)
+            }));
         }
         let rest = &text.as_bytes()[start + 1..];
         let name = rest.iter().take(NAME_LIMIT);
@@ -97,7 +110,19 @@ pub fn unescape_html(text: &str) -> Result<String, Problem> {
             Some(((*characters).to_owned(), end))
         });
         Ok(found)
-    })
+    });
+    Unescaped { text, replaced }
+}
+
+/// Returns the character of a number in HTML.
+fn html_character(value: u32) -> Option<char> {
+    if let Ok(byte @ 0x80..=0x9F) = u8::try_from(value) {
+        // HTML reads the numbers as Windows-1252 because of old pages.
+        let bytes = [byte];
+        let (text, _) = WINDOWS_1252.decode_without_bom_handling(&bytes);
+        return text.chars().next();
+    }
+    char::from_u32(value).filter(|character| *character != '\0')
 }
 
 /// Replaces the character references of XML.
@@ -127,9 +152,17 @@ pub fn unescape_xml(text: &str) -> Result<String, Problem> {
             "quot" => "\"",
             "apos" => "'",
             name if name.starts_with('#') => {
-                let message = format!("The reference &{name}; contains no number.");
-                let found = number(text, start, true)?;
-                return found.map(Some).ok_or_else(|| problem(message, end + 1));
+                let Some((value, end)) = number(text, start, true) else {
+                    let message = format!("The reference &{name}; contains no number.");
+                    return Err(problem(message, end + 1));
+                };
+                let character = char::from_u32(value).filter(|character| is_xml(*character));
+                let Some(character) = character else {
+                    let message =
+                        format!("The reference {} is not a character.", &text[start..end]);
+                    return Err(problem(message, end).hint("Correct the number of the character."));
+                };
+                return Ok(Some((character.to_string(), end)));
             }
             name => {
                 return Err(problem(format!("XML has no name &{name};."), end + 1)
@@ -142,10 +175,10 @@ pub fn unescape_xml(text: &str) -> Result<String, Problem> {
 
 /// Replaces the references that `read` finds. It receives the position of each `&`, and
 /// returns the characters and the position after the reference.
-fn replace(
+fn replace<E>(
     text: &str,
-    read: impl Fn(&str, usize) -> Result<Option<(String, usize)>, Problem>,
-) -> Result<String, Problem> {
+    mut read: impl FnMut(&str, usize) -> Result<Option<(String, usize)>, E>,
+) -> Result<String, E> {
     let mut replaced = String::with_capacity(text.len());
     let mut index = 0;
     while let Some(offset) = text[index..].find('&') {
@@ -163,8 +196,9 @@ fn replace(
     Ok(replaced)
 }
 
-/// Reads a reference with a number, such as `&#65;` or `&#x41;`.
-fn number(text: &str, start: usize, is_xml: bool) -> Result<Option<(String, usize)>, Problem> {
+/// Reads a reference with a number, such as `&#65;` or `&#x41;`. Returns the number and the
+/// position after the reference. A number that is too large becomes the highest one.
+fn number(text: &str, start: usize, is_xml: bool) -> Option<(u32, usize)> {
     let rest = &text[start + 2..];
     let is_hex = rest.starts_with('x') || (rest.starts_with('X') && !is_xml);
     let radix = if is_hex { 16 } else { 10 };
@@ -174,34 +208,12 @@ fn number(text: &str, start: usize, is_xml: bool) -> Result<Option<(String, usiz
         .take_while(|c| c.is_digit(radix))
         .count();
     if length == 0 {
-        return Ok(None);
+        return None;
     }
     let last = first + length;
     let end = last + usize::from(text[last..].starts_with(';'));
     let value = u32::from_str_radix(&text[first..last], radix).unwrap_or(u32::MAX);
-    if !is_xml && let Ok(byte @ 0x80..=0x9F) = u8::try_from(value) {
-        // HTML reads the numbers as Windows-1252 because of old pages.
-        let bytes = [byte];
-        let (character, _) = WINDOWS_1252.decode_without_bom_handling(&bytes);
-        return Ok(Some((character.into_owned(), end)));
-    }
-    char::from_u32(value)
-        .filter(|character| {
-            if is_xml {
-                self::is_xml(*character)
-            } else {
-                *character != '\0'
-            }
-        })
-        .map(|character| Some((character.to_string(), end)))
-        .ok_or_else(|| no_character(&text[start..end], start..end))
-}
-
-fn no_character(reference: &str, range: Range<usize>) -> Problem {
-    Problem::new(format!("The reference {reference} is not a character."))
-        .hint("Correct the number of the character.")
-        .in_field("source")
-        .at(range)
+    Some((value, end))
 }
 
 #[cfg(test)]
@@ -220,25 +232,33 @@ mod tests {
         // The values are the output of `html.unescape`.
         let source =
             "&lt;&amp;&notit;&notin;&copy&#x80;&#128512;&NotEqualTilde;&foo;&ampx &AMP; &hellip;";
-        assert_eq!(unescape_html(source).unwrap(), "<&¬it;∉©€😀≂̸&foo;&x & …");
+        assert_eq!(unescape_html(source).text, "<&¬it;∉©€😀≂̸&foo;&x & …");
         assert_eq!(
-            unescape_html("a & b && &; &# &#x; &").unwrap(),
+            unescape_html("a & b && &; &# &#x; &").text,
             "a & b && &; &# &#x; &"
         );
-        assert_eq!(unescape_html("&#65&#x42;&値").unwrap(), "AB&値");
+        assert_eq!(unescape_html("&#65&#x42;&値").text, "AB&値");
         let long = "&CounterClockwiseContourIntegral;";
-        assert_eq!(unescape_html(long).unwrap(), "∳");
+        assert_eq!(unescape_html(long).text, "∳");
         // The HTML Standard defines 2231 names.
         assert_eq!(NAMES.len(), 2231);
     }
 
     #[test]
-    fn a_number_without_a_character_has_a_position() {
-        let place = |text: &str| unescape_html(text).unwrap_err().place;
-        assert_eq!(place("a&#xD800;"), Some(1..9));
-        assert_eq!(place("&#1114112;"), Some(0..10));
-        assert_eq!(place("&#99999999999999999999;"), Some(0..23));
-        assert_eq!(place("&#0;"), Some(0..4));
+    fn a_number_without_a_character_becomes_the_replacement_character() {
+        // The values are the output of `html.unescape` in Python 3.15. The HTML Standard
+        // defines the same rule for the three groups of numbers.
+        let source = "a&#0;b&#xD800;c&#xDFFF;d&#1114112;e&#x110000;f&#99999999999999999999;&#65;";
+        let found = unescape_html(source);
+        assert_eq!(
+            found.text,
+            "a\u{fffd}b\u{fffd}c\u{fffd}d\u{fffd}e\u{fffd}f\u{fffd}A"
+        );
+        assert_eq!(found.replaced, 6);
+        // The numbers have a character, although Unicode assigns none to U+10FFFF.
+        let found = unescape_html("&#xFFFD;&#x10FFFF;&#xD7FF;");
+        assert_eq!(found.text, "\u{fffd}\u{10ffff}\u{d7ff}");
+        assert_eq!(found.replaced, 0);
     }
 
     #[test]

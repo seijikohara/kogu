@@ -467,13 +467,23 @@ fn recognize(text: &str) -> Option<(&'static str, String)> {
     if !start.contains('%') {
         return None;
     }
-    let decoded = percent::decode(start, false);
-    // The end of a long text can be inside a character.
-    let is_text = std::str::from_utf8(&decoded.bytes).map_or_else(
-        |error| start.len() < text.len() && error.error_len().is_none(),
-        |_| true,
-    );
-    let is_encoded = decoded.escapes >= RECOGNIZED_ESCAPES && is_text;
+    // The end of a long text can be inside an escape.
+    let end = match start.rfind('%') {
+        Some(last) if start.len() < text.len() && last + 3 > start.len() => last,
+        _ => start.len(),
+    };
+    let decoded = percent::decode(&start[..end], false);
+    let valid = match std::str::from_utf8(&decoded.bytes) {
+        Ok(valid) => valid,
+        // The end can also be inside a character.
+        Err(error) if start.len() < text.len() && error.error_len().is_none() => {
+            std::str::from_utf8(&decoded.bytes[..error.valid_up_to()]).ok()?
+        }
+        Err(_) => return None,
+    };
+    // A format of `printf`, such as `%02d`, becomes a control character.
+    let is_control = |c: char| c.is_control() && !matches!(c, '\n' | '\r' | '\t');
+    let is_encoded = decoded.escapes >= RECOGNIZED_ESCAPES && !valid.contains(is_control);
     is_encoded.then(|| (DECODE, "Text with URL escapes".to_owned()))
 }
 
@@ -767,10 +777,23 @@ mod tests {
             "a://",
             "50% %",
             "http",
+            // The texts are formats of `printf`.
+            "%02d:%02d:%02d",
+            "user_%04d_%04d.png",
+            "%08x%08x",
+            "%E3%81%82%7F",
         ] {
             assert_eq!(recognized(text), None, "{text}");
         }
+        // A form of a browser writes both characters for the end of a line.
+        assert!(recognized("a%0D%0Ab%09c").is_some());
         let long = "a".repeat(1_000_000);
         assert_eq!(recognized(&long), None);
+        // Each start moves the end of the examined part inside an escape or a character.
+        let long = "%E3%81%82".repeat(10_000);
+        for start in ["", "a", "ab", "abc", "abcdef"] {
+            assert!(recognized(&format!("{start}{long}")).is_some(), "{start}");
+        }
+        assert_eq!(recognized(&format!("%01{long}")), None);
     }
 }

@@ -6,11 +6,12 @@ mod quoted;
 
 use kogu_tool::{
     Choice, Clip, Confidence, Control, Field, Group, Info, Input, Language, Problem, Recognition,
-    Report, Tone, Tool,
+    Report, Tone, Tool, format,
 };
 
 use crate::outcome;
 use code::Dialect;
+use markup::Unescaped;
 
 static INFO: Info = Info {
     id: "escape",
@@ -100,8 +101,20 @@ impl Tool for Escape {
         let source = input.text("source");
         let format = input.choice("format");
         if input.mode() == UNESCAPE {
-            let text = unescape(source, format)?;
             let mut report = Report::new();
+            let text = if format == "html" {
+                let Unescaped { text, replaced } = markup::unescape_html(source);
+                if replaced > 0 {
+                    let references = format::count(replaced, "reference");
+                    let text = format!(
+                        "The text contains {references} to numbers without a character. The result contains the character U+FFFD in their place."
+                    );
+                    report = report.note(Tone::Caution, text);
+                }
+                text
+            } else {
+                unescape(source, format)?
+            };
             outcome::push_text(&mut report, "Text", text, Language::Plain, "unescaped");
             return Ok(report);
         }
@@ -174,12 +187,12 @@ fn escape(text: &str, format: &str, has_quotes: bool, is_ascii: bool) -> Result<
     })
 }
 
+/// Removes the escapes of all formats except HTML.
 fn unescape(text: &str, format: &str) -> Result<String, Problem> {
     match format {
         "javascript" => code::unescape(text, Dialect::JavaScript),
         "java" => code::unescape(text, Dialect::Java),
         "c" => code::unescape(text, Dialect::C),
-        "html" => markup::unescape_html(text),
         "xml" => markup::unescape_xml(text),
         "csv" => quoted::unescape_cell(text),
         "shell" => quoted::unescape_shell(text),
@@ -213,7 +226,7 @@ fn recognize(text: &str) -> Option<(&'static str, &'static str)> {
 
 #[cfg(test)]
 mod tests {
-    use kogu_tool::testing;
+    use kogu_tool::{Part, testing};
 
     use super::*;
 
@@ -252,6 +265,28 @@ mod tests {
             let report = escape(format, input);
             assert_eq!(report.first_text(), source, "{format}");
         }
+    }
+
+    #[test]
+    fn a_note_counts_the_numbers_without_a_character() {
+        let input = Input::new("unescape").with("source", "&lt;&#0;&#xD800;");
+        let report = escape("html", input);
+        assert_eq!(report.first_text(), "<\u{fffd}\u{fffd}");
+        let Some(Part::Note(note)) = report.parts.first() else {
+            panic!("{report:?}");
+        };
+        assert_eq!(note.tone, Tone::Caution);
+        assert_eq!(
+            note.text,
+            "The text contains 2 references to numbers without a character. The result contains the character U+FFFD in their place."
+        );
+        let input = Input::new("unescape").with("source", "&lt;");
+        assert_eq!(escape("html", input).parts.len(), 1);
+        // XML permits no such number.
+        let input = Input::new("unescape")
+            .with("source", "&#0;")
+            .with_choice("format", "xml");
+        assert!(testing::run(&Escape, input).is_err());
     }
 
     #[test]

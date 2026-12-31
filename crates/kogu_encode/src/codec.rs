@@ -145,13 +145,20 @@ pub fn detect(text: &str, candidates: &[Alphabet]) -> Alphabet {
         Alphabet::Base58,
         Alphabet::Ascii85,
     ];
-    /// The start of a long text is sufficient. The number is a multiple of the group of
-    /// each encoding.
+    /// The number of characters without white space that are sufficient. The number is a
+    /// multiple of the group of each encoding.
     const SAMPLE: usize = 7_680;
+    /// The separators of hexadecimal digits have no fixed distance. The start of a byte with
+    /// `0x` has at most three characters.
+    const INCOMPLETE_BYTE: usize = 3;
     if candidates.contains(&Alphabet::Ascii85) && text.trim_start().starts_with("<~") {
         return Alphabet::Ascii85;
     }
-    let sample = &text[..text.floor_char_boundary(SAMPLE)];
+    // The ends of the lines would move the end of the sample into a group.
+    let mut characters = text.chars().filter(|c| !c.is_ascii_whitespace());
+    let sample: String = characters.by_ref().take(SAMPLE).collect();
+    let sample = sample.as_str();
+    let is_part = characters.next().is_some();
     let mut first = None;
     for alphabet in ORDER {
         if !candidates.contains(&alphabet) {
@@ -162,7 +169,16 @@ pub fn detect(text: &str, candidates: &[Alphabet]) -> Alphabet {
         if alphabet == Alphabet::Base32 && sample.bytes().any(|c| c.is_ascii_lowercase()) {
             continue;
         }
-        let Ok(bytes) = decode(sample, alphabet, &Control::default()) else {
+        let cuts = if is_part && alphabet == Alphabet::Hex {
+            INCOMPLETE_BYTE
+        } else {
+            0
+        };
+        let bytes = (0..=cuts).find_map(|cut| {
+            let part = &sample[..sample.floor_char_boundary(sample.len() - cut)];
+            decode(part, alphabet, &Control::default()).ok()
+        });
+        let Some(bytes) = bytes else {
             continue;
         };
         // The alphabet for URLs differs only in two characters.
@@ -174,7 +190,7 @@ pub fn detect(text: &str, candidates: &[Alphabet]) -> Alphabet {
             }
             _ => alphabet,
         };
-        if is_known(&bytes, sample.len() < text.len()) {
+        if is_known(&bytes, is_part) {
             return alphabet;
         }
         // Most texts with punctuation marks follow the rules of Ascii85. An unknown result
@@ -679,6 +695,47 @@ mod tests {
         assert_eq!(detect("Zm9v!Zg==", &Alphabet::ALL), Alphabet::Base64);
         assert_eq!(detect("Zm9!Zm9v", &Alphabet::ALL), Alphabet::Base64);
         assert_eq!(detect("", &Alphabet::ALL), Alphabet::Base64);
+    }
+
+    #[test]
+    fn the_tool_detects_long_hexadecimal_text_with_separators() {
+        /// Writes digits in groups with a text after each group and after each line.
+        fn grouped(digits: &str, group: usize, line: usize, texts: [&str; 2]) -> String {
+            let mut text = String::new();
+            for (index, digit) in digits.chars().enumerate() {
+                if index > 0 && index % line == 0 {
+                    text.push_str(texts[1]);
+                } else if index > 0 && index % group == 0 {
+                    text.push_str(texts[0]);
+                }
+                text.push(digit);
+            }
+            text
+        }
+        let bytes: Vec<u8> = (0..6008_usize).map(|i| (i * 7 + i / 251) as u8).collect();
+        let digits = encoded(&bytes, Alphabet::Hex);
+        // `xxd -p` writes 60 digits in a line, `xxd` separates four digits, and
+        // `openssl x509 -text` writes colons.
+        for (group, line, texts) in [
+            (60, 60, ["", "\n"]),
+            (60, 60, ["", "\r\n"]),
+            (2, 32, [" ", "\n"]),
+            (4, 32, [" ", "\n"]),
+            (2, 30, [":", ":\n    "]),
+            (8, 32, ["-", ", "]),
+            (2, 32, [", 0x", ",\n0x"]),
+        ] {
+            // Each start moves the end of the examined part.
+            for start in 0..12 {
+                let text = grouped(&digits[start * 2..], group, line, texts);
+                let text = format!("{}{text}", " ".repeat(start));
+                assert_eq!(detect(&text, &Alphabet::ALL), Alphabet::Hex, "{texts:?}");
+                assert_eq!(decoded(&text, Alphabet::Hex), bytes[start..]);
+            }
+        }
+        // `base64` writes 76 characters in a line.
+        let text = grouped(&encoded(&bytes, Alphabet::Base64), 76, 76, ["", "\n"]);
+        assert_eq!(detect(&text, &Alphabet::ALL), Alphabet::Base64);
     }
 
     #[test]
