@@ -310,6 +310,7 @@ fn a_wrong_expression_has_a_position() {
     assert!(problem("0 0 0 1 * MON 2027").0.contains("question mark"));
     assert!(problem("cron(0 0 * * * *)").0.contains("question mark"));
     assert!(problem("rate(0 minutes)").0.contains('0'));
+    assert!(problem(&"1,".repeat(6000)).0.contains("10,000"));
     assert!(problem("@fortnightly").0.contains("@fortnightly"));
 }
 

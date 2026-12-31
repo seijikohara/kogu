@@ -143,6 +143,8 @@ fn a_width_changes_the_value() {
     let report = sized("5", "8", false);
     assert_eq!(report.fact("Two's complement"), Some("fb"));
     assert_eq!(report.fact("Swapped bytes"), None);
+    let small = sized("0x0001f9f0", "32", false);
+    assert_eq!(small.fact("As a 32-bit float"), Some("1.81496e-40"));
     let report = sized("0x40490fdb", "32", false);
     assert_eq!(report.fact("As a 32-bit float"), Some("3.1415927"));
     let Some(Part::Table(bits)) = report.parts.last() else {

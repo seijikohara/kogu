@@ -98,7 +98,7 @@ fn describe_bits(report: Report, value: &BigInt, width: u64) -> Report {
     match <[u8; 4]>::try_from(bytes.as_slice()) {
         Ok(bytes) => facts.push(Fact::new(
             "As a 32-bit float",
-            f32::from_le_bytes(bytes).to_string(),
+            format!("{:?}", f32::from_le_bytes(bytes)),
         )),
         Err(_) => {
             if let Ok(bytes) = <[u8; 8]>::try_from(bytes.as_slice()) {

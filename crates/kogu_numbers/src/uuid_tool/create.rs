@@ -1,7 +1,7 @@
 //! Creates identifiers.
 
 use kogu_tool::{Choice, Control, Problem};
-use uuid::{Context, ContextV7, Timestamp, Uuid};
+use uuid::{ContextV1, ContextV7, Timestamp, Uuid};
 
 use super::ulid;
 
@@ -57,7 +57,7 @@ pub(super) fn values(
     let second = u64::try_from(now.as_second()).unwrap_or_default();
     let nanosecond = u32::try_from(now.subsec_nanosecond()).unwrap_or_default();
     let millisecond = u128::try_from(now.as_millisecond()).unwrap_or_default();
-    let context = Context::new_random();
+    let context = ContextV1::new_random();
     let ordered_context = ContextV7::new();
     // The real address of the Mac would identify the Mac in each value.
     let mut node: [u8; 6] = random()?;

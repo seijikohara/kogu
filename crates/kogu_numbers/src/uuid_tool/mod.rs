@@ -164,6 +164,10 @@ impl Tool for UuidTool {
         Some(Recognition::new(confidence, description, input))
     }
 
+    fn receive(&self, text: &str) -> Option<Input> {
+        Some(Input::new(READ).with("source", text))
+    }
+
     fn example(&self, mode: &'static str) -> Option<Input> {
         let input = Input::new(mode);
         Some(if mode == READ {

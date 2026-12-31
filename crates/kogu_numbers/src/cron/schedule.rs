@@ -1,7 +1,7 @@
 //! Reads cron expressions.
 
 use jiff::Span;
-use kogu_tool::Problem;
+use kogu_tool::{Problem, format};
 
 use super::{
     dialect::{self, Dialect},
@@ -21,6 +21,8 @@ const MACROS: &[(&str, &str)] = &[
 ];
 const REBOOT: &str = "@reboot";
 const EVERY: &str = "@every ";
+/// The longest expression. A line of a crontab can also contain a long command.
+const LENGTH_LIMIT: usize = 10_000;
 /// The longest interval, in seconds. The limit keeps 10 runs inside the calendar.
 const INTERVAL_LIMIT: i64 = 100 * 366 * 24 * 3600;
 
@@ -127,6 +129,14 @@ impl Expression {
 /// Returns a problem with the position of the wrong part.
 pub(super) fn read(text: &str, selected: Option<Dialect>) -> Result<Expression, Problem> {
     let mut whole = Word::trimmed(text);
+    if whole.text.len() > LENGTH_LIMIT {
+        return Err(whole
+            .problem(format!(
+                "The expression has more than {} characters.",
+                format::number(LENGTH_LIMIT as u64)
+            ))
+            .hint("Use a shorter expression."));
+    }
     for quote in ['"', '\'', '`'] {
         let inner = whole.text.strip_prefix(quote);
         if let Some(inner) = inner.and_then(|inner| inner.strip_suffix(quote)) {
