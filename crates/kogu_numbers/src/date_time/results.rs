@@ -8,7 +8,7 @@ use super::{
     era,
     moment::{self, Moment},
 };
-use crate::{clock::Clock, zone};
+use crate::{clock::Clock, word::Word, zone};
 
 /// The cities of an empty list.
 const CITIES: &str = "America/Los_Angeles\nAmerica/New_York\nEurope/London\nEurope/Berlin\n\
@@ -108,8 +108,7 @@ pub(super) fn add(mut start: Moment, amount: &str) -> Result<Moment, Problem> {
             .hint("Type a duration such as 2 weeks 3 days, 90 minutes, or P1M.")
             .at(place));
     };
-    let time = start.time.checked_add(span);
-    let time = time.map_err(|_| zone::out_of_range().at(place))?;
+    let (time, cautions) = zone::add(&start.time, span).map_err(|problem| problem.at(place))?;
     let months = Span::new()
         .try_years(span.get_years())
         .and_then(|months| months.try_months(span.get_months()));
@@ -121,6 +120,7 @@ pub(super) fn add(mut start: Moment, amount: &str) -> Result<Moment, Problem> {
             start.time.day()
         ));
     }
+    start.cautions.extend(cautions);
     Ok(Moment {
         time,
         reading: None,
@@ -235,8 +235,9 @@ pub(super) fn zones(
     let mut start = 0;
     for line in list.split_inclusive('\n') {
         control.check()?;
-        let name = line.trim();
-        let place = start + line.len() - line.trim_start().len();
+        let word = Word::trimmed(line);
+        let name = word.text;
+        let place = start + word.start;
         start += line.len();
         if name.is_empty() {
             continue;

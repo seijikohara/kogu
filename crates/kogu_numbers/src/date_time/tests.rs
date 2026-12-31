@@ -271,6 +271,83 @@ fn a_duration_changes_a_time() {
 }
 
 #[test]
+fn a_duration_can_end_at_a_change_of_the_clocks() {
+    let add = |source: &str, amount: &str| {
+        let input = Input::new(ADD).with("source", source);
+        let input = input.with("zone", "America/New_York");
+        run(&TOOL, input.with("amount", amount)).unwrap()
+    };
+    let skipped = add("2026-03-07 02:30", "1 day");
+    assert_eq!(
+        skipped.fact("Local time"),
+        Some("2026-03-08 03:30:00 -04:00")
+    );
+    let expected = "02:30:00 does not exist on 8 March 2026 in America/New_York, because the \
+                    clocks move forward. The calculation uses 03:30:00.";
+    assert_eq!(notes(&skipped), expected);
+    let later = add("2026-03-07 02:30", "1 day 3 hours");
+    assert_eq!(later.fact("Local time"), Some("2026-03-08 06:30:00 -04:00"));
+    assert_eq!(notes(&later), expected);
+    let twice = add("2026-10-31 01:30", "1 day");
+    assert_eq!(twice.fact("Unix seconds"), Some("1793511000"));
+    assert_eq!(
+        notes(&twice),
+        "01:30:00 occurs twice on 1 November 2026 in America/New_York, because the clocks move \
+         back. The result is the first one, with the offset -04:00."
+    );
+    let second = add("2026-11-01 00:30", "2 hours");
+    assert_eq!(second.fact("Unix seconds"), Some("1793514600"));
+    let note = "The result is the second one, with the offset -05:00.";
+    assert!(notes(&second).ends_with(note), "{}", notes(&second));
+    assert_eq!(notes(&add("2026-06-01 02:30", "1 day")), "");
+    // A text such as `in 3 days` also adds a duration.
+    let input = Input::new(CONVERT).with("source", "in 7468 hours");
+    let report = run(&TOOL, input.with("zone", "America/New_York")).unwrap();
+    assert_eq!(
+        report.fact("Local time"),
+        Some("2027-11-07 01:00:00 -04:00")
+    );
+    assert!(notes(&report).contains("occurs twice"));
+}
+
+/// The times are from section 5.8 of RFC 3339. Python calculates the Unix time of the
+/// second before.
+#[test]
+fn a_leap_second_has_a_note() {
+    for source in [
+        "1990-12-31T23:59:60Z",
+        "1990-12-31T15:59:60-08:00",
+        "1990-12-31 23:59:60 UTC",
+        "19901231T235960Z",
+        "Mon, 31 Dec 1990 23:59:60 GMT",
+        "1991年1月1日 8時59分60秒",
+        "19910101085960",
+    ] {
+        let report = convert(source).unwrap_or_else(|problem| panic!("{source}: {problem:?}"));
+        assert_eq!(report.fact("Unix seconds"), Some("662687999"), "{source}");
+        let expected = "The second 60 is a leap second. Unix time has no leap seconds, so the \
+                        result uses the second 59.";
+        assert!(notes(&report).contains(expected), "{source}");
+    }
+    let input = Input::new(DIFFERENCE).with("source", "1990-12-31T23:59:60Z");
+    let report = run(&TOOL, input.with("end", "1991-01-01T00:00:00Z")).unwrap();
+    assert!(notes(&report).contains("leap second"));
+    for source in ["1990-12-31T23:59:59Z", "1990-12-31T23:59:06Z", "1960-01-01"] {
+        assert!(
+            !notes(&convert(source).unwrap()).contains("leap"),
+            "{source}"
+        );
+    }
+    for source in [
+        "1990-12-31 24:59:60",
+        "1990-12-31 23:60:60",
+        "1990-12-31 23:59:61",
+    ] {
+        assert!(convert(source).is_err(), "{source}");
+    }
+}
+
+#[test]
 fn a_table_compares_time_zones() {
     let zones = |zones: &str| {
         let input = Input::new(ZONES).with("source", "2026-12-31 10:00");
@@ -300,6 +377,9 @@ fn a_table_compares_time_zones() {
         all[4][1..],
         ["2026-12-31 06:30:00", "Thursday", "+05:30", "-03:30"]
     );
+    // The mark is at the start of some files.
+    let marked = rows(&zones("\u{feff}UTC\nSydney").unwrap());
+    assert_eq!(marked.len(), 2);
     let some = rows(&zones("Sydney\r\n\r\nUTC\n").unwrap());
     assert_eq!(some.len(), 2);
     assert_eq!(some[0][4], "+02:00");

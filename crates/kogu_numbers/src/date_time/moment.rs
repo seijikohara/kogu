@@ -4,7 +4,7 @@ use jiff::{Span, Timestamp, ZonedDateTime, civil::Time, tz::TimeZone};
 use kogu_tool::Problem;
 
 use super::civil;
-use crate::{clock::Clock, zone};
+use crate::{clock::Clock, word::Word, zone};
 
 /// The most digits of a Unix time in seconds. The limit is in the year 5138.
 const SECOND_DIGITS: usize = 11;
@@ -16,6 +16,9 @@ const MICROSECOND_DIGITS: usize = 17;
 /// The years in which 8 or 14 digits are a date. The same digits as a Unix time are in
 /// 1970, or after the year 2500.
 const COMPACT_YEARS: std::ops::RangeInclusive<i16> = 1900..=2199;
+
+const LEAP_SECOND: &str = "The second 60 is a leap second. Unix time has no leap seconds, so \
+                           the result uses the second 59.";
 
 /// A time that a text contains.
 #[derive(Debug)]
@@ -43,8 +46,14 @@ impl Moment {
 ///
 /// Returns a problem if the text is no time.
 pub(super) fn read(text: &str, zone: &TimeZone, clock: &Clock) -> Result<Moment, Problem> {
-    let place = text.len() - text.trim_start().len()..text.trim_end().len();
-    let text: String = text.trim().chars().map(narrow).collect();
+    let word = Word::trimmed(text);
+    let place = word.range();
+    let mut text: String = word.text.chars().map(narrow).collect();
+    let without_leap_second = without_leap_second(&text);
+    let has_leap_second = without_leap_second.is_some();
+    if let Some(changed) = without_leap_second {
+        text = changed;
+    }
     let result = if let Some(result) = number(&text, zone) {
         result
     } else if let Some(result) = relative(&text, zone, clock) {
@@ -52,7 +61,46 @@ pub(super) fn read(text: &str, zone: &TimeZone, clock: &Clock) -> Result<Moment,
     } else {
         on_the_calendar(&text, zone)
     };
-    result.map_err(|problem| problem.at(place))
+    let mut moment = result.map_err(|problem| problem.at(place))?;
+    if has_leap_second {
+        moment.cautions.push(LEAP_SECOND.to_owned());
+    }
+    Ok(moment)
+}
+
+/// Changes the second 60 of a clock to the second 59. `None` means that the text has no
+/// such second.
+fn without_leap_second(text: &str) -> Option<String> {
+    let number = |text: &str, highest: u8| -> Option<usize> {
+        let start = text.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+        let is_valid = text[start..]
+            .parse::<u8>()
+            .is_ok_and(|number| number <= highest);
+        is_valid.then_some(start)
+    };
+    text.match_indices("60").find_map(|(index, second)| {
+        let (before, after) = (&text[..index], &text[index + second.len()..]);
+        if after.starts_with(|c: char| c.is_ascii_digit()) {
+            return None;
+        }
+        if let Some(minutes) = before.strip_suffix([':', '分']) {
+            let hours = &minutes[..number(minutes, 59)?];
+            let start = number(hours.strip_suffix([':', '時'])?, 23)?;
+            // An offset can also have seconds.
+            if hours[..start].ends_with(['+', '-']) {
+                return None;
+            }
+        } else {
+            // The form of ISO 8601 without colons.
+            let (rest, digits) = before.split_at_checked(before.len().checked_sub(4)?)?;
+            let (hours, minutes) = digits.split_at_checked(2)?;
+            let is_clock = number(hours, 23) == Some(0) && number(minutes, 59) == Some(0);
+            if !is_clock || !rest.ends_with(['T', 't']) {
+                return None;
+            }
+        }
+        Some(format!("{before}59{after}"))
+    })
 }
 
 /// Returns the ASCII form of a wide digit or of a wide separator.
@@ -148,15 +196,21 @@ fn compact(text: &str, zone: &TimeZone) -> Option<Result<Moment, Problem>> {
         return None;
     }
     let date = civil::date(year, part(4, 6)?, part(6, 8)?).ok()?;
+    let mut leap_second = None;
     let time = if text.len() == 8 {
         Time::midnight()
     } else {
-        Time::new(part(8, 10)?, part(10, 12)?, part(12, 14)?, 0).ok()?
+        let mut second = part(12, 14)?;
+        if second == 60 {
+            second = 59;
+            leap_second = Some(LEAP_SECOND.to_owned());
+        }
+        Time::new(part(8, 10)?, part(10, 12)?, second, 0).ok()?
     };
     let moment = zone::place(date.to_datetime(time), zone).map(|(time, caution)| Moment {
         time,
         reading: Some("The digits are a date, and not a Unix time.".to_owned()),
-        cautions: caution.into_iter().collect(),
+        cautions: caution.into_iter().chain(leap_second).collect(),
     });
     Some(moment)
 }
@@ -200,8 +254,10 @@ fn relative(text: &str, zone: &TimeZone, clock: &Clock) -> Option<Result<Moment,
     };
     let amount = span(amount)?;
     let amount = if is_past { -amount } else { amount };
-    let time = now.checked_add(amount);
-    Some(time.map(Moment::new).map_err(|_| zone::out_of_range()))
+    Some(zone::add(&now, amount).map(|(time, cautions)| Moment {
+        cautions,
+        ..Moment::new(time)
+    }))
 }
 
 /// Reads a duration, such as `2 weeks 3 days`, `an hour`, `-90 minutes`, or `P1M`.

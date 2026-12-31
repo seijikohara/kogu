@@ -1,7 +1,7 @@
 //! Time zones by their names.
 
 use jiff::{
-    ZonedDateTime,
+    Span, ZonedDateTime,
     civil::DateTime,
     tz::{AmbiguousOffset, Offset, TimeZone},
 };
@@ -178,23 +178,85 @@ pub(crate) fn place(
     let caution = match kind {
         AmbiguousOffset::Unambiguous { .. } => None,
         AmbiguousOffset::Gap { .. } => Some(format!(
-            "{} does not exist on {} in {}, because the clocks move forward. The result uses {}.",
-            time.time(),
-            clock::date(time.date()),
-            name(zone),
+            "{} The result uses {}.",
+            skipped(time, zone),
             placed.time()
         )),
         AmbiguousOffset::Fold { before, after } => Some(format!(
-            "{} occurs twice on {} in {}, because the clocks move back. The result uses the \
-             first one, with the offset {}. Add {} to the time for the second one.",
-            time.time(),
-            clock::date(time.date()),
-            name(zone),
+            "{} The result uses the first one, with the offset {}. Add {} to the time for the \
+             second one.",
+            repeated(time, zone),
             offset(before.seconds()),
             offset(after.seconds())
         )),
     };
     Ok((placed, caution))
+}
+
+/// Adds a duration to a time, and returns sentences about changes of the clocks. The
+/// duration can end at a time that the clocks skip or repeat.
+///
+/// # Errors
+///
+/// Returns a problem if the result is outside the years that the tool supports.
+pub(crate) fn add(
+    start: &ZonedDateTime,
+    span: Span,
+) -> Result<(ZonedDateTime, Vec<String>), Problem> {
+    let failed = |_| out_of_range();
+    let end = start.checked_add(span).map_err(failed)?;
+    let zone = end.time_zone();
+    let mut cautions = Vec::new();
+    // The library first adds the days on the calendar, and then the hours on the clock.
+    let days = Span::new()
+        .try_years(span.get_years())
+        .and_then(|days| days.try_months(span.get_months()))
+        .and_then(|days| days.try_weeks(span.get_weeks()))
+        .and_then(|days| days.try_days(span.get_days()))
+        .map_err(failed)?;
+    let on_calendar = start.datetime().checked_add(days).map_err(failed)?;
+    let placed = zone.to_ambiguous_zoned_datetime(on_calendar);
+    if !days.is_zero() && matches!(placed.offset(), AmbiguousOffset::Gap { .. }) {
+        cautions.push(format!(
+            "{} The calculation uses {}.",
+            skipped(on_calendar, zone),
+            placed.compatible().map_err(failed)?.time()
+        ));
+    }
+    let ambiguous = zone.to_ambiguous_zoned_datetime(end.datetime());
+    if let AmbiguousOffset::Fold { before, .. } = ambiguous.offset() {
+        let name = if end.offset() == before {
+            "first"
+        } else {
+            "second"
+        };
+        cautions.push(format!(
+            "{} The result is the {name} one, with the offset {}.",
+            repeated(end.datetime(), zone),
+            offset(end.offset().seconds())
+        ));
+    }
+    Ok((end, cautions))
+}
+
+/// Returns a sentence about a time that the clocks skip.
+fn skipped(time: DateTime, zone: &TimeZone) -> String {
+    format!(
+        "{} does not exist on {} in {}, because the clocks move forward.",
+        time.time(),
+        clock::date(time.date()),
+        name(zone)
+    )
+}
+
+/// Returns a sentence about a time that the clocks repeat.
+fn repeated(time: DateTime, zone: &TimeZone) -> String {
+    format!(
+        "{} occurs twice on {} in {}, because the clocks move back.",
+        time.time(),
+        clock::date(time.date()),
+        name(zone)
+    )
 }
 
 /// Returns the problem for a time outside the supported years.
