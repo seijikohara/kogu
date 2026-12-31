@@ -131,3 +131,31 @@ fn a_huge_text_with_marks_does_not_block_the_window(cx: &mut TestAppContext) {
     let report = report(&line.repeat(count), marks.collect());
     Desk::new(cx).scroll_quickly(report, "marks");
 }
+
+#[gpui_kit::test]
+fn a_huge_line_with_marks_shows_its_start(cx: &mut TestAppContext) {
+    let content = "0123456789".repeat(HUGE / 10);
+    let marks = (0..HUGE / 1_000).map(|number| {
+        let start = number * 1_000 + 995;
+        mark(start..start + 10, 0, &format!("Match {number}"))
+    });
+    let report = report(&content, marks.collect());
+    let mut desk = Desk::new(cx);
+    let start = std::time::Instant::now();
+    desk.show(report);
+    desk.act(|_, _| {});
+    let time = start.elapsed();
+    println!("The first drawings of a huge line with marks needed {time:?}");
+    assert!(time < std::time::Duration::from_secs(1), "{time:?}");
+    assert!(desk.has_text("Kogu shows the first 1.00 MB of 20.0 MB."));
+    assert!(desk.has_text("20.0 MB, 1 line"));
+    desk.click(MARKS, "copy");
+    assert!(desk.clipboard().0 == content);
+    desk.editor();
+    desk.press("cmd-a");
+    desk.press("cmd-c");
+    assert!(desk.clipboard().0 == content);
+    desk.press("cmd-f");
+    desk.write("90123");
+    assert!(desk.has_text("1 of 1,999,999, 1,900,000 not shown"));
+}

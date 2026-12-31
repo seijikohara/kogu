@@ -1,21 +1,107 @@
 //! An editor that shows a text and does not accept changes.
 
 use gpui_kit::{
-    App, AppContext as _, Entity, IntoElement, Pixels, SharedString, Styled as _, Window, canvas,
-    component::input::{Editor, EditorState, RopeExt as _},
+    App, AppContext as _, Entity, Focusable as _, InteractiveElement as _, IntoElement, Pixels,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    base::{TestSupportExt as _, TestTextExt as _},
+    canvas,
+    component::{
+        ActiveTheme as _,
+        input::{Editor, EditorState, RopeExt as _},
+    },
     px,
 };
 use kogu_tool::format;
-use kogu_ui::theme::BODY;
+use kogu_ui::{elements::caption, theme::BODY};
+
+use super::rows::scale;
 
 /// A longer text has no colors, and its search runs in the background. The unit is bytes.
 const LARGE_TEXT: usize = 1_000_000;
 /// A large text with a longer line continues in the next row. The unit is bytes.
 const LONG_LINE: usize = 100_000;
+/// The view cuts a text with a longer line, because the editor needs seconds for the first
+/// drawing of the line. The unit is bytes.
+const LONGEST_LINE: usize = 1_000_000;
+/// The length of the visible part of a cut text in bytes.
+const SHOWN_LENGTH: usize = 1_000_000;
+/// The height of the explanation above a cut text. A narrow view needs two rows.
+const NOTE_HEIGHT: Pixels = px(48.);
 /// The height of a line as a part of the text size. The editor uses the same value.
 const LINE_HEIGHT: f32 = 1.5;
 /// The padding of the editor and the horizontal scroll bar.
 const EXTRA_HEIGHT: Pixels = px(24.);
+
+/// The part of a text that the editor shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Shown {
+    /// The end of the visible part, or `None` for a complete text.
+    cut: Option<Cut>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Cut {
+    end: usize,
+    /// The number of lines in the complete text.
+    lines: usize,
+}
+
+impl Shown {
+    /// Decides which part of a text the editor shows. The function reads the complete text.
+    pub fn new(content: &str) -> Self {
+        let is_cut =
+            content.len() > LONGEST_LINE && content.lines().any(|line| line.len() > LONGEST_LINE);
+        let cut = is_cut.then(|| Cut {
+            end: content.floor_char_boundary(SHOWN_LENGTH),
+            lines: content.lines().count(),
+        });
+        Self { cut }
+    }
+
+    /// Returns the end of the visible part. The end of a complete text has no limit.
+    pub fn end(self) -> usize {
+        self.cut.map_or(usize::MAX, |cut| cut.end)
+    }
+
+    /// Returns whether the selection of the user contains the complete visible part of a cut
+    /// text. A copy then contains the complete text.
+    pub fn is_all_selected(self, editor: &Entity<EditorState>, window: &Window, cx: &App) -> bool {
+        self.cut.is_some_and(|cut| {
+            let has_focus = editor.focus_handle(cx).is_focused(window);
+            has_focus && editor.read(cx).selected_range() == (0..cut.end)
+        })
+    }
+
+    /// Returns the height of the explanation.
+    pub fn note_height(self, cx: &App) -> Pixels {
+        match self.cut {
+            Some(_) => NOTE_HEIGHT * scale(cx),
+            None => px(0.),
+        }
+    }
+
+    /// Explains that the view cuts the text.
+    pub fn render_note(self, content: &str, cx: &App) -> Option<impl IntoElement + use<>> {
+        self.cut.map(|_| {
+            let [shown, all] =
+                [SHOWN_LENGTH, content.len()].map(|length| format::bytes(length as u64));
+            let note = format!(
+                "Kogu shows the first {shown} of {all}. Copy and Save use the complete text."
+            );
+            caption(note.clone(), cx)
+                .id("cut")
+                .test_support()
+                .role(Role::Note)
+                .aria_label(note.clone())
+                .flex_none()
+                .px_4()
+                .py_1p5()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .test_text(note)
+        })
+    }
+}
 
 pub fn is_large(content: &str) -> bool {
     content.len() > LARGE_TEXT
@@ -32,6 +118,7 @@ pub fn can_wrap(content: &str) -> bool {
 /// Creates an editor. The language is an extension or `text`.
 pub fn create(
     content: &str,
+    shown: Shown,
     language: &'static str,
     is_wrapped: bool,
     window: &mut Window,
@@ -48,7 +135,7 @@ pub fn create(
             .indent_with_tab(false)
             .active_line_only_when_focused(true)
             .placeholder("The text is empty")
-            .default_value(content.to_owned())
+            .default_value(content[..shown.end().min(content.len())].to_owned())
     })
 }
 
@@ -90,10 +177,12 @@ pub fn lines(editor: &Entity<EditorState>, cx: &App) -> usize {
 }
 
 /// Returns the size and the number of lines, such as `13 bytes, 3 lines`.
-pub fn info(content: &str, editor: &Entity<EditorState>, cx: &App) -> SharedString {
-    let has_open_line = !content.is_empty() && !content.ends_with('\n');
-    let ends = editor.read(cx).text().lines_len().saturating_sub(1);
-    let lines = ends + usize::from(has_open_line);
+pub fn info(content: &str, shown: Shown, editor: &Entity<EditorState>, cx: &App) -> SharedString {
+    let lines = shown.cut.map(|cut| cut.lines).unwrap_or_else(|| {
+        let has_open_line = !content.is_empty() && !content.ends_with('\n');
+        let ends = editor.read(cx).text().lines_len().saturating_sub(1);
+        ends + usize::from(has_open_line)
+    });
     let size = format::bytes(content.len() as u64);
     format!("{size}, {}", format::count(lines, "line")).into()
 }

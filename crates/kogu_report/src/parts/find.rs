@@ -21,6 +21,7 @@ use kogu_ui::{
 };
 use regex::RegexBuilder;
 
+use super::viewer::Shown;
 use crate::section::PartOf;
 
 /// A part with a text. The search in the background shares it instead of a copy.
@@ -44,11 +45,15 @@ type OnClose = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub struct Find {
     source: Arc<dyn Source>,
+    shown: Shown,
     editor: Entity<EditorState>,
     on_close: OnClose,
     input: Entity<InputState>,
     /// `None` without a query and during a search.
     matches: Option<Arc<[Range<usize>]>>,
+    /// The number of matches in the visible part of a cut text. The other matches are only
+    /// in the number of all matches.
+    visible: usize,
     current: usize,
     /// A new search replaces the task, so an old result cannot arrive late.
     task: Option<Task<()>>,
@@ -71,6 +76,7 @@ fn find_all(text: &str, query: &str) -> Vec<Range<usize>> {
 impl Find {
     pub fn new(
         source: impl Source + 'static,
+        shown: Shown,
         editor: Entity<EditorState>,
         on_close: impl Fn(&mut Window, &mut App) + 'static,
         window: &mut Window,
@@ -84,10 +90,12 @@ impl Find {
         });
         Self {
             source: Arc::new(source),
+            shown,
             editor,
             on_close: Rc::new(on_close),
             input,
             matches: None,
+            visible: 0,
             current: 0,
             task: None,
             _subscription: subscription,
@@ -104,6 +112,7 @@ impl Find {
     fn search(&mut self, cx: &mut Context<Self>) {
         let query = self.input.read(cx).value();
         self.matches = None;
+        self.visible = 0;
         self.current = 0;
         self.task = (!query.is_empty()).then(|| {
             let source = self.source.clone();
@@ -112,6 +121,8 @@ impl Find {
                 let matches: Arc<[Range<usize>]> = search.await;
                 // The user can close the search before its end.
                 let _ = this.update(cx, |this, cx| {
+                    let end = this.shown.end();
+                    this.visible = matches.partition_point(|found| found.end <= end);
                     this.matches = Some(matches);
                     this.task = None;
                     this.select(0, cx);
@@ -127,7 +138,7 @@ impl Find {
         let range = self
             .matches
             .as_ref()
-            .and_then(|matches| matches.get(index).cloned());
+            .and_then(|matches| matches[..self.visible].get(index).cloned());
         if let Some(range) = range {
             self.editor
                 .update(cx, |editor, cx| editor.set_selected_range(range, cx));
@@ -136,7 +147,7 @@ impl Find {
     }
 
     fn step(&mut self, is_forward: bool, cx: &mut Context<Self>) {
-        let count = self.matches.as_ref().map_or(0, |matches| matches.len());
+        let count = self.visible;
         if count > 0 {
             let distance = if is_forward { 1 } else { count - 1 };
             self.select((self.current + distance) % count, cx);
@@ -152,9 +163,21 @@ impl Find {
     fn state(&self) -> SharedString {
         match &self.matches {
             Some(matches) if matches.is_empty() => "No matches".into(),
+            Some(matches) if self.visible == 0 => {
+                let noun = if matches.len() == 1 {
+                    "match"
+                } else {
+                    "matches"
+                };
+                format!("{} {noun}, not shown", format::number(matches.len() as u64)).into()
+            }
             Some(matches) => {
                 let number = |number: usize| format::number(number as u64);
-                format!("{} of {}", number(self.current + 1), number(matches.len())).into()
+                let (current, all) = (number(self.current + 1), number(matches.len()));
+                match matches.len() - self.visible {
+                    0 => format!("{current} of {all}").into(),
+                    rest => format!("{current} of {all}, {} not shown", number(rest)).into(),
+                }
             }
             None if self.task.is_some() => "Searching…".into(),
             None => SharedString::default(),
@@ -164,10 +187,7 @@ impl Find {
 
 impl Render for Find {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let has_matches = self
-            .matches
-            .as_ref()
-            .is_some_and(|matches| !matches.is_empty());
+        let has_matches = self.visible > 0;
         let state = self.state();
         h_flex()
             .id("find")

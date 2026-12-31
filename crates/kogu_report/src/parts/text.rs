@@ -16,7 +16,11 @@ use gpui_kit::{
 use kogu_tool::{Language, Text};
 use kogu_ui::{assets::IconName, elements::icon_button, theme::BODY};
 
-use super::{facts::HIDDEN, find::Find, viewer};
+use super::{
+    facts::HIDDEN,
+    find::Find,
+    viewer::{self, Shown},
+};
 use crate::{
     actions::{copy_button, copy_text, save, save_button, use_button},
     section::{Content as _, Findable, Header, Host, PartOf, Section},
@@ -28,6 +32,8 @@ pub struct TextSection {
     host: Host,
     /// A hidden secret has no editor, so VoiceOver cannot read it.
     editor: Option<Entity<EditorState>>,
+    /// The part of the text in the editor.
+    shown: Shown,
     /// The search in a large text. The editor searches in other texts.
     find: Option<Entity<Find>>,
     is_wrapped: bool,
@@ -41,6 +47,8 @@ impl Section for TextSection {
 
     fn new(text: PartOf<Text>, host: Host, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
+            // A hidden text and a small text are complete.
+            shown: Shown::default(),
             text,
             host,
             editor: None,
@@ -60,6 +68,7 @@ impl Section for TextSection {
         if self.text.is_secret && !old.is_secret {
             self.editor = None;
             self.find = None;
+            self.shown = Shown::default();
         }
         cx.notify();
         let Some(editor) = self.editor.clone() else {
@@ -131,8 +140,8 @@ impl Section for TextSection {
         }
     }
 
-    fn content_height(&self, window: &Window, _: &App) -> Pixels {
-        viewer::height(self.rows, window)
+    fn content_height(&self, window: &Window, cx: &App) -> Pixels {
+        viewer::height(self.rows, window) + self.shown.note_height(cx)
     }
 
     fn findable(&self, _: &App) -> Option<Findable> {
@@ -173,7 +182,9 @@ impl TextSection {
     ) -> Entity<EditorState> {
         let text = self.text.clone();
         let language = highlighter(&text);
-        let editor = viewer::create(&text.content, language, self.is_wrapped, window, cx);
+        let shown = Shown::new(&text.content);
+        let editor = viewer::create(&text.content, shown, language, self.is_wrapped, window, cx);
+        self.shown = shown;
         if text.is_secret {
             // A copy with the menu has no mark for clipboard managers.
             editor.update(cx, |editor, _| editor.set_context_menu_enabled(false));
@@ -195,7 +206,7 @@ impl TextSection {
         // The size of a hidden password is a part of the secret.
         self.editor
             .as_ref()
-            .map(|editor| viewer::info(&self.text.content, editor, cx))
+            .map(|editor| viewer::info(&self.text.content, self.shown, editor, cx))
             .unwrap_or_default()
     }
 
@@ -211,6 +222,7 @@ impl TextSection {
                     this.create_editor(window, cx);
                 } else {
                     this.find = None;
+                    this.shown = Shown::default();
                     this.rows = 1;
                 }
                 cx.notify();
@@ -231,8 +243,8 @@ impl TextSection {
                     // A view without the section has no search.
                     let _ = section.update(cx, |this, cx| this.close_find(window, cx));
                 };
-                let text = self.text.clone();
-                let find = cx.new(|cx| Find::new(text, editor, on_close, window, cx));
+                let (text, shown) = (self.text.clone(), self.shown);
+                let find = cx.new(|cx| Find::new(text, shown, editor, on_close, window, cx));
                 self.find = Some(find.clone());
                 find
             }
@@ -250,14 +262,23 @@ impl TextSection {
     }
 
     fn copy_selection(&mut self, _: &Copy, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(editor) = self.editor.as_ref().filter(|_| self.text.is_secret) else {
+        let text = &*self.text;
+        let name = text_name(&text.title);
+        let Some(editor) = &self.editor else {
             cx.propagate();
             return;
         };
-        cx.stop_propagation();
-        let selection = editor.read(cx).selected_value();
-        if !selection.is_empty() {
-            copy_text(&selection, text_name(&self.text.title), true, window, cx);
+        if self.shown.is_all_selected(editor, window, cx) {
+            cx.stop_propagation();
+            copy_text(&text.content, name, text.is_secret, window, cx);
+        } else if text.is_secret {
+            cx.stop_propagation();
+            let selection = editor.read(cx).selected_value();
+            if !selection.is_empty() {
+                copy_text(&selection, name, true, window, cx);
+            }
+        } else {
+            cx.propagate();
         }
     }
 
@@ -303,6 +324,7 @@ impl Render for TextSection {
                     this.open_find(window, cx);
                 }))
             })
+            .children(self.shown.render_note(&self.text.content, cx))
             .children(self.find.clone())
             .child(content)
     }

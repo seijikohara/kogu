@@ -189,6 +189,119 @@ fn a_huge_text_does_not_block_the_window(cx: &mut TestAppContext) {
     assert!(time < SLOW, "{time:?}");
 }
 
+/// The limit for the first drawing of a text that the view cuts.
+const FIRST: Duration = Duration::from_millis(1_000);
+const NOTE: &str = "Kogu shows the first 1.00 MB of 20.0 MB. Copy and Save use the complete text.";
+
+fn huge_line() -> String {
+    "0123456789".repeat(HUGE / 10)
+}
+
+#[gpui_kit::test]
+fn the_first_drawing_of_a_huge_line_is_fast(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    for is_wrapped in [true, false] {
+        let report = payload(&huge_line());
+        desk.view(|view, window, cx| {
+            view.clear(cx);
+            view.set_wrap(is_wrapped, window, cx);
+        });
+        let start = Instant::now();
+        desk.show(report);
+        desk.act(|_, _| {});
+        let time = start.elapsed();
+        println!("The first drawings with wrapped lines ({is_wrapped}) needed {time:?}");
+        assert!(time < FIRST, "{is_wrapped}: {time:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn the_view_shows_the_start_of_a_huge_line(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    cx.executor().allow_parking();
+    let content = huge_line();
+    let mut desk = Desk::with(payload(&content), cx);
+    assert!(desk.has_text(NOTE));
+    assert!(desk.has_text("20.0 MB, 1 line"));
+    let editor = desk.editor();
+    let length = desk.cx.update(|cx| editor.read(cx).text().len());
+    assert_eq!(length, 1_000_000);
+
+    // Each command uses the complete text.
+    desk.click(("section", 0), "copy");
+    assert!(desk.clipboard().0 == content);
+    desk.click(("section", 0), "use");
+    assert!(desk.events() == [ReportEvent::Use(Clipping::text(content.clone()))]);
+    let path = folder.path().join("payload.json");
+    desk.click(("section", 0), "save");
+    desk.cx.simulate_new_path_selection(|_| Some(path.clone()));
+    desk.act(|_, _| {});
+    assert!(std::fs::read_to_string(&path).unwrap() == content);
+
+    // The user selects all visible characters to copy the text.
+    desk.cx
+        .write_to_clipboard(gpui_kit::ClipboardItem::new_string(String::new()));
+    desk.act(|window, cx| window.click("text", cx));
+    desk.press("cmd-a");
+    desk.press("cmd-c");
+    assert!(desk.clipboard().0 == content);
+    // A part of the text stays a part.
+    desk.press("cmd-up");
+    desk.press("shift-right");
+    desk.press("cmd-c");
+    assert_eq!(desk.clipboard().0, "0");
+
+    desk.show(payload("{}"));
+    assert!(!desk.has_text("Kogu shows"));
+}
+
+#[gpui_kit::test]
+fn the_view_does_not_cut_a_character_and_a_text_with_short_lines(cx: &mut TestAppContext) {
+    // A character needs three bytes, and 1,000,000 is not a multiple of three.
+    let content = "\u{3042}".repeat(400_000);
+    let mut desk = Desk::with(payload(&content), cx);
+    assert!(desk.has_text("Kogu shows the first 1.00 MB of 1.20 MB."));
+    let editor = desk.editor();
+    let length = desk.cx.update(|cx| editor.read(cx).text().len());
+    assert_eq!(length, 999_999);
+
+    desk.show(payload(&"0".repeat(1_000_000)));
+    assert!(
+        !desk.has_text("Kogu shows"),
+        "the line has the greatest length"
+    );
+    desk.show(payload(&"a short line\n".repeat(100_000)));
+    assert!(!desk.has_text("Kogu shows"));
+}
+
+#[gpui_kit::test]
+fn the_search_counts_the_matches_after_the_visible_part(cx: &mut TestAppContext) {
+    let mut content = "0".repeat(3_000_000);
+    for start in [10, 500, 999_998, 2_000_000] {
+        content.replace_range(start..start + 4, "Echo");
+    }
+    content.replace_range(2_500_000..2_500_005, "Delta");
+    let mut desk = Desk::with(payload(&content), cx);
+    desk.act(|window, cx| window.click("text", cx));
+    desk.press("cmd-f");
+    desk.write("echo");
+    // The end of the visible part cuts the third match.
+    assert!(desk.has_text("1 of 4, 2 not shown"));
+    desk.press("enter");
+    assert!(desk.has_text("2 of 4, 2 not shown"));
+    desk.press("enter");
+    assert!(desk.has_text("1 of 4, 2 not shown"));
+    desk.press("cmd-a");
+    desk.write("delta");
+    assert!(desk.has_text("1 match, not shown"));
+    let is_disabled = desk.act(|window, _| window.find("next").disabled());
+    assert_eq!(is_disabled, Some(true));
+    // A copy in the field of the search does not copy the text.
+    desk.press("cmd-a");
+    desk.press("cmd-c");
+    assert_eq!(desk.clipboard().0, "delta");
+}
+
 #[gpui_kit::test]
 fn a_huge_line_does_not_block_the_window(cx: &mut TestAppContext) {
     let time = scroll_through(&"0123456789".repeat(HUGE / 10), cx);

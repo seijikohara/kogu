@@ -10,7 +10,9 @@ use gpui_kit::{
     base::{TestSupportExt as _, TestTextExt as _},
     component::{
         ActiveTheme as _, Theme, h_flex,
-        input::{EditorState, InputHitArea, Search, TextDecoration, TextDecorationCollection},
+        input::{
+            Copy, EditorState, InputHitArea, Search, TextDecoration, TextDecorationCollection,
+        },
         v_flex,
     },
     deferred, div, point,
@@ -24,7 +26,11 @@ use kogu_ui::{
 };
 
 use self::areas::{areas, legend, marks_at};
-use super::{find::Find, rows::scale, viewer};
+use super::{
+    find::Find,
+    rows::scale,
+    viewer::{self, Shown},
+};
 use crate::{
     actions::{copy_button, copy_text, save, save_button, use_button},
     section::{Content as _, Findable, Header, Host, PartOf, Section},
@@ -52,6 +58,8 @@ pub struct MarksSection {
     marks: PartOf<Marks>,
     host: Host,
     editor: Entity<EditorState>,
+    /// The part of the text in the editor.
+    shown: Shown,
     /// The search in a large text. The editor searches in other texts.
     find: Option<Entity<Find>>,
     colors: TextDecorationCollection,
@@ -70,7 +78,9 @@ impl Section for MarksSection {
 
     fn new(marks: PartOf<Marks>, host: Host, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let is_wrapped = true;
-        let editor = viewer::create(&marks.content, LANGUAGE, is_wrapped, window, cx);
+        let content = &marks.content;
+        let shown = Shown::new(content);
+        let editor = viewer::create(content, shown, LANGUAGE, is_wrapped, window, cx);
         let colors = editor.update(cx, |editor, cx| {
             editor.create_decorations_collection(Vec::new(), cx)
         });
@@ -83,6 +93,7 @@ impl Section for MarksSection {
             _theme: cx.observe_global::<Theme>(|this, cx| this.show_colors(cx)),
             rows: viewer::lines(&editor, cx),
             editor,
+            shown,
             find: None,
             colors,
             legend: Vec::new(),
@@ -99,10 +110,12 @@ impl Section for MarksSection {
             let position = self.editor.read(cx).scroll_offset();
             let content = self.marks.content.as_str();
             self.find = None;
+            self.shown = Shown::new(content);
             if viewer::is_large(&old.content) || viewer::is_large(content) {
                 // The replacement of a large text is slower than a new editor.
                 let had_focus = self.editor.focus_handle(cx).is_focused(window);
-                self.editor = viewer::create(content, LANGUAGE, self.is_wrapped, window, cx);
+                let (shown, is_wrapped) = (self.shown, self.is_wrapped);
+                self.editor = viewer::create(content, shown, LANGUAGE, is_wrapped, window, cx);
                 self._subscription = cx.observe(&self.editor, |_, _, cx| cx.notify());
                 self.colors = self.editor.update(cx, |editor, cx| {
                     if had_focus {
@@ -137,7 +150,7 @@ impl Section for MarksSection {
         }));
         Header {
             title: self.marks.title(),
-            info: viewer::info(&self.marks.content, &self.editor, cx),
+            info: viewer::info(&self.marks.content, self.shown, &self.editor, cx),
             actions: [copy, save, use_text]
                 .map(IntoElement::into_any_element)
                 .into(),
@@ -145,7 +158,8 @@ impl Section for MarksSection {
     }
 
     fn content_height(&self, window: &Window, cx: &App) -> Pixels {
-        viewer::height(self.rows, window) + LEGEND_HEIGHT * scale(cx)
+        let note = self.shown.note_height(cx);
+        viewer::height(self.rows, window) + note + LEGEND_HEIGHT * scale(cx)
     }
 
     fn findable(&self, _: &App) -> Option<Findable> {
@@ -181,7 +195,8 @@ impl MarksSection {
                 });
             };
             let (marks, editor) = (self.marks.clone(), self.editor.clone());
-            cx.new(|cx| Find::new(marks, editor, on_close, window, cx))
+            let shown = self.shown;
+            cx.new(|cx| Find::new(marks, shown, editor, on_close, window, cx))
         });
         self.find = Some(find.clone());
         find.update(cx, |find, cx| find.focus(window, cx));
@@ -197,7 +212,9 @@ impl MarksSection {
     }
 
     fn show_colors(&self, cx: &mut Context<Self>) {
+        let end = self.shown.end();
         let areas = areas(&self.marks).into_iter();
+        let areas = areas.take_while(|area| area.range.start < end);
         let colors = areas.map(|area| {
             let style = HighlightStyle {
                 background_color: Some(mark_background(area.color, cx)),
@@ -208,10 +225,21 @@ impl MarksSection {
                 }),
                 ..HighlightStyle::default()
             };
-            TextDecoration::new(area.range, style)
+            TextDecoration::new(area.range.start..area.range.end.min(end), style)
         });
         let colors = colors.collect();
         self.colors.set(colors, cx);
+    }
+
+    /// Copies the complete text for a selection of the complete visible part.
+    fn copy_selection(&mut self, _: &Copy, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shown.is_all_selected(&self.editor, window, cx) {
+            cx.stop_propagation();
+            let marks = &*self.marks;
+            copy_text(&marks.content, text_name(&marks.title), false, window, cx);
+        } else {
+            cx.propagate();
+        }
     }
 
     /// Returns the start of the character at a position in the window.
@@ -339,11 +367,13 @@ impl Render for MarksSection {
         let label = label.map(|hovered| self.render_label(hovered, cx));
         v_flex()
             .size_full()
+            .capture_action(cx.listener(Self::copy_selection))
             .when(viewer::is_large(&self.marks.content), |this| {
                 this.on_action(cx.listener(|this, _: &Search, window, cx| {
                     this.open_find(window, cx);
                 }))
             })
+            .children(self.shown.render_note(&self.marks.content, cx))
             .children(self.find.clone())
             .child(
                 div()
