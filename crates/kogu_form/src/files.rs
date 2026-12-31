@@ -52,7 +52,7 @@ impl Facts {
         })
     }
 
-    fn icon(&self) -> IconName {
+    pub fn icon(&self) -> IconName {
         match self {
             Self::Folder => IconName::Folder,
             Self::Unreadable(_) => IconName::TriangleAlert,
@@ -61,7 +61,7 @@ impl Facts {
     }
 
     /// Returns the size, or the reason why the app has none.
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         match self {
             Self::Unknown | Self::Folder => String::new(),
             Self::File { size } => format::bytes(*size),

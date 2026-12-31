@@ -17,6 +17,7 @@ mod inputs;
 mod line;
 mod number;
 mod options;
+mod paths;
 mod problem;
 mod suggest;
 mod text;

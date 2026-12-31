@@ -114,9 +114,12 @@ impl Form {
         control: &Control,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        match control {
-            Control::Text(control) => Some(self.render_text(field, control, cx)),
-            Control::Line(control) => Some(self.render_line(field, control, cx)),
+        match (control, &field.kind) {
+            (Control::Text(control), _) => Some(self.render_text(field, control, cx)),
+            (Control::Line(control), _) => Some(self.render_line(field, control, cx)),
+            (Control::Paths(control), Kind::Paths { wants }) => {
+                Some(self.render_paths(field, *wants, control, cx))
+            }
             _ => None,
         }
     }

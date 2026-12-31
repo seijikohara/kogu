@@ -211,7 +211,12 @@ impl<'a> Desk<'a> {
         self.events.take()
     }
 
+    /// Returns the number of notices, and closes them.
     fn notices(&mut self) -> usize {
-        self.act(|window, cx| window.notifications(cx).len())
+        self.act(|window, cx| {
+            let count = window.notifications(cx).len();
+            window.clear_notifications(cx);
+            count
+        })
     }
 }

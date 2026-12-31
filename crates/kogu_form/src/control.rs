@@ -10,6 +10,7 @@ use crate::{
     choice::{ListControl, SegmentControl, has_segments, position},
     line::LineControl,
     number::NumberControl,
+    paths::PathsControl,
     text::TextControl,
 };
 
@@ -25,6 +26,7 @@ pub(crate) enum Control {
     /// The element around the switch. The switch itself is the next one for the keyboard.
     Switch(FocusHandle),
     Number(NumberControl),
+    Paths(PathsControl),
     /// The value alone describes the field.
     Stateless,
 }
@@ -67,6 +69,7 @@ impl Control {
                     .state
                     .update(cx, |state, cx| state.focus(window, cx));
             }
+            Self::Paths(control) => control.focus(window, cx),
             Self::Stateless => {}
         }
     }
@@ -95,6 +98,7 @@ impl Form {
             Kind::Number {
                 minimum, maximum, ..
             } => Control::Number(self.create_number(field, (minimum, maximum), window, cx)),
+            Kind::Paths { .. } => Control::Paths(PathsControl::new(cx)),
             _ => Control::Stateless,
         }
     }
@@ -114,7 +118,10 @@ impl Form {
             Control::Line(control) => self.renew_line(control, shown, field, before, window, cx),
             Control::List(control) => control.set(self.input.choice(field.id), window, cx),
             Control::Number(control) => self.renew_number(control, field, before, window, cx),
-            Control::Segments { .. } | Control::Switch(_) | Control::Stateless => {}
+            Control::Segments { .. }
+            | Control::Switch(_)
+            | Control::Paths(_)
+            | Control::Stateless => {}
         }
     }
 }
