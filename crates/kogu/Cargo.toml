@@ -12,16 +12,31 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+env_logger.workspace = true
+futures-channel.workspace = true
+gpui-kit.workspace = true
 kogu_data.workspace = true
 kogu_encode.workspace = true
 kogu_files.workspace = true
+kogu_form.workspace = true
 kogu_images.workspace = true
 kogu_keys.workspace = true
 kogu_macos.workspace = true
 kogu_network.workspace = true
 kogu_numbers.workspace = true
 kogu_reference.workspace = true
+kogu_report.workspace = true
 kogu_security.workspace = true
 kogu_table.workspace = true
 kogu_text.workspace = true
 kogu_tool.workspace = true
+kogu_ui.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+gpui-kit = { workspace = true, features = ["test-support"] }
+image.workspace = true
+tempfile.workspace = true
