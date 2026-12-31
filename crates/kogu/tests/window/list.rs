@@ -1,6 +1,10 @@
 //! The list of the tools, the search, and the settings.
 
-use kogu::ui::sidebar::{Key, Section};
+use kogu::{
+    runner::SLOW_AFTER,
+    ui::sidebar::{Key, Section},
+    work::Held,
+};
 use kogu_tool::Group;
 
 use super::*;
@@ -15,6 +19,12 @@ impl Desk<'_> {
     fn click_row(&mut self, key: Key) {
         let position = self.keys().iter().position(|row| *row == key).unwrap();
         self.click(("row", position));
+    }
+
+    /// Returns the words that VoiceOver reads for a row.
+    fn row_label(&mut self, key: Key) -> String {
+        let position = self.keys().iter().position(|row| *row == key).unwrap();
+        self.label(("row", position))
     }
 
     fn cursor(&mut self) -> Option<Key> {
@@ -148,4 +158,23 @@ fn the_window_remembers_the_recent_tools_and_forgets_removed_ones(cx: &mut TestA
     desk.open("dice");
     assert_eq!(desk.settings().recent, ["dice", "letters"]);
     assert_eq!(desk.settings().favorites, ["dice"]);
+}
+
+#[gpui_kit::test]
+fn a_tool_that_still_runs_has_a_mark(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open("lookup");
+    desk.press("alt-cmd-e");
+    let held = desk.cx.update(Held::install);
+    desk.start(|window, cx| window.click("run", cx));
+    let key = row(Group::Network, "lookup");
+    assert_eq!(desk.row_label(key), "Name lookup", "the tool is still fast");
+    desk.wait(SLOW_AFTER);
+    desk.open("letters");
+    assert_eq!(desk.row_label(key), "Name lookup, running");
+    assert!(desk.has("running-lookup") && !desk.has("active-lookup"));
+    assert!(held.run_next());
+    desk.wait(DELAY);
+    assert_eq!(desk.row_label(key), "Name lookup");
+    assert!(!desk.has("running-lookup"));
 }

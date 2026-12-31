@@ -1,6 +1,6 @@
 //! The page of a tool.
 
-use kogu::work::Held;
+use kogu::{runner::MAX_UNFINISHED, work::Held};
 use kogu_tool::{Clipping, Progress};
 
 use super::*;
@@ -298,4 +298,22 @@ fn a_file_from_outside_shows_its_tools(cx: &mut TestAppContext) {
     desk.click(("start-row", 0_usize));
     assert_eq!(desk.tool(), Some("copies"));
     assert_eq!(desk.input().paths("files").len(), 1);
+}
+
+#[gpui_kit::test]
+fn the_page_explains_that_a_run_waits(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open("letters");
+    let held = desk.cx.update(Held::install);
+    for number in 0..=MAX_UNFINISHED {
+        desk.fill("source", number.to_string());
+    }
+    assert_eq!(held.count(), MAX_UNFINISHED);
+    let label = desk.start(|window, _| window.find("progress").label().map(str::to_owned));
+    let text = "Kogu waits for the end of an earlier run.";
+    assert_eq!(label.as_deref(), Some(text));
+    while held.run_next() {
+        desk.wait(DELAY);
+    }
+    assert_eq!(desk.text(), Some(MAX_UNFINISHED.to_string()));
 }

@@ -156,6 +156,17 @@ const SCENES: &[(&str, Act)] = &[
             }
         })
     }),
+    ("running-elsewhere", |scene| {
+        scene.open("lookup", "alt-cmd-e")?;
+        scene.cx.update(Held::install);
+        scene.press("cmd-enter")?;
+        scene.open("dice", "")
+    }),
+    ("waiting", |scene| {
+        scene.open("letters", "alt-cmd-e")?;
+        scene.cx.update(Held::install);
+        scene.press("cmd-enter cmd-enter cmd-enter cmd-enter cmd-enter")
+    }),
     ("stopped", |scene| {
         scene.open("letters", "alt-cmd-e")?;
         scene.cx.update(Held::install);

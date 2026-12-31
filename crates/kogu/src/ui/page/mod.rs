@@ -20,6 +20,7 @@ use self::{defaults::Defaults, trash::Removal};
 use super::{
     hex::{self, HexEvent, HexView},
     session::{SessionEvent, SessionView},
+    sidebar::Activity,
 };
 use crate::{
     runner::{Finished, Runner},
@@ -128,6 +129,8 @@ impl Page {
         let hex = (tool.info().id == hex::TOOL).then(|| {
             let hex = cx.new(|cx| HexView::new(window, cx));
             cx.subscribe_in(&hex, window, Self::handle_hex).detach();
+            // The sidebar shows a slow job of the editor.
+            cx.observe(&hex, |_, _, cx| cx.notify()).detach();
             hex
         });
         let mut page = Self {
@@ -236,6 +239,18 @@ impl Page {
     /// Returns whether the page shows that the tool runs, so the user can stop it.
     pub fn is_slow(&self, cx: &App) -> bool {
         self.removal.is_some() || self.runner.read(cx).is_slow()
+    }
+
+    /// Returns what the tool does while the user can open another tool.
+    pub fn activity(&self, cx: &App) -> Option<Activity> {
+        let is_slow = |hex: &Entity<HexView>| hex.read(cx).is_slow();
+        if self.is_active(cx) {
+            Some(Activity::Active)
+        } else if self.is_slow(cx) || self.hex.as_ref().is_some_and(is_slow) {
+            Some(Activity::Running)
+        } else {
+            None
+        }
     }
 
     /// Replaces all values, and runs the tool if it needs no click.

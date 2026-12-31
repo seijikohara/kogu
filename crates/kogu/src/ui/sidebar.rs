@@ -1,7 +1,7 @@
 //! The list with the favorites and all tools.
 
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeMap, HashSet},
     ops::Range,
     sync::Arc,
 };
@@ -13,7 +13,7 @@ use gpui_kit::{
     base::TestSupportExt as _,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, button::Button, h_flex, kbd::Kbd,
-        list::ListItem, scroll::Scrollbar, v_flex,
+        list::ListItem, scroll::Scrollbar, tooltip::Tooltip, v_flex,
     },
     div,
     prelude::FluentBuilder as _,
@@ -37,7 +37,7 @@ use crate::{
 
 /// The height of a row grows with the text.
 const ROW_HEIGHT: f32 = 1.75;
-/// The size of the mark at a tool with a connection.
+/// The size of the mark at a tool that works in the background.
 const ACTIVE_SIZE: f32 = 0.5;
 /// The width of the yellow mark at the open tool, in pixels.
 const MARK_WIDTH: f32 = 3.;
@@ -46,6 +46,15 @@ const MARK_WIDTH: f32 = 3.;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SidebarEvent {
     Open(&'static str),
+}
+
+/// What a tool does in the background.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activity {
+    /// The tool keeps a connection or a watch open until the user stops it.
+    Active,
+    /// The tool works on its result.
+    Running,
 }
 
 /// A part of the list that the user can close.
@@ -77,8 +86,8 @@ pub struct Sidebar {
     /// The row of the open tool.
     shown: Option<Key>,
     scroll: UniformListScrollHandle,
-    /// The tools that stay active in the background.
-    active: BTreeSet<&'static str>,
+    /// The tools that work in the background.
+    active: BTreeMap<&'static str, Activity>,
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -102,18 +111,22 @@ impl Sidebar {
             cursor: None,
             shown: None,
             scroll: UniformListScrollHandle::new(),
-            active: BTreeSet::new(),
+            active: BTreeMap::new(),
         }
     }
 
-    /// Marks a tool that has a connection, also while another page is visible.
-    pub fn set_active(&mut self, tool: &'static str, is_active: bool, cx: &mut Context<Self>) {
-        let has_changed = if is_active {
-            self.active.insert(tool)
-        } else {
-            self.active.remove(tool)
+    /// Marks a tool that works, also while another page is visible.
+    pub fn set_activity(
+        &mut self,
+        tool: &'static str,
+        activity: Option<Activity>,
+        cx: &mut Context<Self>,
+    ) {
+        let before = match activity {
+            Some(activity) => self.active.insert(tool, activity),
+            None => self.active.remove(tool),
         };
-        if has_changed {
+        if before != activity {
             cx.notify();
         }
     }
@@ -269,7 +282,7 @@ impl Sidebar {
         let (content, label) = match &row.tool {
             Some(tool) => {
                 let info = tool.info();
-                let is_active = self.active.contains(info.id);
+                let activity = self.active.get(info.id).copied();
                 let icon = Icon::new(icon_of(info)).small();
                 let line = line
                     .text_size(BODY)
@@ -286,11 +299,11 @@ impl Sidebar {
                             .when(is_shown, |this| this.font_medium())
                             .child(info.name),
                     )
-                    .children(is_active.then(|| active_mark(info.id, cx)));
-                let label = if is_active {
-                    format!("{}, active", info.name)
-                } else {
-                    info.name.to_owned()
+                    .children(activity.map(|activity| activity_mark(info.id, activity, cx)));
+                let label = match activity {
+                    Some(Activity::Active) => format!("{}, active", info.name),
+                    Some(Activity::Running) => format!("{}, running", info.name),
+                    None => info.name.to_owned(),
                 };
                 (line, label)
             }
@@ -357,17 +370,26 @@ impl Sidebar {
     }
 }
 
-/// Returns the mark at a tool that has a connection.
-fn active_mark(tool: &'static str, cx: &App) -> impl IntoElement + use<> {
-    div()
-        .id(format!("active-{tool}"))
+/// Returns the mark at a tool that works in the background: a dot for an active tool, and a
+/// ring for a running one.
+fn activity_mark(tool: &'static str, activity: Activity, cx: &App) -> impl IntoElement + use<> {
+    let (name, label, explanation) = match activity {
+        Activity::Active => ("active", "Active", "Active until you stop the tool"),
+        Activity::Running => ("running", "Running", "Running, without a result yet"),
+    };
+    let mark = div()
+        .id(format!("{name}-{tool}"))
         .test_support()
         .role(Role::Image)
-        .aria_label("Active")
+        .aria_label(label)
         .flex_none()
         .size(rems(ACTIVE_SIZE))
         .rounded_full()
-        .bg(tone_color(Tone::Good, cx))
+        .tooltip(move |window, cx| Tooltip::new(explanation).build(window, cx));
+    match activity {
+        Activity::Active => mark.bg(tone_color(Tone::Good, cx)),
+        Activity::Running => mark.border_2().border_color(cx.theme().muted_foreground),
+    }
 }
 
 impl Render for Sidebar {

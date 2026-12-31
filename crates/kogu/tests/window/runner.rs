@@ -7,7 +7,7 @@ use std::{
 };
 
 use kogu::{
-    runner::{Finished, LIVE_DELAY, Runner, SLOW_AFTER},
+    runner::{Finished, LIVE_DELAY, MAX_UNFINISHED, Runner, SLOW_AFTER},
     work::Held,
 };
 use kogu_tool::{Control, Field, Info, Language, Problem, Progress, Report, Text};
@@ -203,4 +203,45 @@ fn only_a_slow_tool_shows_its_progress(cx: &mut TestAppContext) {
     bench.finish();
     bench.update(|runner, _| assert!(!runner.is_slow() && runner.progress().is_none()));
     assert_eq!(bench.texts(), ["slower"]);
+}
+
+#[gpui_kit::test]
+fn a_run_waits_for_the_end_of_an_earlier_one(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    // The tool does not notice that the runs are canceled.
+    for number in 0..MAX_UNFINISHED {
+        bench.change(&number.to_string());
+        bench.wait(LIVE_DELAY);
+    }
+    assert_eq!(bench.held.count(), MAX_UNFINISHED);
+    assert!(!bench.update(|runner, _| runner.is_waiting()));
+    for text in ["next", "last"] {
+        bench.change(text);
+        bench.wait(LIVE_DELAY + SLOW_AFTER);
+        assert_eq!(bench.held.count(), MAX_UNFINISHED);
+        assert!(bench.update(|runner, _| runner.is_waiting() && runner.is_slow()));
+    }
+    bench.finish();
+    assert!(bench.results.borrow().is_empty(), "nobody wants the result");
+    assert!(!bench.update(|runner, _| runner.is_waiting()));
+    assert_eq!(bench.held.count(), MAX_UNFINISHED);
+    for _ in 0..MAX_UNFINISHED {
+        bench.finish();
+    }
+    assert_eq!(bench.texts(), ["last"]);
+
+    // A canceled run does not start later.
+    for number in 0..=MAX_UNFINISHED {
+        bench.change(&number.to_string());
+        bench.wait(LIVE_DELAY);
+    }
+    assert!(bench.update(|runner, cx| runner.cancel(cx)));
+    while bench.held.run_next() {
+        bench.cx.run_until_parked();
+    }
+    assert_eq!(bench.texts(), ["last"]);
+    bench.change("again");
+    bench.wait(LIVE_DELAY);
+    bench.finish();
+    assert_eq!(bench.texts(), ["last", "again"]);
 }

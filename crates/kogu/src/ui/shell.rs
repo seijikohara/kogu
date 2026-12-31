@@ -164,12 +164,12 @@ impl Shell {
             let page = cx.new(|cx| Page::new(tool, window, cx));
             // The title bar and the sidebar show the state of the page.
             cx.observe(&page, |this, page, cx| {
-                let (id, is_active) = {
+                let (id, activity) = {
                     let page = page.read(cx);
-                    (page.tool().info().id, page.is_active(cx))
+                    (page.tool().info().id, page.activity(cx))
                 };
                 this.sidebar
-                    .update(cx, |sidebar, cx| sidebar.set_active(id, is_active, cx));
+                    .update(cx, |sidebar, cx| sidebar.set_activity(id, activity, cx));
                 cx.notify();
             })
             .detach();

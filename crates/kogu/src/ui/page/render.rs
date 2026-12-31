@@ -268,8 +268,10 @@ impl Page {
     /// move.
     fn render_progress(&self, cx: &App) -> AnyElement {
         let progress = self.runner.read(cx).progress();
+        let is_waiting = self.runner.read(cx).is_waiting();
         let text = match (&self.removal, progress) {
             (Some(removal), _) => removal.text(),
+            (None, _) if is_waiting => "Kogu waits for the end of an earlier run.".to_owned(),
             (None, Some(progress)) if !progress.text.is_empty() => progress.text.clone(),
             _ => "Working…".to_owned(),
         };

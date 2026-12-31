@@ -165,6 +165,11 @@ impl HexView {
         is_active
     }
 
+    /// Returns whether the view shows that a job runs.
+    pub fn is_slow(&self) -> bool {
+        self.job.as_ref().is_some_and(|job| job.is_slow)
+    }
+
     /// Returns the text and the share of a slow job.
     pub(super) fn progress(&self) -> Option<(String, Option<f32>)> {
         let job = self.job.as_ref().filter(|job| job.is_slow)?;
