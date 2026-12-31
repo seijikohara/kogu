@@ -12,7 +12,7 @@ use std::{
 
 use kogu_tool::{Control, Problem, Progress, format};
 
-use super::search::{self, BUFFER, Candidate};
+use super::search::{self, BUFFER, Candidate, Places};
 use crate::{
     disk::{self, Identity, Stamp},
     walk::Skipped,
@@ -44,7 +44,7 @@ pub fn check(
     search::visit(
         roots,
         includes_hidden,
-        &[],
+        &Places::default(),
         &mut skipped,
         control,
         &mut |file| {

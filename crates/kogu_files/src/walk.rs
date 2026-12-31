@@ -94,7 +94,8 @@ impl Skipped {
 ///
 /// # Errors
 ///
-/// Returns a problem if the folder is not readable, or if the user cancels the tool.
+/// Returns a problem if the folder is not readable, if it is only in iCloud, or if the user
+/// cancels the tool.
 pub fn walk<T: Copy>(
     root: &Path,
     value: T,
@@ -116,7 +117,11 @@ fn walk_with<T: Copy>(
     is_cloud_only: fn(&Metadata) -> bool,
 ) -> Result<(), Problem> {
     let unreadable = |error| Problem::unreadable(root, &error);
-    let device = disk::device(&fs::symlink_metadata(root).map_err(unreadable)?);
+    let metadata = fs::symlink_metadata(root).map_err(unreadable)?;
+    if is_cloud_only(&metadata) {
+        return Err(disk::folder_only_in_cloud(root));
+    }
+    let device = disk::device(&metadata);
     // A missing permission for the first folder is a problem, and not a small omission.
     fs::read_dir(root).map_err(unreadable)?;
     let mut count = control.progress().map_or(0, |progress| progress.done);
@@ -221,11 +226,28 @@ mod tests {
     #[test]
     fn a_folder_that_is_only_in_icloud_stays_closed() {
         let folder = tempfile::tempdir().unwrap();
-        fs::create_dir(folder.path().join("cloud")).unwrap();
-        fs::write(folder.path().join("cloud/file"), "x").unwrap();
-        let (paths, skipped) = paths(folder.path(), Metadata::is_dir);
+        let cloud = folder.path().join("cloud");
+        fs::create_dir(&cloud).unwrap();
+        fs::write(cloud.join("file"), "x").unwrap();
+        // The permissions replace the flag that a test cannot set.
+        fs::set_permissions(&cloud, fs::Permissions::from_mode(0o711)).unwrap();
+        let is_cloud_only = |metadata: &Metadata| metadata.permissions().mode() & 0o777 == 0o711;
+        let (paths, skipped) = paths(folder.path(), is_cloud_only);
         assert_eq!(paths, ["0 cloud"]);
         assert_eq!(skipped.cloud, 1);
+        // The user can also choose such a folder.
+        let mut visit = |_: &Entry, (): ()| panic!("The walk reads the folder");
+        let control = Control::default();
+        let mut skipped = Skipped::default();
+        let result = walk_with(
+            &cloud,
+            (),
+            &mut skipped,
+            &control,
+            &mut visit,
+            is_cloud_only,
+        );
+        assert_eq!(result.unwrap_err().message, "cloud is only in iCloud.");
     }
 
     #[test]

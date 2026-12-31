@@ -14,7 +14,7 @@ use kogu_tool::{
 };
 
 use crate::{disk, walk::Skipped};
-use search::Candidate;
+use search::{Candidate, Places};
 
 static INFO: Info = Info {
     id: "duplicates",
@@ -57,21 +57,28 @@ const PLACES: &[&str] = &[
 ];
 /// The folders with the same purpose in the home folder.
 const HOME_PLACES: &[&str] = &["Applications", "Library"];
+/// The folders in the home folder with the documents of iCloud Drive and of other services.
+/// The user owns the files, although the folders are in a protected one.
+const DOCUMENT_PLACES: &[&str] = &["Library/Mobile Documents", "Library/CloudStorage"];
 
 /// Finds files with the same content.
 #[derive(Debug)]
 pub struct Duplicates {
-    /// The folders whose files are never selected in the result.
-    places: Vec<PathBuf>,
+    places: Places,
 }
 
 impl Default for Duplicates {
     fn default() -> Self {
-        let mut places: Vec<_> = PLACES.iter().map(PathBuf::from).collect();
+        let mut places = Places {
+            protected: PLACES.iter().map(PathBuf::from).collect(),
+            documents: Vec::new(),
+        };
         if let Some(home) = std::env::home_dir() {
             // The search uses paths without symbolic links.
             let home = fs::canonicalize(&home).unwrap_or(home);
-            places.extend(HOME_PLACES.iter().map(|place| home.join(place)));
+            let inside = |places: &'static [&str]| places.iter().map(|place| home.join(place));
+            places.protected.extend(inside(HOME_PLACES));
+            places.documents.extend(inside(DOCUMENT_PLACES));
         }
         Self { places }
     }

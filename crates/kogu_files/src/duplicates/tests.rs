@@ -9,10 +9,15 @@ use std::{
 use kogu_tool::{Control, Files, Input, Part, Problem, Report, Tool as _, testing};
 use tempfile::TempDir;
 
-use super::Duplicates;
+use super::{Duplicates, search::Places};
 
 /// The tool without protected places, because the folder for temporary files is in one.
-const TOOL: Duplicates = Duplicates { places: Vec::new() };
+const TOOL: Duplicates = Duplicates {
+    places: Places {
+        protected: Vec::new(),
+        documents: Vec::new(),
+    },
+};
 
 /// Creates a folder with a path without symbolic links and without a dot in a name.
 fn folder() -> (TempDir, PathBuf) {
@@ -334,7 +339,10 @@ fn a_file_in_a_protected_place_is_not_selected() {
         write(&root.join(name), &[1; 5000], day);
     }
     let tool = Duplicates {
-        places: vec![root.join("Library")],
+        places: Places {
+            protected: vec![root.join("Library")],
+            documents: Vec::new(),
+        },
     };
     let result = |folder: &Path| {
         let input = input(folder).with("includes_hidden", true);
@@ -354,8 +362,50 @@ fn a_file_in_a_protected_place_is_not_selected() {
 }
 
 #[test]
+fn a_document_in_the_cloud_is_selected() {
+    let (_folder, root) = folder();
+    let cloud = root.join("Library/Mobile Documents");
+    for (name, day) in [("a", 1), ("Library/b", 2)] {
+        write(&root.join(name), &[1; 5000], day);
+    }
+    for (name, day) in [("Drive/c", 3), ("Drive/.hidden/d", 4), ("project/e", 5)] {
+        write(&cloud.join(name), &[1; 5000], day);
+    }
+    fs::create_dir(cloud.join("project/.git")).unwrap();
+    let tool = Duplicates {
+        places: Places {
+            protected: vec![root.join("Library")],
+            documents: vec![cloud.clone()],
+        },
+    };
+    let result = |folder: &Path| {
+        let input = input(folder).with("includes_hidden", true);
+        let report = testing::run(&tool, input).unwrap();
+        groups(&report, &root).concat()
+    };
+    let (hidden, repository) = (
+        "Library/Mobile Documents/Drive/.hidden/d",
+        "Library/Mobile Documents/project/e",
+    );
+    let drive = "*Library/Mobile Documents/Drive/c";
+    assert_eq!(result(&root), ["a", "Library/b", drive, hidden, repository]);
+    write(&cloud.join("Drive/x/f"), &[1; 5000], 6);
+    let last = "*Library/Mobile Documents/Drive/x/f";
+    assert_eq!(result(&cloud.join("Drive")), [&drive[1..], hidden, last]);
+    // The home folder can be a repository.
+    fs::create_dir(root.join(".git")).unwrap();
+    for folder in [&root, &root.join("Library"), &cloud] {
+        let files = result(folder);
+        assert!(files.iter().all(|file| !file.starts_with('*')), "{files:?}");
+    }
+}
+
+#[test]
 fn the_places_of_macos_are_protected() {
-    let places = Duplicates::default().places;
+    let Places {
+        protected: places,
+        documents,
+    } = Duplicates::default().places;
     for place in [
         "/Applications",
         "/Library",
@@ -369,4 +419,10 @@ fn the_places_of_macos_are_protected() {
     let home = fs::canonicalize(std::env::home_dir().unwrap()).unwrap();
     assert!(places.contains(&home.join("Library")));
     assert!(places.contains(&home.join("Applications")));
+    // `FileManager.url(forUbiquityContainerIdentifier:)` returns a folder in the first one.
+    // `NSFileProviderManager` uses the second one.
+    assert_eq!(
+        documents,
+        ["Mobile Documents", "CloudStorage"].map(|name| home.join("Library").join(name))
+    );
 }

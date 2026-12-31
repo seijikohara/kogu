@@ -113,8 +113,12 @@ impl Stamp {
 ///
 /// # Errors
 ///
-/// Returns an error if the path is not a readable file.
+/// Returns an error if the path is not a readable file, or if the file is only in iCloud.
 pub fn open(path: &Path) -> io::Result<(File, Metadata)> {
+    // The access to the content would start a download.
+    if is_cloud_only(&fs::symlink_metadata(path)?) {
+        return Err(io::Error::other("The file is only in iCloud"));
+    }
     let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
     let file = OpenOptions::new()
         .read(true)
@@ -136,11 +140,22 @@ pub fn open(path: &Path) -> io::Result<(File, Metadata)> {
 pub fn local_file(path: &Path) -> Result<(PathBuf, Metadata), Problem> {
     let (target, metadata) = file(path)?;
     if is_cloud_only(&metadata) {
-        let name = kogu_tool::format::file_name(path);
-        return Err(Problem::new(format!("{name} is only in iCloud."))
-            .hint("Download the file in the Finder first."));
+        return Err(only_in_cloud(
+            path,
+            "Download the file in the Finder first.",
+        ));
     }
     Ok((target, metadata))
+}
+
+fn only_in_cloud(path: &Path, hint: &str) -> Problem {
+    let name = kogu_tool::format::file_name(path);
+    Problem::new(format!("{name} is only in iCloud.")).hint(hint)
+}
+
+/// Returns a problem for a folder whose list of entries is only in iCloud.
+pub fn folder_only_in_cloud(path: &Path) -> Problem {
+    only_in_cloud(path, "Open the folder in the Finder first.")
 }
 
 /// Returns the path without symbolic links, and the information about its file. The
@@ -169,13 +184,18 @@ pub fn file(path: &Path) -> Result<(PathBuf, Metadata), Problem> {
 ///
 /// # Errors
 ///
-/// Returns a problem if the path is not a folder.
+/// Returns a problem if the path is not a folder, or if its list of entries is only in
+/// iCloud.
 pub fn folder(path: &Path) -> Result<PathBuf, Problem> {
     let unreadable = |error| Problem::unreadable(path, &error);
     let target = fs::canonicalize(path).map_err(unreadable)?;
-    if !fs::metadata(&target).map_err(unreadable)?.is_dir() {
+    let metadata = fs::symlink_metadata(&target).map_err(unreadable)?;
+    if !metadata.is_dir() {
         let name = kogu_tool::format::file_name(path);
         return Err(Problem::new(format!("{name} is not a folder.")).hint("Choose a folder."));
+    }
+    if is_cloud_only(&metadata) {
+        return Err(folder_only_in_cloud(path));
     }
     Ok(target)
 }

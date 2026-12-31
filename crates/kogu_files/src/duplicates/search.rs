@@ -99,6 +99,15 @@ pub struct Candidate {
     pub protection: Option<Protection>,
 }
 
+/// The folders that decide which files the result never selects.
+#[derive(Debug, Default)]
+pub struct Places {
+    /// The folders of macOS and of the apps.
+    pub protected: Vec<PathBuf>,
+    /// The folders with documents of the user inside a protected folder.
+    pub documents: Vec<PathBuf>,
+}
+
 /// Why an equal file can be necessary at its place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Protection {
@@ -119,14 +128,33 @@ impl Protection {
 
     /// Returns why the files in a folder can be necessary. The function does not examine
     /// the folders above.
-    fn of(folder: &Path, places: &[PathBuf]) -> Option<Self> {
+    fn of(folder: &Path, places: &Places) -> Option<Self> {
         let name = folder.file_name().unwrap_or_default();
-        if places.iter().any(|place| place == folder) {
+        if places.protected.iter().any(|place| place == folder) {
             Some(Self::System)
         } else if name.as_encoded_bytes().starts_with(b".") {
             Some(Self::Hidden)
         } else {
             is_repository(folder).then_some(Self::Repository)
+        }
+    }
+
+    /// Returns why the files in a folder can be necessary. The function also examines the
+    /// folders above.
+    fn around(folder: &Path, places: &Places) -> Option<Self> {
+        let mut has_documents = false;
+        folder.ancestors().find_map(|folder| {
+            has_documents |= places.documents.iter().any(|place| place == folder);
+            Self::of(folder, places).filter(|reason| !has_documents || *reason != Self::System)
+        })
+    }
+
+    /// Returns the reason for a folder inside a folder with the reason `above`.
+    fn below(above: Option<Self>, folder: &Path, places: &Places) -> Option<Self> {
+        if places.documents.iter().any(|place| place == folder) {
+            Self::around(folder, places)
+        } else {
+            above.or_else(|| Self::of(folder, places))
         }
     }
 }
@@ -177,7 +205,7 @@ pub fn roots(paths: &[PathBuf]) -> Result<Vec<PathBuf>, Problem> {
 }
 
 /// Visits all files that the search can compare. A path occurs again if a folder is
-/// inside another one. The files in `places` are protected.
+/// inside another one. The parameter `places` decides which files are protected.
 ///
 /// # Errors
 ///
@@ -185,25 +213,27 @@ pub fn roots(paths: &[PathBuf]) -> Result<Vec<PathBuf>, Problem> {
 pub fn visit(
     roots: &[PathBuf],
     includes_hidden: bool,
-    places: &[PathBuf],
+    places: &Places,
     skipped: &mut Skipped,
     control: &Control,
     add: &mut dyn FnMut(Candidate),
 ) -> Result<(), Problem> {
     for root in roots {
-        let mut folders = root.ancestors();
-        let protection = folders.find_map(|folder| Protection::of(folder, places));
+        let protection = Protection::around(root, places);
         let mut visit = |entry: &Entry, protection: Option<Protection>| {
             let metadata = &entry.metadata;
             if entry.is_hidden() && !includes_hidden {
                 return None;
             }
+            // Each look into such a folder starts a download. The walk counts the entry.
+            if disk::is_cloud_only(metadata) {
+                return None;
+            }
             if metadata.is_dir() {
                 let folder = &entry.path;
-                return (!is_closed(folder))
-                    .then(|| protection.or_else(|| Protection::of(folder, places)));
+                return (!is_closed(folder)).then(|| Protection::below(protection, folder, places));
             }
-            if metadata.is_file() && !disk::is_cloud_only(metadata) {
+            if metadata.is_file() {
                 add(Candidate {
                     path: entry.path.clone(),
                     size: metadata.len(),
@@ -232,7 +262,7 @@ pub fn search(
     roots: &[PathBuf],
     minimum: u64,
     includes_hidden: bool,
-    places: &[PathBuf],
+    places: &Places,
     skipped: &mut Skipped,
     control: &Control,
 ) -> Result<Vec<Vec<Candidate>>, Problem> {
@@ -281,7 +311,13 @@ fn split(
                 Ok(hash) => hashes.entry(hash).or_default().push(file),
                 Err(_) => {
                     control.check()?;
-                    skipped.add_unreadable(&file.path);
+                    // macOS can remove the content from the disk after the walk.
+                    let metadata = fs::symlink_metadata(&file.path);
+                    if metadata.is_ok_and(|metadata| disk::is_cloud_only(&metadata)) {
+                        skipped.cloud += 1;
+                    } else {
+                        skipped.add_unreadable(&file.path);
+                    }
                 }
             }
         }
