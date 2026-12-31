@@ -1,0 +1,18 @@
+[package]
+name = "kogu_data"
+description = "The tools of Kogu for structured data, tables, and queries"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+kogu_tool.workspace = true
+
+[dev-dependencies]
+kogu_tool = { workspace = true, features = ["testing"] }

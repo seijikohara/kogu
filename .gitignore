@@ -1,26 +1,2 @@
-.DS_Store
-node_modules
-/build
-/dist
-/package
-.env
-.env.*
-!.env.example
-vite.config.js.timestamp-*
-vite.config.ts.timestamp-*
-
-# Claude Code
-.claude/settings.local.json
-.claude/scheduled_tasks.lock
+target/
 .claude/worktrees/
-.mcp.json
-CLAUDE.local.md
-
-# Playwright MCP
-.playwright-mcp/
-
-# Superpowers brainstorming (local-only working artifacts)
-.superpowers/
-
-# Swift build artifacts
-src-tauri/swift/**/.build/

@@ -1,0 +1,262 @@
+//! Checks that each crate with tools runs in its tests.
+//!
+//! [`run`] runs a tool as the window does. [`check`] tests the rules that apply to all
+//! tools.
+
+use std::{collections::BTreeSet, path::PathBuf};
+
+use crate::{Clip, Control, Field, Input, Kind, Problem, Report, Tool, Trigger};
+
+/// Texts that no tool may treat as a certain value, and that must not stop the app.
+const ODD_TEXTS: &[&str] = &[
+    " ",
+    "\0",
+    "\u{feff}",
+    "a",
+    "値",
+    "👩‍👩‍👧‍👦",
+    "{",
+    "[1,",
+    "<a",
+    "---",
+    "-----BEGIN",
+    "..",
+    "://",
+    "%",
+    "%zz",
+    "==",
+    "\\u12",
+    "-",
+    "1e999",
+    "99999999999999999999999999",
+    "a\r\nb\r\n",
+    "\u{202e}abc",
+];
+
+/// Runs a tool as the window does: adds the default values, and requires a value for each
+/// required field.
+///
+/// # Errors
+///
+/// Returns the problem of the tool.
+///
+/// # Panics
+///
+/// Panics if a required field has no value.
+pub fn run(tool: &dyn Tool, input: Input) -> Result<Report, Problem> {
+    let input = complete(tool, input);
+    let fields = tool.fields(&input);
+    let missing = input.first_missing(&fields).map(|field| field.id);
+    assert_eq!(missing, None, "{}", tool.info().name);
+    tool.run(&input, &Control::default())
+}
+
+/// Adds the default values. A default can add another field, so the function repeats the
+/// step.
+pub fn complete(tool: &dyn Tool, mut input: Input) -> Input {
+    for _ in 0..4 {
+        let fields = tool.fields(&input);
+        input.complete(&fields);
+    }
+    input
+}
+
+/// Tests the rules that apply to all tools.
+///
+/// - The texts of the description follow the rules of [`crate::Info`].
+/// - Each mode has fields with different identifiers and with a label.
+/// - Each example runs without a problem if the tool only calculates.
+/// - Odd texts do not stop the app.
+///
+/// # Panics
+///
+/// Panics if a tool breaks a rule.
+pub fn check(tools: &[Box<dyn Tool>]) {
+    let ids: BTreeSet<_> = tools.iter().map(|tool| tool.info().id).collect();
+    assert_eq!(ids.len(), tools.len(), "two tools have the same identifier");
+    for tool in tools {
+        check_description(tool.as_ref());
+        let modes: Vec<_> = match tool.modes() {
+            [] => vec![""],
+            modes => modes.iter().map(|mode| mode.id).collect(),
+        };
+        for mode in modes {
+            let input = complete(tool.as_ref(), Input::new(mode));
+            check_fields(tool.as_ref(), &tool.fields(&input));
+            check_example(tool.as_ref(), mode);
+            check_odd_texts(tool.as_ref(), &input);
+        }
+        for text in ODD_TEXTS {
+            let _ = tool.recognize(Clip::Text(text));
+            let _ = tool.receive(text);
+        }
+        let _ = tool.recognize(Clip::Paths(&[PathBuf::from("/missing/file.txt")]));
+        let _ = tool.recognize(Clip::Picture(b"no picture"));
+    }
+}
+
+fn check_description(tool: &dyn Tool) {
+    let info = tool.info();
+    let name = info.name;
+    assert!(!info.id.is_empty() && !name.is_empty() && !info.icon.is_empty());
+    let is_id = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    assert!(info.id.chars().all(is_id), "{name}: {}", info.id);
+    let first = info.summary.chars().next();
+    assert!(first.is_some_and(char::is_uppercase), "{name}: the summary");
+    assert!(!info.summary.ends_with('.'), "{name}: the summary");
+    for word in info.keywords {
+        assert_eq!(*word, word.to_lowercase(), "{name}: the keywords");
+    }
+    if let Some(contacts) = info.contacts {
+        assert!(contacts.ends_with('.'), "{name}: the contacts");
+    }
+}
+
+fn check_fields(tool: &dyn Tool, fields: &[Field]) {
+    let name = tool.info().name;
+    assert!(!fields.is_empty(), "{name} has no field");
+    let ids: BTreeSet<_> = fields.iter().map(|field| field.id).collect();
+    assert_eq!(ids.len(), fields.len(), "{name}: two fields are equal");
+    for field in fields {
+        assert!(!field.label.is_empty(), "{name}: {} has no label", field.id);
+        let help = field.help;
+        assert!(help.is_empty() || help.ends_with('.'), "{name}: {help}");
+        match &field.kind {
+            Kind::Choice { choices, default } => {
+                assert!(
+                    choices.iter().any(|choice| choice.id == *default),
+                    "{name}: {} has no default",
+                    field.id
+                );
+            }
+            Kind::Number {
+                default,
+                minimum,
+                maximum,
+            } => assert!(
+                (minimum..=maximum).contains(&default),
+                "{name}: {}",
+                field.id
+            ),
+            _ => {}
+        }
+    }
+}
+
+fn check_example(tool: &dyn Tool, mode: &'static str) {
+    let name = tool.info().name;
+    let Some(input) = tool.example(mode) else {
+        return;
+    };
+    assert_eq!(input.mode(), mode, "{name}: the example has another mode");
+    let input = complete(tool, input);
+    let fields = tool.fields(&input);
+    let missing = input.first_missing(&fields).map(|field| field.id);
+    assert_eq!(missing, None, "{name}: the example is not complete");
+    if matches!(tool.trigger(&input), Trigger::Live | Trigger::Again { .. }) {
+        let result = tool.run(&input, &Control::default());
+        let parts = result.as_ref().map(|report| report.parts.len());
+        assert!(parts.is_ok_and(|parts| parts > 0), "{name}: {result:?}");
+    }
+}
+
+/// Fills each text of the form with odd texts. Only a tool that calculates runs.
+fn check_odd_texts(tool: &dyn Tool, input: &Input) {
+    for text in ODD_TEXTS {
+        let mut input = input.clone();
+        for field in tool.fields(&input) {
+            if matches!(
+                field.kind,
+                Kind::Text { .. } | Kind::Content { .. } | Kind::Line | Kind::Secret
+            ) {
+                input = input.with(field.id, *text);
+            }
+        }
+        let input = complete(tool, input);
+        let is_complete = input.first_missing(&tool.fields(&input)).is_none();
+        if is_complete && matches!(tool.trigger(&input), Trigger::Live | Trigger::Again { .. }) {
+            let _ = tool.run(&input, &Control::default());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Choice, Group, Info, Language, Text};
+
+    /// A tool that changes the letters of a text.
+    struct Letters {
+        info: &'static Info,
+    }
+
+    static LETTERS: Info = Info {
+        id: "letters",
+        name: "Letters",
+        summary: "Change the letters of a text",
+        group: Group::Text,
+        keywords: &["uppercase"],
+        icon: "type",
+        contacts: None,
+    };
+    static WRONG: Info = Info {
+        summary: "Change the letters of a text.",
+        ..LETTERS
+    };
+    const CASES: &[Choice] = &[
+        Choice::new("upper", "Uppercase"),
+        Choice::new("lower", "Lowercase"),
+    ];
+
+    impl Tool for Letters {
+        fn info(&self) -> &'static Info {
+            self.info
+        }
+
+        fn fields(&self, _: &Input) -> Vec<Field> {
+            vec![
+                Field::text("source", "Text", Language::Plain),
+                Field::choice("case", "Case", CASES),
+            ]
+        }
+
+        fn run(&self, input: &Input, control: &Control) -> Result<Report, Problem> {
+            control.check()?;
+            let text = input.text("source");
+            let text = match input.choice("case") {
+                "upper" => text.to_uppercase(),
+                _ => text.to_lowercase(),
+            };
+            Ok(Report::new().with(Text::new("Result", text, Language::Plain, "letters")))
+        }
+
+        fn example(&self, mode: &'static str) -> Option<Input> {
+            Some(Input::new(mode).with("source", "Kogu"))
+        }
+    }
+
+    #[test]
+    fn a_tool_runs_with_its_defaults() {
+        let tool = Letters { info: &LETTERS };
+        let report = run(&tool, Input::new("").with("source", "abc")).unwrap();
+        assert_eq!(report.first_text(), "ABC");
+        let received = tool.receive("abc").unwrap();
+        assert_eq!(received.text("source"), "abc");
+        check(&[Box::new(tool)]);
+    }
+
+    #[test]
+    #[should_panic(expected = "the summary")]
+    fn a_wrong_description_fails() {
+        check(&[Box::new(Letters { info: &WRONG })]);
+    }
+
+    #[test]
+    #[should_panic(expected = "the same identifier")]
+    fn two_equal_tools_fail() {
+        check(&[
+            Box::new(Letters { info: &LETTERS }),
+            Box::new(Letters { info: &LETTERS }),
+        ]);
+    }
+}

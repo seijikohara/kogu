@@ -1,0 +1,73 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101"
+license = "MIT"
+repository = "https://github.com/seijikohara/kogu"
+publish = false
+
+# A dependency of one crate is in the manifest of the crate.
+[workspace.dependencies]
+kogu_data = { path = "crates/kogu_data" }
+kogu_encode = { path = "crates/kogu_encode" }
+kogu_files = { path = "crates/kogu_files" }
+kogu_macos = { path = "crates/kogu_macos" }
+kogu_network = { path = "crates/kogu_network" }
+kogu_numbers = { path = "crates/kogu_numbers" }
+kogu_reference = { path = "crates/kogu_reference" }
+kogu_security = { path = "crates/kogu_security" }
+kogu_text = { path = "crates/kogu_text" }
+kogu_tool = { path = "crates/kogu_tool" }
+
+# The library contains GPUI, so the app always has a matching version of both.
+gpui-kit = { version = "1.2.0", features = ["syntect"] }
+
+anyhow = "1"
+encoding_rs = "0.8"
+env_logger = "0.11"
+futures-channel = "0.3"
+futures-util = { version = "0.3", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
+jiff = "1"
+log = "0.4"
+objc2 = "0.6"
+objc2-app-kit = "0.3"
+objc2-foundation = "0.3"
+raw-window-handle = "0.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+thiserror = "2"
+
+[workspace.lints.rust]
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+borrow_as_ptr = "warn"
+dbg_macro = "warn"
+missing_errors_doc = "warn"
+ptr_as_ptr = "warn"
+ptr_cast_constness = "warn"
+ref_as_ptr = "warn"
+todo = "warn"
+undocumented_unsafe_blocks = "warn"
+
+# The debug information of the dependencies uses several gigabytes. Line tables are
+# sufficient for a backtrace.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+panic = "abort"

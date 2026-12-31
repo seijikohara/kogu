@@ -1,0 +1,19 @@
+[package]
+name = "kogu_tool"
+description = "The interface between the tools of Kogu and its window"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The checks that each crate with tools runs in its tests.
+testing = []
+
+[dev-dependencies]
+tempfile.workspace = true

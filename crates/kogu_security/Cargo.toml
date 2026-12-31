@@ -1,0 +1,18 @@
+[package]
+name = "kogu_security"
+description = "The tools of Kogu for keys, certificates, and checksums"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+kogu_tool.workspace = true
+
+[dev-dependencies]
+kogu_tool = { workspace = true, features = ["testing"] }
