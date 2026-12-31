@@ -5589,6 +5589,7 @@ dependencies = [
  "sha2",
  "sha3",
  "tempfile",
+ "unicode-normalization",
  "x509-parser",
  "zxcvbn",
 ]

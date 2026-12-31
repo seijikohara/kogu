@@ -338,3 +338,41 @@ fn the_start_page_knows_the_length_of_a_hash() {
     assert_eq!(description(34), None);
     assert!(Hash.recognize(Clip::Text(&"g".repeat(32))).is_none());
 }
+
+/// `shasum --tag` wrote the lines for the same names.
+#[test]
+fn a_line_with_a_method_can_have_a_special_name() {
+    let folder = TempDir::new().unwrap();
+    let paths = ["ba\\ck.txt", "li\nne.txt"].map(|name| folder.path().join(name));
+    for path in &paths {
+        fs::write(path, FOX).unwrap();
+    }
+    let checksums =
+        format!("\\SHA256 (ba\\\\ck.txt) = {FOX_SHA256}\n\\SHA256 (li\\nne.txt) = {FOX_SHA256}\n");
+    let input = Input::new(FILES).with("paths", paths.to_vec());
+    let report = run(input.with("checksums", checksums));
+    assert_eq!(notes(&report), [(Tone::Good, "All 2 files are correct.")]);
+    let expected = format!("\\SHA256 (ba\\\\ck.txt) = {FOX_SHA256}");
+    let report = run(one(FOX).with("expected", expected));
+    assert_eq!(notes(&report)[0].0, Tone::Good);
+}
+
+/// `unicodedata.normalize` of Python returned the two forms of the name. The file system of
+/// macOS treats them as the same name.
+#[test]
+fn a_name_can_have_another_form_of_unicode() {
+    let (composed, decomposed) = ("\u{30ac}.txt", "\u{30ab}\u{3099}.txt");
+    for (file, name) in [(composed, decomposed), (decomposed, composed)] {
+        let folder = TempDir::new().unwrap();
+        let inner = folder.path().join(file);
+        fs::create_dir(&inner).unwrap();
+        let paths = vec![inner.join(file), inner.join("other")];
+        for path in &paths {
+            fs::write(path, FOX).unwrap();
+        }
+        let checksums = format!("{FOX_SHA256}  {name}/{name}\n{FOX_SHA256}  other\n");
+        let input = Input::new(FILES).with("paths", paths);
+        let report = run(input.with("checksums", checksums));
+        assert_eq!(notes(&report), [(Tone::Good, "All 2 files are correct.")]);
+    }
+}
