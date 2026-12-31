@@ -1,0 +1,14 @@
+//! The window and its parts.
+
+pub mod dialogs;
+pub mod page;
+pub mod palette;
+pub mod session;
+pub mod shell;
+pub mod sidebar;
+pub mod start;
+mod title_bar;
+pub mod trail;
+
+pub use page::Page;
+pub use shell::Shell;

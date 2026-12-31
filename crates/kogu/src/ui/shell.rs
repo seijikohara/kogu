@@ -1,0 +1,434 @@
+//! The window with the title bar, the list of the tools, and the page.
+
+use std::collections::BTreeMap;
+
+use gpui_kit::{
+    AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
+    Window,
+    component::{
+        ActiveTheme as _, WindowExt as _,
+        dialog::DialogId,
+        resizable::{ResizableState, h_resizable, resizable_panel},
+        v_flex,
+    },
+    div,
+    prelude::FluentBuilder as _,
+    px,
+};
+use kogu_tool::{Clipping, Input};
+
+use super::{
+    Page, dialogs,
+    page::PageEvent,
+    palette::{self, Purpose},
+    sidebar::{Sidebar, SidebarEvent},
+    start::{Start, StartEvent},
+    trail::{Step, Trail, TrailEvent},
+};
+use crate::{
+    actions::{
+        ClearForm, CloseWindow, CopyResult, FindTool, FocusSidebar, LargerText, LoadExample,
+        MatchSystem, Minimize, NextMode, PreviousMode, Quit, ResetTextSize, RunTool, ShowStart,
+        SmallerText, StopTool, ToggleFavorite, ToggleSidebar, ToggleWrap, UseDark, UseLight,
+        WINDOW_CONTEXT, Zoom,
+    },
+    catalog::Catalog,
+    settings::{Appearance, Settings, Values},
+};
+
+/// The name that GPUI uses to show the area for dropped files.
+const DROP_GROUP: &str = "window";
+const SIDEBAR_WIDTH: f32 = 232.;
+const SIDEBAR_WIDTHS: (f32, f32) = (170., 400.);
+const APP_NAME: &str = "Kogu";
+
+/// The content of the window.
+pub struct Shell {
+    focus: FocusHandle,
+    catalog: Catalog,
+    sidebar: Entity<Sidebar>,
+    start: Entity<Start>,
+    trail: Entity<Trail>,
+    /// The pages of the tools that the user opened. They keep the values and the results
+    /// until the end of the app.
+    pages: BTreeMap<&'static str, Entity<Page>>,
+    /// The tool in the window. `None` is the start page.
+    selected: Option<&'static str>,
+    columns: Entity<ResizableState>,
+    /// The tools with changes that are not on the disk, and an explanation of the loss.
+    unsaved: BTreeMap<&'static str, String>,
+    /// The last question whether the window can close.
+    question: Option<DialogId>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Focusable for Shell {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Shell {
+    pub fn new(catalog: Catalog, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Settings::update(cx, |values| values.keep_tools(&catalog));
+        let sidebar = cx.new(|cx| Sidebar::new(catalog.clone(), cx));
+        let start = cx.new(|cx| Start::new(catalog.clone(), window, cx));
+        let trail = cx.new(|_| Trail::new(catalog.clone()));
+        let subscriptions = vec![
+            cx.observe_window_appearance(window, |_, _, cx| Settings::apply(cx)),
+            cx.observe_global::<Settings>(|_, cx| cx.notify()),
+            cx.on_focus_lost(window, |this, window, cx| this.restore_focus(window, cx)),
+            cx.subscribe_in(&sidebar, window, |this, _, event, window, cx| {
+                let SidebarEvent::Open(id) = *event;
+                this.open_tool(id, None, window, cx);
+            }),
+            cx.subscribe_in(&start, window, |this, _, event, window, cx| {
+                let StartEvent::Open(id, input) = event.clone();
+                this.open_tool(id, Some(input), window, cx);
+            }),
+            cx.subscribe_in(&trail, window, |this, _, event, window, cx| {
+                let TrailEvent(step) = event.clone();
+                this.open_tool(step.tool, Some(step.input), window, cx);
+            }),
+        ];
+        let shell = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            shell
+                .update(cx, |shell, cx| shell.can_close(window, cx))
+                .unwrap_or(true)
+        });
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        start.update(cx, |start, cx| start.focus(window, cx));
+        Self {
+            focus,
+            catalog,
+            sidebar,
+            start,
+            trail,
+            pages: BTreeMap::new(),
+            selected: None,
+            columns: cx.new(|_| ResizableState::default()),
+            unsaved: BTreeMap::new(),
+            question: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    pub fn catalog(&self) -> &Catalog {
+        &self.catalog
+    }
+
+    pub fn sidebar(&self) -> &Entity<Sidebar> {
+        &self.sidebar
+    }
+
+    pub fn start(&self) -> &Entity<Start> {
+        &self.start
+    }
+
+    pub fn trail(&self) -> &Entity<Trail> {
+        &self.trail
+    }
+
+    /// Returns the page of the tool in the window. The start page is `None`.
+    pub fn page(&self) -> Option<&Entity<Page>> {
+        self.pages.get(self.selected?)
+    }
+
+    /// Shows a tool. With an input, the tool runs for it. Otherwise the page still has its
+    /// earlier values and its earlier result.
+    pub fn open_tool(
+        &mut self,
+        id: &str,
+        input: Option<Input>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tool) = self.catalog.find(id).cloned() else {
+            return;
+        };
+        let info = tool.info();
+        let page = self.pages.get(info.id).cloned().unwrap_or_else(|| {
+            let page = cx.new(|cx| Page::new(tool, window, cx));
+            // The title bar shows the state of the page.
+            cx.observe(&page, |_, _, cx| cx.notify()).detach();
+            cx.subscribe_in(&page, window, |this, _, event, window, cx| {
+                let PageEvent::Use(clipping) = event;
+                this.use_value(clipping.clone(), window, cx);
+            })
+            .detach();
+            self.pages.insert(info.id, page.clone());
+            page
+        });
+        if let Some(input) = input {
+            page.update(cx, |page, cx| page.load(input, window, cx));
+        }
+        self.selected = Some(info.id);
+        self.sidebar
+            .update(cx, |sidebar, cx| sidebar.mark(Some(info.id), cx));
+        Settings::update(cx, |values| values.remember(info.id));
+        window.set_window_title(&format!("{} – {APP_NAME}", info.name));
+        self.focus_content(window, cx);
+        cx.notify();
+    }
+
+    /// Moves the keyboard focus to the first field of the tool or of the start page.
+    fn focus_content(&self, window: &mut Window, cx: &mut Context<Self>) {
+        // The commands need a focus in the window if the tool has no field for a text.
+        self.focus.focus(window, cx);
+        if let Some(page) = self.page() {
+            page.update(cx, |page, cx| page.focus(window, cx));
+        } else {
+            self.start.update(cx, |start, cx| start.focus(window, cx));
+        }
+    }
+
+    /// Selects a new focus after the element with the focus disappeared. A mode can have
+    /// other fields, and a button can disappear after a click.
+    fn restore_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if !window.has_active_dialog(cx) {
+            self.focus_content(window, cx);
+        } else if let Some(focus) = window.focus_lost_restore_target(cx) {
+            focus.focus(window, cx);
+        }
+    }
+
+    /// Opens a tool with a value from the present tool, and adds both to the trail.
+    pub fn connect_tool(
+        &mut self,
+        id: &'static str,
+        input: Input,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(page) = self.page() {
+            let page = page.read(cx);
+            let from = Step {
+                tool: page.tool().info().id,
+                input: page.input(cx),
+            };
+            let to = Step {
+                tool: id,
+                input: input.clone(),
+            };
+            self.trail
+                .update(cx, |trail, cx| trail.connect(from, to, cx));
+        }
+        self.open_tool(id, Some(input), window, cx);
+    }
+
+    /// Shows the page for a value without a tool.
+    pub fn show_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.selected = None;
+        self.sidebar
+            .update(cx, |sidebar, cx| sidebar.mark(None, cx));
+        window.set_window_title(APP_NAME);
+        self.focus_content(window, cx);
+        cx.notify();
+    }
+
+    /// Shows the tools for a value from outside the window: a dropped file, a file from
+    /// the Finder, or the service "Open in Kogu".
+    pub fn receive(&mut self, clipping: Clipping, window: &mut Window, cx: &mut Context<Self>) {
+        self.start
+            .update(cx, |start, cx| start.show(clipping, window, cx));
+        self.show_start(window, cx);
+    }
+
+    /// Asks for the tool that gets a part of a result.
+    pub fn use_value(&mut self, clipping: Clipping, window: &mut Window, cx: &mut Context<Self>) {
+        palette::open(Purpose::Use(clipping), self.catalog.clone(), window, cx);
+    }
+
+    /// Tells the window that a tool has changes that are not on the disk. The window asks
+    /// before it closes. `loss` explains what the user loses, as a sentence, and `None`
+    /// means that all changes are on the disk.
+    pub fn set_unsaved(&mut self, tool: &'static str, loss: Option<String>) {
+        match loss {
+            Some(loss) => self.unsaved.insert(tool, loss),
+            None => self.unsaved.remove(tool),
+        };
+    }
+
+    /// Returns whether the window has no unsaved changes. Otherwise it asks the user, and
+    /// closes after the confirmation.
+    fn can_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.unsaved.is_empty() {
+            return true;
+        }
+        // The user can repeat the request while the question is open.
+        let is_asking = self.question.is_some() && window.active_dialog(cx) == self.question;
+        if !is_asking {
+            let losses: Vec<&str> = self.unsaved.values().map(String::as_str).collect();
+            let shell = cx.weak_entity();
+            let close = move |window: &mut Window, cx: &mut App| {
+                // The end of the app asks the window again.
+                let _ = shell.update(cx, |shell, _| shell.unsaved.clear());
+                window.remove_window();
+            };
+            let title = "Close Kogu and discard the changes?";
+            let id = dialogs::confirm(title, "Close", losses.join(" "), close, window, cx);
+            self.question = Some(id);
+        }
+        false
+    }
+
+    /// Returns whether the app can quit now. Otherwise the window asks the user.
+    pub fn can_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let can_quit = self.can_close(window, cx);
+        if !can_quit {
+            // The request can come from the Dock while another app is active.
+            cx.activate(true);
+            window.activate_window();
+        }
+        can_quit
+    }
+
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.can_close(window, cx) {
+            window.remove_window();
+        }
+    }
+
+    fn render_content(&self, cx: &mut Context<Self>) -> AnyElement {
+        let page = match self.page() {
+            Some(page) => page.clone().into_any_element(),
+            None => self.start.clone().into_any_element(),
+        };
+        let page = v_flex()
+            .size_full()
+            .min_w_0()
+            .bg(cx.theme().background)
+            .child(div().flex_1().min_h_0().child(page))
+            .child(div().flex_none().child(self.trail.clone()));
+        if Settings::get(cx).hides_sidebar {
+            return page.into_any_element();
+        }
+        h_resizable("columns")
+            .with_state(&self.columns)
+            .child(
+                resizable_panel()
+                    .size(px(SIDEBAR_WIDTH))
+                    .size_range(px(SIDEBAR_WIDTHS.0)..px(SIDEBAR_WIDTHS.1))
+                    .fixed()
+                    .child(self.sidebar.clone()),
+            )
+            .child(resizable_panel().child(page))
+            .into_any_element()
+    }
+
+    /// Adds the commands that work in every state of the window.
+    fn add_app_commands<E: gpui_kit::InteractiveElement>(element: E, cx: &mut Context<Self>) -> E {
+        let look = |appearance: Appearance| {
+            move |cx: &mut App| Settings::update(cx, |values| values.appearance = appearance)
+        };
+        let (system, light, dark) = (
+            look(Appearance::System),
+            look(Appearance::Light),
+            look(Appearance::Dark),
+        );
+        element
+            .on_action(cx.listener(|this, _: &Quit, window, cx| this.close(window, cx)))
+            .on_action(cx.listener(|this, _: &CloseWindow, window, cx| this.close(window, cx)))
+            .on_action(|_: &Minimize, window, _| window.minimize_window())
+            .on_action(|_: &Zoom, window, _| window.zoom_window())
+            .on_action(cx.listener(|this, _: &FindTool, window, cx| {
+                palette::open(Purpose::Find, this.catalog.clone(), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowStart, window, cx| {
+                this.show_start(window, cx);
+            }))
+            .on_action(|_: &ToggleSidebar, _, cx| {
+                Settings::update(cx, |values| values.hides_sidebar = !values.hides_sidebar);
+            })
+            .on_action(cx.listener(|this, _: &FocusSidebar, window, cx| {
+                Settings::update(cx, |values| values.hides_sidebar = false);
+                this.sidebar
+                    .update(cx, |sidebar, cx| sidebar.focus(window, cx));
+            }))
+            .on_action(|_: &ToggleWrap, _, cx| {
+                Settings::update(cx, |values| values.wraps_lines = !values.wraps_lines);
+            })
+            .on_action(move |_: &MatchSystem, _, cx| system(cx))
+            .on_action(move |_: &UseLight, _, cx| light(cx))
+            .on_action(move |_: &UseDark, _, cx| dark(cx))
+            .on_action(|_: &LargerText, _, cx| {
+                Settings::update(cx, |values| values.change_text_size(true));
+            })
+            .on_action(|_: &SmallerText, _, cx| {
+                Settings::update(cx, |values| values.change_text_size(false));
+            })
+            .on_action(|_: &ResetTextSize, _, cx| {
+                Settings::update(cx, Values::reset_text_size);
+            })
+    }
+
+    /// Adds the commands of a tool. macOS disables their menu items on the start page.
+    fn add_tool_commands<E: gpui_kit::InteractiveElement>(element: E, page: &Entity<Page>) -> E {
+        let (run, stop, example, clear) = (page.clone(), page.clone(), page.clone(), page.clone());
+        let (copy, next, previous, favorite) =
+            (page.clone(), page.clone(), page.clone(), page.clone());
+        element
+            .on_action(move |_: &RunTool, window, cx| {
+                run.update(cx, |page, cx| page.run(window, cx));
+            })
+            .on_action(move |_: &StopTool, _, cx| stop.update(cx, Page::stop))
+            .on_action(move |_: &LoadExample, window, cx| {
+                example.update(cx, |page, cx| page.load_example(window, cx));
+            })
+            .on_action(move |_: &ClearForm, window, cx| {
+                clear.update(cx, |page, cx| page.clear(window, cx));
+            })
+            .on_action(move |_: &CopyResult, window, cx| {
+                copy.update(cx, |page, cx| page.copy_result(window, cx));
+            })
+            .on_action(move |_: &NextMode, window, cx| {
+                next.update(cx, |page, cx| page.step_mode(true, window, cx));
+            })
+            .on_action(move |_: &PreviousMode, window, cx| {
+                previous.update(cx, |page, cx| page.step_mode(false, window, cx));
+            })
+            .on_action(move |_: &ToggleFavorite, _, cx| {
+                let id = favorite.read(cx).tool().info().id;
+                Settings::update(cx, |values| values.toggle_favorite(id));
+            })
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (background, foreground, accent) = (theme.background, theme.foreground, theme.primary);
+        let content = v_flex()
+            .id("window")
+            .group(DROP_GROUP)
+            .key_context(WINDOW_CONTEXT)
+            .track_focus(&self.focus)
+            .size_full()
+            .bg(background)
+            .text_color(foreground)
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                this.receive(Clipping::Paths(paths.paths().to_vec()), window, cx);
+            }));
+        Self::add_app_commands(content, cx)
+            .when_some(self.page(), |this, page| {
+                Self::add_tool_commands(this, page)
+            })
+            .child(self.render_title_bar(window, cx))
+            .child(div().flex_1().min_h_0().child(self.render_content(cx)))
+            .when(self.selected.is_none(), |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .inset_2()
+                        .invisible()
+                        .border_2()
+                        .border_color(accent)
+                        .bg(accent.opacity(0.12))
+                        .group_drag_over::<ExternalPaths>(DROP_GROUP, |style| style.visible()),
+                )
+            })
+    }
+}
