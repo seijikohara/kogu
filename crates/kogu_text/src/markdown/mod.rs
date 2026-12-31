@@ -12,7 +12,7 @@ use kogu_tool::{
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use crate::outcome::{self, BYTE_ORDER_MARK, sentence_list};
+use crate::outcome::{self, sentence_list};
 
 static INFO: Info = Info {
     id: "markdown",
@@ -71,13 +71,13 @@ impl Tool for Markdown {
 
     fn run(&self, input: &Input, control: &Control) -> Result<Report, Problem> {
         let source = outcome::read(input, "source")?;
-        let source = source.trim_start_matches(BYTE_ORDER_MARK);
+        let (source, has_mark) = outcome::split_mark(&source);
         let arena = Arena::new();
         let options = options();
         let root = comrak::try_parse_document(&arena, source, &options, &|| control.is_canceled())
             .map_err(|_| Problem::canceled())?;
         control.check()?;
-        let mut report = Report::new();
+        let mut report = outcome::note_mark(Report::new(), has_mark);
         let to = input.choice("to");
         let front_matter = front_matter(root);
         if front_matter > 0 && to != CONTENTS {
@@ -260,6 +260,7 @@ fn file_title(path: &Path) -> Option<String> {
     let file = fs::File::open(path).ok()?;
     file.take(RECOGNIZED_START).read_to_end(&mut start).ok()?;
     let start = String::from_utf8_lossy(&start);
+    let (start, _) = outcome::split_mark(&start);
     let title = start.lines().find_map(|line| line.strip_prefix("# "))?;
     let title = title.trim();
     (!title.is_empty() && title.len() <= 100).then(|| title.to_owned())

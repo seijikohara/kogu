@@ -145,6 +145,7 @@ fn run(input: &Input, control: &Control) -> Result<Report, Problem> {
         Engine::Backtracking
     };
     let text = outcome::read(input, "source")?;
+    let (text, has_mark) = outcome::split_mark(&text);
     if engine == Engine::Backtracking && text.len() > BACKTRACKING_TEXT_LIMIT {
         let limit = format::bytes(BACKTRACKING_TEXT_LIMIT as u64);
         let message = format!("The text is longer than {limit}, the limit of the engine.");
@@ -164,14 +165,14 @@ fn run(input: &Input, control: &Control) -> Result<Report, Problem> {
         "" => None,
         replacement => Some(Replacement::parse(replacement, &compiled.names)?),
     };
-    let found = compiled.find(&text, Instant::now() + TIME_LIMIT, control)?;
+    let found = compiled.find(text, Instant::now() + TIME_LIMIT, control)?;
     control.check()?;
 
     let nodes = syntax::parse(pattern, flags, engine == Engine::Backtracking);
     let count = found.matches.len();
     let mut report = Report::new();
     if let Some(stop) = &found.stop {
-        report = stop_note(report, stop, &text);
+        report = stop_note(report, stop, text);
     }
     report = report.note(
         Tone::Plain,
@@ -200,19 +201,20 @@ fn run(input: &Input, control: &Control) -> Result<Report, Problem> {
         let text = format!("The colors and the table contain only the first {limit} matches.");
         report = report.note(Tone::Caution, text);
     }
+    report = outcome::note_mark(report, has_mark);
     let shown = &found.matches[..count.min(SHOWN_MATCHES)];
     report.push(Marks {
         title: "Matches".to_owned(),
-        content: text.clone(),
+        content: text.to_owned(),
         marks: marks(shown, &compiled.names),
     });
     if let Some(replacement) = replacement {
-        let replaced = replace(&text, &found.matches, &replacement, control)?;
+        let replaced = replace(text, &found.matches, &replacement, control)?;
         let title = "Replaced text";
         outcome::push_text(&mut report, title, replaced, Language::Plain, "replaced");
     }
     if count > 0 {
-        report.push(table(&text, shown, &compiled.names));
+        report.push(table(text, shown, &compiled.names));
     }
     report.push(Tree {
         title: "Explanation".to_owned(),

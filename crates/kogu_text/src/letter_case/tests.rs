@@ -144,3 +144,17 @@ fn kana_have_two_syllabaries() {
         "ヒラガナ ヴヵヽー 漢字"
     );
 }
+
+#[test]
+fn a_byte_order_mark_is_no_letter() {
+    assert_eq!(changed("\u{feff}userName\n", "kebab"), "user-name\n");
+    assert_eq!(changed("\u{feff}user name", "title"), "User Name");
+    let input = Input::new("").with("source", "\u{feff}userName");
+    let report = run(&LetterCase, input).unwrap();
+    assert_eq!(report.fact("camelCase"), Some("userName"));
+    let Some(Part::Note(note)) = report.parts.first() else {
+        panic!("{report:?}");
+    };
+    let expected = "The text starts with a byte order mark. The result does not contain the mark.";
+    assert_eq!(note.text, expected);
+}

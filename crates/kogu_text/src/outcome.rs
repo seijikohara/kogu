@@ -32,6 +32,24 @@ pub fn read(input: &Input, id: &'static str) -> Result<String, Problem> {
     Ok(text.into_owned())
 }
 
+/// Returns a text without the byte order mark at its start, and whether it had the mark.
+pub fn split_mark(text: &str) -> (&str, bool) {
+    match text.strip_prefix(BYTE_ORDER_MARK) {
+        Some(rest) => (rest, true),
+        None => (text, false),
+    }
+}
+
+/// Adds a sentence if the source had a byte order mark, because the result has no mark.
+pub fn note_mark(report: Report, has_mark: bool) -> Report {
+    if has_mark {
+        let text = "The text starts with a byte order mark. The result does not contain the mark.";
+        report.note(Tone::Plain, text)
+    } else {
+        report
+    }
+}
+
 /// Adds a text. The window shows only the start of a very long text, so the function
 /// also adds a file with the complete text.
 pub fn push_text(

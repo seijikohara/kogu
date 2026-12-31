@@ -147,3 +147,66 @@ fn a_split_needs_a_separator() {
 fn an_escape_is_one_character() {
     assert_eq!(unescape("\\t\\n\\r\\\\n\\x\\"), "\t\n\r\\n\\x\\");
 }
+
+#[test]
+fn a_byte_order_mark_is_no_part_of_an_entry() {
+    let mark = "The text starts with a byte order mark. The result does not contain the mark.";
+    let compared = |first: &str, second: &str| {
+        let input = Input::new(COMPARE);
+        run(&Lists, input.with("source", first).with("other", second)).unwrap()
+    };
+    let notes = |report: &Report| -> Vec<String> {
+        let notes = report.parts.iter().filter_map(|part| match part {
+            Part::Note(note) => Some(note.text.clone()),
+            _ => None,
+        });
+        notes.collect()
+    };
+    let equal = "Both lists contain the same entries.";
+    let cases = [
+        (
+            "\u{feff}a\nb\n",
+            "b\na\n",
+            Some("Only the first list starts with a byte order mark."),
+        ),
+        (
+            "a\nb\n",
+            "\u{feff}b\na\n",
+            Some("Only the second list starts with a byte order mark."),
+        ),
+        (
+            "\u{feff}a\nb\n",
+            "\u{feff}b\na\n",
+            Some("Both lists start with a byte order mark."),
+        ),
+        ("a\nb\n", "b\na\n", None),
+    ];
+    for (first, second, expected) in cases {
+        let report = compared(first, second);
+        let notes = notes(&report);
+        assert_eq!(notes[0], equal);
+        assert_eq!(notes.get(1).map(String::as_str), expected);
+        assert_eq!(texts(&report)[0], ("In both lists", "a\nb\n"));
+    }
+    let report = cleaned("\u{feff}a\nb\na\n", |input| input);
+    assert_eq!(report.first_text(), "a\nb\n");
+    assert_eq!(notes(&report), [mark]);
+    for (task, expected) in [("join", "'a','b'"), (SPLIT, "'a'\n'b'\n")] {
+        let input = Input::new(JOIN)
+            .with(
+                "source",
+                if task == SPLIT {
+                    "\u{feff}a,b"
+                } else {
+                    "\u{feff}a\nb"
+                },
+            )
+            .with("separator", ",")
+            .with("prefix", "'")
+            .with("suffix", "'")
+            .with_choice("task", if task == SPLIT { SPLIT } else { TASKS[0].id });
+        let report = run(&Lists, input).unwrap();
+        assert_eq!(report.first_text(), expected);
+        assert_eq!(notes(&report), [mark]);
+    }
+}

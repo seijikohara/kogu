@@ -159,9 +159,19 @@ fn the_table_of_contents_links_to_the_headings() {
 fn the_preview_contains_the_source_without_metadata() {
     let source = "\u{feff}---\r\ntitle: A\r\n---\r\n\r\n# 見出し\r\n\r\nfive words are in here\r\n";
     let report = converted(PREVIEW, source);
-    let [Part::Note(_), Part::Markdown(text), Part::Facts(_)] = &report.parts[..] else {
+    let [
+        Part::Note(mark),
+        Part::Note(_),
+        Part::Markdown(text),
+        Part::Facts(_),
+    ] = &report.parts[..]
+    else {
         panic!("{report:?}");
     };
+    assert_eq!(
+        mark.text,
+        "The text starts with a byte order mark. The result does not contain the mark."
+    );
     assert!(!text.contains("title"), "{text:?}");
     assert!(text.contains("# 見出し"), "{text:?}");
     assert_eq!(report.fact("Headings"), Some("1"));
@@ -236,6 +246,9 @@ fn the_start_page_recognizes_markdown() {
     assert_eq!(recognition.confidence, Confidence::Likely);
     assert_eq!(recognition.description, "Markdown, Trail Notes");
     run(&Markdown, recognition.input).unwrap();
+    fs::write(&file, "\u{feff}# Trail Notes\n").unwrap();
+    let recognition = Markdown.recognize(Clip::Paths(std::slice::from_ref(&file)));
+    assert_eq!(recognition.unwrap().description, "Markdown, Trail Notes");
     let missing = folder.path().join("b.md");
     assert!(Markdown.recognize(Clip::Paths(&[missing])).is_none());
 }

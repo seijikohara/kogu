@@ -245,9 +245,11 @@ fn compare(input: &Input, control: &Control) -> Result<Report, Problem> {
     let (trims, ignores_case) = (input.is_on("trims"), input.is_on("ignores_case"));
     let source = outcome::read(input, "source")?;
     let other = outcome::read(input, "other")?;
-    let first = Set::new(&source, trims, ignores_case);
+    let (source, first_mark) = outcome::split_mark(&source);
+    let (other, second_mark) = outcome::split_mark(&other);
+    let first = Set::new(source, trims, ignores_case);
     control.check()?;
-    let second = Set::new(&other, trims, ignores_case);
+    let second = Set::new(other, trims, ignores_case);
     control.check()?;
     let only_first = first.filter(&second, false);
     let only_second = second.filter(&first, false);
@@ -264,6 +266,15 @@ fn compare(input: &Input, control: &Control) -> Result<Report, Problem> {
     } else if both.is_empty() {
         report = report.note(Tone::Plain, "The lists have no common entry.");
     }
+    let mark = match (first_mark, second_mark) {
+        (true, true) => Some("Both lists start with a byte order mark."),
+        (true, false) => Some("Only the first list starts with a byte order mark."),
+        (false, true) => Some("Only the second list starts with a byte order mark."),
+        (false, false) => None,
+    };
+    if let Some(mark) = mark {
+        report = report.note(Tone::Plain, mark);
+    }
     let results = [
         ("Only in the first list", only_first, "only-first"),
         ("Only in the second list", only_second, "only-second"),
@@ -277,7 +288,7 @@ fn compare(input: &Input, control: &Control) -> Result<Report, Problem> {
             .map(|(title, lines, _)| Fact::new(*title, count(lines.len()))),
     );
     report = report.facts("Entries", facts);
-    let end = line_end(&source);
+    let end = line_end(source);
     for (title, lines, file_name) in results {
         if !lines.is_empty() {
             let text = write(&lines, end);
@@ -289,8 +300,9 @@ fn compare(input: &Input, control: &Control) -> Result<Report, Problem> {
 
 fn clean(input: &Input, control: &Control) -> Result<Report, Problem> {
     let source = outcome::read(input, "source")?;
+    let (source, has_mark) = outcome::split_mark(&source);
     let line_count = source.lines().count();
-    let mut lines = entries(&source, input.is_on("trims"));
+    let mut lines = entries(source, input.is_on("trims"));
     let empty = line_count - lines.len();
     let present = lines.len();
     let counts = input
@@ -313,7 +325,7 @@ fn clean(input: &Input, control: &Control) -> Result<Report, Problem> {
     };
     order::sort(&mut lines, order);
     control.check()?;
-    let end = line_end(&source);
+    let end = line_end(source);
     let mut text = write(&lines, end);
     if !source.ends_with('\n') {
         // The result has a line end after its last line only if the source has one.
@@ -326,7 +338,7 @@ fn clean(input: &Input, control: &Control) -> Result<Report, Problem> {
     if empty > 0 {
         facts.push(Fact::new("Removed empty lines", count(empty)));
     }
-    let mut report = Report::new();
+    let mut report = outcome::note_mark(Report::new(), has_mark);
     outcome::push_text(&mut report, "List", text, Language::Plain, "list");
     report = report.facts("Information", facts);
     if let Some((table, length)) = counts {
@@ -406,6 +418,7 @@ fn split_separator(separator: &str, trims: bool) -> Result<&str, Problem> {
 
 fn join(input: &Input, control: &Control) -> Result<Report, Problem> {
     let source = outcome::read(input, "source")?;
+    let (source, has_mark) = outcome::split_mark(&source);
     let trims = input.is_on("trims");
     let splits = input.choice("task") == SPLIT;
     let separator = unescape(input.text("separator"));
@@ -413,7 +426,7 @@ fn join(input: &Input, control: &Control) -> Result<Report, Problem> {
     let suffix = unescape(input.text("suffix"));
     let parts: Vec<&str> = if splits {
         // The last line end of the text is no part of the last entry.
-        let source = source.strip_suffix('\n').unwrap_or(&source);
+        let source = source.strip_suffix('\n').unwrap_or(source);
         let source = source.strip_suffix('\r').unwrap_or(source);
         let parts = source.split(split_separator(&separator, trims)?);
         if trims {
@@ -423,7 +436,7 @@ fn join(input: &Input, control: &Control) -> Result<Report, Problem> {
             parts.collect()
         }
     } else {
-        entries(&source, trims)
+        entries(source, trims)
     };
     control.check()?;
     let entries: Vec<_> = parts
@@ -436,7 +449,7 @@ fn join(input: &Input, control: &Control) -> Result<Report, Problem> {
         entries.join(&separator)
     };
     let title = if splits { "Lines" } else { "Joined text" };
-    let mut report = Report::new();
+    let mut report = outcome::note_mark(Report::new(), has_mark);
     outcome::push_text(&mut report, title, text, Language::Plain, "list");
     let facts = vec![Fact::new("Entries", count(entries.len()))];
     Ok(report.facts("Information", facts))

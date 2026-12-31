@@ -396,6 +396,19 @@ fn patterns_with_slashes_are_recognized() {
 }
 
 #[test]
+fn a_byte_order_mark_is_no_part_of_the_text() {
+    let mark = "The text starts with a byte order mark. The result does not contain the mark.";
+    for engine in [BACKTRACKING, LINEAR] {
+        let input = input(r"^\w+", "\u{feff}key: value").with("replacement", "name");
+        let report = run(&Regex, input.with_choice("engine", engine)).unwrap();
+        let expected = [(Tone::Plain, "The text has 1 match."), (Tone::Plain, mark)];
+        assert_eq!(notes(&report), expected);
+        assert_eq!(rows(&report)[0][..4], ["1", "1", "1", "key"]);
+        assert_eq!(report.first_text(), "name: value");
+    }
+}
+
+#[test]
 fn many_matches_have_a_limit_in_the_window() {
     let text = "a\n".repeat(20_000);
     let deadline = Instant::now() + Duration::from_secs(60);

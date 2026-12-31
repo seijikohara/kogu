@@ -79,9 +79,11 @@ impl Tool for LetterCase {
 
     fn run(&self, input: &Input, control: &Control) -> Result<Report, Problem> {
         let source = outcome::read(input, "source")?;
+        let (source, has_mark) = outcome::split_mark(&source);
+        let mut report = outcome::note_mark(Report::new(), has_mark);
         let form = input.choice("form");
         if form == ALL {
-            return all_forms(&source, control);
+            return all_forms(report, source, control);
         }
         let mut result = String::with_capacity(source.len());
         for (index, line) in source.split_inclusive('\n').enumerate() {
@@ -97,7 +99,6 @@ impl Tool for LetterCase {
         }
         let choice = FORMS.iter().find(|choice| choice.id == form);
         let title = choice.map_or("Result", |choice| choice.label);
-        let mut report = Report::new();
         outcome::push_text(&mut report, title, result, Language::Plain, "text");
         Ok(report)
     }
@@ -137,7 +138,7 @@ fn convert(text: &str, form: &str) -> String {
 
 /// Returns a line in each form. The forms for Japanese are only useful for a text with
 /// other characters than ASCII.
-fn all_forms(source: &str, control: &Control) -> Result<Report, Problem> {
+fn all_forms(mut report: Report, source: &str, control: &Control) -> Result<Report, Problem> {
     let forms = &FORMS[1..];
     let forms = if source.is_ascii() {
         &forms[..forms.len() - WIDTH_FORMS]
@@ -148,7 +149,6 @@ fn all_forms(source: &str, control: &Control) -> Result<Report, Problem> {
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty());
-    let mut report = Report::new();
     let (first, second) = (lines.next(), lines.next());
     let Some(first) = first else {
         return Ok(report.note(Tone::Plain, "The text contains only spaces."));
