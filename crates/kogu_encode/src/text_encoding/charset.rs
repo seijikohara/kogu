@@ -76,7 +76,7 @@ pub fn detect(bytes: &[u8], is_part: bool) -> (&'static Encoding, &'static str) 
     if let Some(encoding) = detect_utf16(start) {
         return (encoding, "from the zeros between the letters");
     }
-    // Two of these bytes in a row select the characters of Japan.
+    // The escape selects the characters of the Japanese standard JIS X 0208.
     let has_japanese = start
         .windows(3)
         .any(|part| matches!(part, [0x1B, b'$', b'@' | b'B']));

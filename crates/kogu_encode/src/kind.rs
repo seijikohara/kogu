@@ -108,8 +108,8 @@ const SIGNATURES: &[(usize, &[u8], Kind)] = &[
     (8, b"WAVE", kind("WAVE audio", "audio/wav", "wav")),
 ];
 
-/// The length of a BMP file is at this position. The signature has only two bytes, so
-/// the length decides.
+/// The position of the length in a BMP file. The signature has only two bytes, so the
+/// length decides.
 const BMP_LENGTH: std::ops::Range<usize> = 2..6;
 
 /// The part of a text that shows whether the text is SVG or HTML.
@@ -136,12 +136,12 @@ pub fn from_signature(bytes: &[u8]) -> Option<Kind> {
 /// Returns the type of bytes: the type of the signature, the type of the text, or the
 /// type for all other data.
 pub fn of(bytes: &[u8]) -> Kind {
-    if let Some(kind) = from_signature(bytes) {
-        return kind;
-    }
-    match readable(bytes) {
-        Some(text) => of_text(text),
-        None => BINARY,
+    match (from_signature(bytes), readable(bytes)) {
+        // Some signatures are letters, so a text can start with them. A PDF document can
+        // have only readable characters.
+        (Some(kind), text) if text.is_none() || kind.extension == "pdf" => kind,
+        (_, Some(text)) => of_text(text),
+        (_, None) => BINARY,
     }
 }
 
@@ -206,6 +206,8 @@ mod tests {
         assert_eq!(name(b"%PDF-1.7\n"), "PDF document");
         assert_eq!(name(b"BM\x08\0\0\0\0\0"), "BMP image");
         assert_eq!(name(b"BM is a text"), "Text");
+        assert_eq!(name(b"ID3 is a text"), "Text");
+        assert_eq!(name(b"ID3\x04\0"), "MP3 audio");
         assert_eq!(name(b"\0\x01"), "Binary data");
         assert_eq!(name(b"\xff"), "Binary data");
         assert_eq!(name(b""), "Text");

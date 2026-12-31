@@ -282,7 +282,7 @@ fn double_quoted(text: &str, start: usize, output: &mut Output) -> Result<usize,
         match character {
             '"' => return Ok(next),
             '\\' => match text[next..].chars().next() {
-                // Only these characters lose the backslash.
+                // The backslash stays before all other characters.
                 Some(escaped @ ('$' | '`' | '"' | '\\')) => {
                     output.character(escaped)?;
                     index += 1;

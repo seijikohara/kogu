@@ -80,6 +80,8 @@ const EXPANDED_LIMIT: usize = 200_000_000;
 const LIVE_LIMIT: usize = 300_000;
 /// The start of gzip data in Base64.
 const GZIP_BASE64: &str = "H4sI";
+/// The part of a long text that the start page examines, in bytes.
+const RECOGNIZED_START: usize = 65_536;
 /// The shortest gzip data has 20 bytes, and Base64 writes them with 28 characters.
 const GZIP_BASE64_LENGTH: usize = 28;
 
@@ -136,11 +138,12 @@ impl Tool for Compress {
         let input = Input::new(EXPAND).with_choice("algorithm", DETECT);
         let (input, description) = match clip {
             Clip::Text(text) => {
+                let start = &text.as_bytes()[..text.len().min(RECOGNIZED_START)];
+                let is_base64 =
+                    |byte: &u8| byte.is_ascii_alphanumeric() || b"+/=\r\n".contains(byte);
                 let is_gzip = text.starts_with(GZIP_BASE64)
                     && text.len() >= GZIP_BASE64_LENGTH
-                    && text
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || b"+/=\r\n".contains(&byte));
+                    && start.iter().all(is_base64);
                 let description = is_gzip.then(|| "gzip data in Base64".to_owned())?;
                 (input.with("source", text), description)
             }

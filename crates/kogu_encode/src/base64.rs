@@ -289,13 +289,8 @@ fn recognize(text: &str) -> Option<(Confidence, String)> {
     };
     let decode = |text: &str, alphabet| codec::decode(text, alphabet, &Control::default()).ok();
     if let Some(url) = data_url(text) {
-        let data = &text[url.start..];
-        let is_complete = url.is_base64
-            && data
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"+/=%-_ \r\n".contains(&c));
-        let start = sample(data);
-        if !is_complete || start.is_empty() {
+        let start = sample(&text[url.start..]);
+        if !url.is_base64 || start.is_empty() {
             return None;
         }
         let bytes = decode(&start, Alphabet::Base64)?;
