@@ -3,7 +3,10 @@
 //! To add a type, implement [`Content`] here and [`Section`](crate::section::Section) in a
 //! new module, and select the section in [`create`].
 
+mod download;
 mod facts;
+mod meter;
+mod note;
 mod pending;
 mod text;
 
@@ -93,10 +96,10 @@ pub fn create(
     cx: &mut App,
 ) -> Box<dyn AnySection> {
     let create = match &report.parts[index] {
-        Part::Note(_) => section::<pending::Pending<Note>>,
+        Part::Note(_) => section::<note::NoteSection>,
         Part::Facts(_) => section::<facts::FactsSection>,
-        Part::Meter(_) => section::<pending::Pending<Meter>>,
-        Part::Download(_) => section::<pending::Pending<Download>>,
+        Part::Meter(_) => section::<meter::MeterSection>,
+        Part::Download(_) => section::<download::DownloadSection>,
         Part::Text(_) => section::<text::TextSection>,
         Part::Table(_) => section::<pending::Pending<Table>>,
         Part::Picture(_) => section::<pending::Pending<Picture>>,

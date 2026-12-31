@@ -2,6 +2,7 @@
 
 mod facts;
 mod layout;
+mod parts;
 mod text;
 
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
