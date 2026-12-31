@@ -15,6 +15,8 @@ use kogu_tool::{
 
 use key::{KEY, Key, PASSPHRASE};
 
+pub use key::{public_key, short_key};
+
 use crate::pem;
 
 static INFO: Info = Info {

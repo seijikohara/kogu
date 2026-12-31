@@ -107,10 +107,23 @@ pub fn bits(key: &PublicKey) -> usize {
 
 /// Returns the warning for a key that is too short.
 pub fn weakness(key: &PublicKey) -> Option<String> {
-    let bits = bits(key);
+    short_key(bits(key))
+}
+
+/// Returns the warning for a key with too few bits.
+pub fn short_key(bits: usize) -> Option<String> {
     (bits < SHORTEST_KEY).then(|| {
         format!("The RSA key has only {bits} bits. Use a key with at least {SHORTEST_KEY} bits.")
     })
+}
+
+/// Reads the public part of the first key of a PEM text.
+///
+/// # Errors
+///
+/// Returns a problem if the text contains no RSA key, or if the passphrase is wrong.
+pub fn public_key(text: &str, passphrase: &str, control: &Control) -> Result<PublicKey, Problem> {
+    read(text, passphrase, control).map(|key| key.public().clone())
 }
 
 /// Reads the first key of a PEM text. The passphrase has an effect only on an encrypted
