@@ -17,6 +17,7 @@ kogu_tool.workspace = true
 regex = "1.13"
 regex-syntax = "0.8"
 similar = { version = "3.3", default-features = false, features = ["std"] }
+unicode-normalization = "0.1"
 unicode-segmentation = "1.14"
 
 [dev-dependencies]

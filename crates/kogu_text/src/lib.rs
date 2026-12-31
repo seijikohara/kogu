@@ -1,6 +1,7 @@
 //! The tools for texts and lists.
 
 mod compare;
+mod letter_case;
 mod outcome;
 mod regex_tool;
 
@@ -8,7 +9,11 @@ use kogu_tool::Tool;
 
 /// Returns the tools of the crate in the order of the sidebar.
 pub fn tools() -> Vec<Box<dyn Tool>> {
-    vec![Box::new(compare::Compare), Box::new(regex_tool::Regex)]
+    vec![
+        Box::new(compare::Compare),
+        Box::new(regex_tool::Regex),
+        Box::new(letter_case::LetterCase),
+    ]
 }
 
 #[cfg(test)]
