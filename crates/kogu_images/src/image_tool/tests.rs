@@ -558,6 +558,34 @@ fn xmp_data_stays_if_the_format_allows_it() {
 }
 
 #[test]
+fn a_heic_with_two_xmp_texts_keeps_none() {
+    // ISO/IEC 14496-12 defines the box `free`, and a reader ignores its content.
+    let with_texts = |texts: &[&str]| {
+        let body = texts.concat();
+        let length = (body.len() as u32 + 8).to_be_bytes();
+        [HEIC, &length, b"free", body.as_bytes()].concat()
+    };
+    let lost = "The new file does not contain the XMP data of the original. The data can \
+                contain the author and the copyright.";
+    let map = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" \
+               xmlns:HDRGainMap=\"http://ns.apple.com/HDRGainMap/\"/></x:xmpmeta>";
+    let has_xmp = |report: &Report| {
+        let content = &download(report).content;
+        content.windows(10).any(|part| part == b"<x:xmpmeta")
+    };
+    let count = HEIC.windows(10).filter(|part| part == b"<x:xmpmeta");
+    assert_eq!(count.count(), 1);
+    for (texts, is_kept) in [(&[map][..], true), (&[COPYRIGHT], false)] {
+        let files = Files::new(&[("a.heic", &with_texts(texts))]);
+        let report = run(files.input("png").with("removes_metadata", false));
+        assert_eq!(has_xmp(&report), is_kept);
+        assert_eq!(cautions(&report).contains(&lost), !is_kept);
+        let expected = if is_kept { "Kept" } else { "Partly kept" };
+        assert_eq!(report.fact("Metadata"), Some(expected));
+    }
+}
+
+#[test]
 fn iptc_data_does_not_disappear_without_a_caution() {
     let iptc = b"Photoshop 3.0\08BIM\x04\x04\0\0\0\0\0\x08\x1c\x02\x74\0\x032026";
     let plain = written(&sample(8, 8), ImageFormat::Jpeg);
