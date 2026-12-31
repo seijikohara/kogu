@@ -268,22 +268,28 @@ fn a_canceled_filter_stops() {
     assert!(problem.is_canceled());
 }
 
+/// The limit finds a guard that visits the complete value at each step.
 #[test]
 fn a_filter_for_many_values_is_fast() {
-    let items: Vec<_> = (0..50_000)
-        .map(|i| format!("{{\"id\":{i},\"k\":\"k{i}\"}}"))
-        .collect();
-    let source = format!("[{}]", items.join(","));
-    for query in [
-        "reduce .[] as $x ({}; .[$x.k] += 1) | length",
-        "map(select(.id > 10) | .k) | length",
-        "[.. | numbers] | add",
-        "group_by(.id % 7) | map(length) | add",
-        "walk(if type == \"object\" then del(.k) else . end) | length",
+    /// Without optimizations, each filter needs less than a second on an M2 Pro. A runner
+    /// of GitHub is up to three times slower, and it runs other tests at the same time.
+    const FAST: Duration = Duration::from_secs(5);
+    for (count, query) in [
+        (50_000, "reduce .[] as $x ({}; .[$x.k] += 1) | length"),
+        (50_000, "map(select(.id > 10) | .k) | length"),
+        (20_000, "[.. | numbers] | add"),
+        (50_000, "group_by(.id % 7) | map(length) | add"),
+        (
+            10_000,
+            "walk(if type == \"object\" then del(.k) else . end) | length",
+        ),
     ] {
+        let items: Vec<_> = (0..count)
+            .map(|i| format!("{{\"id\":{i},\"k\":\"k{i}\"}}"))
+            .collect();
+        let source = format!("[{}]", items.join(","));
         let start = Instant::now();
         filter(&source, query).unwrap();
-        // The time is for a test without optimizations. A release needs a tenth.
-        assert!(start.elapsed() < Duration::from_secs(20), "{query}");
+        assert!(start.elapsed() < FAST, "{query}: {:?}", start.elapsed());
     }
 }
