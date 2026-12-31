@@ -233,7 +233,8 @@ impl Shell {
         })
     }
 
-    /// Opens a tool with a value from the present tool, and adds both to the trail.
+    /// Opens a tool with a value from the present tool, and adds both to the trail. The step
+    /// of the present tool gets the input that led to the value.
     pub fn connect_tool(
         &mut self,
         id: &'static str,
@@ -241,7 +242,11 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(from) = self.step(cx) {
+        if let Some(page) = self.page().map(|page| page.read(cx)) {
+            let from = Step {
+                tool: page.tool().info().id,
+                input: page.shown_input(cx),
+            };
             let to = Step {
                 tool: id,
                 input: input.clone(),

@@ -22,6 +22,15 @@ impl Page {
         }
     }
 
+    /// Returns the input that belongs to the values on the page. It differs from the present
+    /// one while the page shows an earlier result.
+    pub fn shown_input(&self, cx: &App) -> Input {
+        let present = self.input(cx);
+        let earlier = self.result_input();
+        let earlier = earlier.filter(|earlier| !self.has_values_of(earlier, &present, cx));
+        earlier.cloned().unwrap_or(present)
+    }
+
     /// Compares the values of the outcome with the present ones. A tool that runs without a
     /// click replaces its result soon, so the result needs no mark.
     pub(super) fn compare(&mut self, input: &Input, cx: &App) {

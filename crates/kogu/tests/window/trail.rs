@@ -63,6 +63,30 @@ fn a_click_returns_to_a_step_and_a_new_tool_replaces_the_later_steps(cx: &mut Te
 }
 
 #[gpui_kit::test]
+fn a_value_from_an_earlier_result_returns_to_its_input(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open("letters");
+    desk.connect("first.example.com", "lookup");
+    // The second connection replaces the later step, and adds no second step for the tool.
+    for _ in 0..2 {
+        desk.click("run");
+        desk.fill("name", "second.example.com");
+        assert!(desk.has("earlier"));
+        desk.connect("192.0.2.1", "comparison");
+        let steps = vec!["letters", "lookup", "compare"];
+        assert_eq!(desk.trail(), (steps, Some(2)));
+        desk.click(("step", 1_usize));
+        assert_eq!(desk.tool(), Some("lookup"));
+        assert_eq!(desk.input().text("name"), "first.example.com");
+    }
+    // Without a result, the step has the present values.
+    desk.fill("name", "third.example.com");
+    desk.connect("192.0.2.1", "comparison");
+    desk.click(("step", 1_usize));
+    assert_eq!(desk.input().text("name"), "third.example.com");
+}
+
+#[gpui_kit::test]
 fn the_trail_keeps_the_last_steps(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.open("dice");
