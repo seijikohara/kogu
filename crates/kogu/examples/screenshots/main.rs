@@ -13,8 +13,8 @@ use std::{fs::File, io::BufWriter, path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Context as _, Result, ensure};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, HeadlessAppContext, Pixels,
-    ScrollDelta, Size, Window, base::Root, point, px, size, test::TestWindowExt as _,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, HeadlessAppContext, Pixels, Size,
+    Window, base::Root, px, size, test::TestWindowExt as _,
 };
 use image::{
     DynamicImage, RgbaImage,
@@ -30,8 +30,6 @@ use kogu_tool::{Clipping, Input};
 use kogu_ui::{assets::Assets, theme};
 
 const WINDOW: Size<Pixels> = size(px(1_280.), px(800.));
-/// The height of the sentence and of the numbers above a comparison.
-const COMPARISON: Pixels = px(209.);
 /// Longer than every delay of the window.
 const DELAY: Duration = Duration::from_secs(1);
 
@@ -54,11 +52,7 @@ type Act = fn(&mut Scene<'_>) -> Result<()>;
 const SCENES: &[(&str, Act)] = &[
     ("start", |scene| scene.write(LINK)),
     ("json", |scene| scene.show_example("structured-data")),
-    ("compare", |scene| {
-        scene.show_example("compare")?;
-        let way = ScrollDelta::Pixels(point(px(0.), -COMPARISON));
-        scene.update(|window, cx| window.scroll("report", way, cx))
-    }),
+    ("compare", |scene| scene.show_example("compare")),
     ("table", |scene| scene.show_example("table")),
     ("token", |scene| {
         let input = Input::new("read").with("source", TOKEN).with("key", SECRET);
