@@ -1,6 +1,6 @@
 //! The tools for structured data.
 //!
-//! All modes of the tool use one model of a value, [`value::Node`]. It keeps the digits of a
+//! All modes of the tool use one model of a value, `value::Node`. It keeps the digits of a
 //! number and the place in the source. The formatters of YAML, XML, and TOML do not use the
 //! model, because it has no comments and no notations.
 
