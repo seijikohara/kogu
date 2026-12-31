@@ -3,6 +3,7 @@
 mod bytes;
 mod certificate;
 mod clock;
+mod hash;
 mod jwt;
 mod keys;
 mod pem;
@@ -13,7 +14,11 @@ pub use certificate::certificate_report;
 
 /// Returns the tools of the crate in the order of the sidebar.
 pub fn tools() -> Vec<Box<dyn Tool>> {
-    vec![Box::new(jwt::Jwt), Box::new(certificate::Certificate)]
+    vec![
+        Box::new(jwt::Jwt),
+        Box::new(certificate::Certificate),
+        Box::new(hash::Hash),
+    ]
 }
 
 #[cfg(test)]

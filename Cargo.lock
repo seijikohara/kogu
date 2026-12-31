@@ -5019,6 +5019,7 @@ name = "kogu_report"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+ "image",
  "kogu_macos",
  "kogu_tool",
  "kogu_ui",
