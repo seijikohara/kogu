@@ -9,6 +9,9 @@ use kogu_tool::{Control, Problem};
 
 use crate::value::{Kind, Node};
 
+/// The highest whole number for which a floating-point number has all smaller ones.
+const MAX_EXACT: u64 = 1 << 53;
+
 /// The types of the values at one place.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shape {
@@ -18,6 +21,8 @@ pub struct Shape {
     pub has_boolean: bool,
     /// The size of the whole numbers.
     pub whole: Option<Whole>,
+    /// Whether a whole number is below zero.
+    pub has_negative: bool,
     /// Whether a number has a point or an exponent.
     pub has_fraction: bool,
     /// The form of the texts.
@@ -31,6 +36,8 @@ pub struct Shape {
 /// The size of a whole number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Whole {
+    /// A floating-point number with 64 bits contains the number exactly.
+    Exact,
     /// The number has at most 64 bits with a sign.
     Signed,
     /// The positive number needs all 64 bits.
@@ -126,14 +133,19 @@ impl Shape {
             Kind::NotFinite(_) => self.has_fraction = true,
             Kind::Number(number) if number.contains(['.', 'e', 'E']) => self.has_fraction = true,
             Kind::Number(number) => {
-                let whole = if number.parse::<i64>().is_ok() {
-                    Whole::Signed
+                let whole = if let Ok(number) = number.parse::<i64>() {
+                    if number.unsigned_abs() <= MAX_EXACT {
+                        Whole::Exact
+                    } else {
+                        Whole::Signed
+                    }
                 } else if number.parse::<u64>().is_ok() {
                     Whole::Unsigned
                 } else {
                     Whole::Huge
                 };
                 self.whole = self.whole.max(Some(whole));
+                self.has_negative |= number.starts_with('-');
             }
             Kind::Text(text) | Kind::Date(text) => {
                 // After two different forms, the search for the form is not necessary.
@@ -187,6 +199,7 @@ impl Shape {
         self.has_null |= other.has_null;
         self.has_boolean |= other.has_boolean;
         self.has_fraction |= other.has_fraction;
+        self.has_negative |= other.has_negative;
         self.whole = self.whole.max(other.whole);
         if let Some(form) = other.text {
             self.add_form(form);
@@ -369,13 +382,15 @@ mod tests {
             .collect();
         assert_eq!(fields, [("a", false), ("b", true), ("c", true)]);
         let number = &object.fields[0].shape;
-        assert!(number.has_fraction && number.whole == Some(Whole::Signed));
+        assert!(number.has_fraction && number.whole == Some(Whole::Exact));
         assert_eq!(object.fields[2].shape.items, Some(Box::default()));
     }
 
     #[test]
     fn a_whole_number_has_a_size() {
         for (source, expected) in [
+            ("-9007199254740992", Whole::Exact),
+            ("9007199254740993", Whole::Signed),
             ("-9223372036854775808", Whole::Signed),
             ("[1,18446744073709551615]", Whole::Unsigned),
             ("[18446744073709551616,1]", Whole::Huge),

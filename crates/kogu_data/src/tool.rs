@@ -17,6 +17,7 @@ use crate::{
     query::{MAX_QUERY, QUERY, problem},
     recognize,
     stack::with_large_stack,
+    types::LANGUAGES as PROGRAMS,
 };
 
 /// The field with the content.
@@ -62,10 +63,19 @@ pub const COMPARE_MODE: &str = "compare";
 pub const CONVERT_MODE: &str = "convert";
 /// The mode that creates a schema and checks a text against a schema.
 pub const SCHEMA_MODE: &str = "schema";
+/// The mode that creates types for a program.
+pub const TYPES_MODE: &str = "types";
 
 /// The field with the language of the query. The mode for types has another field for the
 /// language of the program.
 pub const QUERY_LANGUAGE: &str = "query_language";
+
+/// The field with the language of the program.
+const PROGRAM: &str = "language";
+/// The field with the name of the first type.
+const NAME: &str = "name";
+/// The name of the first type if the field is empty.
+const DEFAULT_NAME: &str = "Root";
 
 const MODES: &[Choice] = &[
     Choice::new(FORMAT_MODE, "Format"),
@@ -73,9 +83,10 @@ const MODES: &[Choice] = &[
     Choice::new(COMPARE_MODE, "Compare"),
     Choice::new(CONVERT_MODE, "Convert"),
     Choice::new(SCHEMA_MODE, "Schema"),
+    Choice::new(TYPES_MODE, "Types"),
 ];
 
-/// Formats, queries, compares, and converts structured data.
+/// Formats, queries, compares, and converts structured data, and describes its types.
 #[derive(Debug)]
 pub struct StructuredData;
 
@@ -121,6 +132,12 @@ impl Tool for StructuredData {
                 }
                 fields
             }
+            TYPES_MODE => vec![
+                source,
+                format,
+                Field::choice(PROGRAM, "Language", PROGRAMS),
+                Field::line(NAME, "Name").hint(DEFAULT_NAME).optional(),
+            ],
             _ => vec![
                 source,
                 format,
@@ -211,6 +228,13 @@ fn run_mode(input: &Input, source: &Source, control: &Control) -> Result<Report,
             modes::schema::check(source, &schema, SCHEMA, control)
         }
         SCHEMA_MODE => modes::schema::create(source, control),
+        TYPES_MODE => {
+            let name = match input.text(NAME).trim() {
+                "" => DEFAULT_NAME,
+                name => name,
+            };
+            modes::types::run(source, input.choice(PROGRAM), name, control)
+        }
         _ => {
             let style = Style::from_choice(input.choice("style"));
             modes::format::run(source, style, input.is_on("sorts_keys"), control)

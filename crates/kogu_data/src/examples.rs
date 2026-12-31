@@ -4,7 +4,9 @@ use kogu_tool::Input;
 
 use crate::{
     query::QUERY,
-    tool::{COMPARE_MODE, CONVERT_MODE, FORMAT_MODE, OTHER, QUERY_MODE, SCHEMA_MODE, SOURCE},
+    tool::{
+        COMPARE_MODE, CONVERT_MODE, FORMAT_MODE, OTHER, QUERY_MODE, SCHEMA_MODE, SOURCE, TYPES_MODE,
+    },
 };
 
 /// An order in one line. The numbers have more digits than a program usually keeps.
@@ -53,7 +55,7 @@ pub fn example(mode: &'static str) -> Option<Input> {
         ),
         COMPARE_MODE => Some(input.with(SOURCE, SERVICE).with(OTHER, OTHER_SERVICE)),
         CONVERT_MODE => Some(input.with(SOURCE, SERVICE).with_choice("to", "yaml")),
-        SCHEMA_MODE => Some(input.with(SOURCE, ORDER)),
+        SCHEMA_MODE | TYPES_MODE => Some(input.with(SOURCE, ORDER)),
         _ => None,
     }
 }

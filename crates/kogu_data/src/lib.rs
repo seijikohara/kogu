@@ -18,6 +18,7 @@ mod shape;
 mod stack;
 mod toml;
 mod tool;
+mod types;
 mod value;
 mod xml;
 mod yaml;

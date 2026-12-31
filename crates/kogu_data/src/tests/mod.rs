@@ -2,10 +2,12 @@
 
 mod compare;
 mod convert;
+
 mod format;
 mod query;
 mod recognize;
 mod schema;
+mod types;
 
 use kogu_tool::{Input, Part, Problem, Report, Tone, testing};
 
