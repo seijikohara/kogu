@@ -335,8 +335,6 @@ impl Render for Sidebar {
         v_flex()
             .size_full()
             .bg(theme.sidebar)
-            .border_r_1()
-            .border_color(theme.border)
             .child(
                 div().flex_none().p_2().child(
                     Button::new("find-tool")

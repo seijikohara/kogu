@@ -7,12 +7,12 @@ pub mod trash;
 use std::sync::Arc;
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, Pixels, SharedString, Subscription,
-    Window, component::resizable::ResizableState,
+    App, AppContext as _, Context, Entity, EventEmitter, Pixels, Subscription, Window,
+    component::resizable::ResizableState,
 };
 use kogu_form::{Arrangement, Form, FormEvent, Inputs, Options};
 use kogu_report::{ReportEvent, ReportView};
-use kogu_tool::{Choice, Clipping, Field, Input, Kind, Problem, Tool, Trigger, Value, place};
+use kogu_tool::{Choice, Clipping, Field, Input, Kind, Problem, Tool, Trigger};
 use kogu_ui::notices;
 
 use self::{defaults::Defaults, trash::Removal};
@@ -69,8 +69,6 @@ pub struct Page {
     state: State,
     defaults: Defaults,
     outcome: Outcome,
-    /// The text of the button that shows the place of a problem.
-    problem_place: Option<SharedString>,
     removal: Option<Removal>,
     /// The width of the page in the previous frame.
     width: Option<Pixels>,
@@ -119,13 +117,16 @@ impl Page {
             report,
             runner,
             outcome: Outcome::Nothing,
-            problem_place: None,
             removal: None,
             width: None,
             columns: cx.new(|_| ResizableState::default()),
             rows: cx.new(|_| ResizableState::default()),
             _subscriptions: subscriptions,
         };
+        // The large fields use the height of the page only in a row.
+        page.inputs.update(cx, |inputs, cx| {
+            inputs.set_arrangement(Arrangement::Row, cx)
+        });
         page.apply_wrap(window, cx);
         page.load(first, window, cx);
         page
@@ -303,13 +304,6 @@ impl Page {
             has_example: self.tool.example(input.mode()).is_some(),
             large_fields: large_fields(&fields),
         };
-        let arrangement = if self.state.large_fields > 1 {
-            Arrangement::Row
-        } else {
-            Arrangement::Column
-        };
-        self.inputs
-            .update(cx, |inputs, cx| inputs.set_arrangement(arrangement, cx));
         self.form.update(cx, |form, cx| {
             form.show(fields, input.clone(), window, cx);
         });
@@ -377,10 +371,6 @@ impl Page {
         };
         self.form
             .update(cx, |form, cx| form.show_problem(problem, window, cx));
-        self.problem_place = problem
-            .filter(|problem| self.form.read(cx).shows(problem))
-            .and_then(|problem| place_label(problem, self.form.read(cx).fields(), &event.input))
-            .map(SharedString::from);
         cx.notify();
     }
 
@@ -404,26 +394,6 @@ impl Page {
         self.report
             .update(cx, |report, cx| report.set_wrap(is_on, window, cx));
     }
-}
-
-/// Returns the text of the button that shows the place of a problem.
-fn place_label(problem: &Problem, fields: &[Field], input: &Input) -> Option<String> {
-    let field = fields
-        .iter()
-        .find(|field| Some(field.id) == problem.field)?;
-    let has_lines = matches!(field.kind, Kind::Text { .. } | Kind::Content { .. });
-    // The form does not show the lines of a file.
-    let text = match input.value(field.id) {
-        Some(Value::Text(text)) if has_lines => Some(text),
-        _ => None,
-    };
-    Some(match (text, &problem.place) {
-        (Some(text), Some(place)) if text.is_char_boundary(place.start) => {
-            let (line, column) = place::line_and_column(text, place.start);
-            format!("Go to line {line}, column {column}")
-        }
-        _ => format!("Go to {}", field.label),
-    })
 }
 
 /// Returns the number of the fields that need a large area.

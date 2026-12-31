@@ -161,7 +161,7 @@ impl Page {
             Outcome::Problem(problem) => div()
                 .size_full()
                 .when(is_slow, |this| this.opacity(EARLIER))
-                .child(self.render_problem(problem, cx))
+                .child(Self::render_problem(problem, cx))
                 .into_any_element(),
             Outcome::Stopped if is_slow => div().into_any_element(),
             Outcome::Stopped => Placeholder::new(IconName::CircleStop, "Stopped")
@@ -214,29 +214,13 @@ impl Page {
         placeholder.render(cx).into_any_element()
     }
 
-    fn render_problem(&self, problem: &Problem, cx: &mut Context<Self>) -> AnyElement {
+    /// Shows a problem. The form also shows it at its field, with a link to the place.
+    fn render_problem(problem: &Problem, cx: &App) -> AnyElement {
         let placeholder = Placeholder::new(IconName::CircleX, problem.message.clone());
         let placeholder = if problem.hint.is_empty() {
             placeholder
         } else {
             placeholder.explanation(problem.hint.clone())
-        };
-        let button = self.problem_place.clone().map(|label| {
-            let problem = problem.clone();
-            Button::new("go-to-problem")
-                .outline()
-                .small()
-                .label(label)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    let Some(field) = problem.field else { return };
-                    this.form.update(cx, |form, cx| {
-                        form.go_to(field, problem.place.clone(), window, cx);
-                    });
-                }))
-        });
-        let placeholder = match button {
-            Some(button) => placeholder.action(button),
-            None => placeholder,
         };
         div()
             .id("problem")
@@ -282,6 +266,8 @@ impl Page {
                 Progress::new("share")
                     .flex_1()
                     .value(share)
+                    // The color of the ruler belongs to the buttons and to the selection.
+                    .color(cx.theme().muted_foreground)
                     .accessibility_label("Progress")
             }))
             .into_any_element()

@@ -33,15 +33,13 @@ fn a_problem_replaces_the_result(cx: &mut TestAppContext) {
     };
     assert_eq!(problem.message, "The text has an exclamation mark.");
     assert_eq!(desk.text(), None);
-    assert!(desk.has("go-to-problem"));
-    desk.click("go-to-problem");
+    assert!(desk.has("problem"));
 
     desk.fill("source", "panic");
     let Outcome::Problem(problem) = desk.outcome() else {
         panic!("a panic is a problem");
     };
     assert!(problem.message.contains("error in Kogu"));
-    assert!(!desk.has("go-to-problem"));
     desk.fill("source", "ruler");
     assert_eq!(
         desk.text().as_deref(),
@@ -266,6 +264,17 @@ fn the_width_and_the_fields_decide_the_arrangement(cx: &mut TestAppContext) {
         desk.open(tool);
         assert_eq!(is_beside(&mut desk), expected, "{tool} at {width}");
     }
+}
+
+#[gpui_kit::test]
+fn a_large_field_uses_the_height_of_the_page(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open("letters");
+    desk.start(|window, _| {
+        let page = window.find("page").bounds();
+        let field = window.find("source-field").bounds();
+        assert!(field.size.height > page.size.height * 0.8);
+    });
 }
 
 #[gpui_kit::test]

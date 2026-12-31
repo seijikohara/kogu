@@ -26,6 +26,10 @@ pub struct Panicked;
 
 /// Runs a function in the background. The end of the returned future does not stop the
 /// function.
+///
+/// # Errors
+///
+/// The future returns [`Panicked`] if the function has no result.
 pub fn perform<T: Send + 'static, F: FnOnce() -> T + Send + 'static>(
     function: F,
     cx: &App,
