@@ -16,7 +16,10 @@ use kogu_tool::{Choice, Clipping, Field, Input, Kind, Problem, Tool, Trigger};
 use kogu_ui::notices;
 
 use self::{defaults::Defaults, trash::Removal};
-use super::session::{SessionEvent, SessionView};
+use super::{
+    hex::{self, HexEvent, HexView},
+    session::{SessionEvent, SessionView},
+};
 use crate::{
     runner::{Finished, Runner},
     settings::Settings,
@@ -31,6 +34,9 @@ const FIELD_STEPS: usize = 4;
 pub enum PageEvent {
     /// Use a value of the result in another tool.
     Use(Clipping),
+    /// The user loses something if the app ends now. `None` means that everything is on
+    /// the disk.
+    Unsaved(Option<String>),
 }
 
 /// What the page shows in the place of the result.
@@ -65,6 +71,8 @@ pub struct Page {
     inputs: Entity<Inputs>,
     report: Entity<ReportView>,
     session: Entity<SessionView>,
+    /// The editor that replaces the result of the hex tool.
+    hex: Option<Entity<HexView>>,
     runner: Entity<Runner>,
     state: State,
     defaults: Defaults,
@@ -111,10 +119,16 @@ impl Page {
             SessionEvent::Use(clipping) => cx.emit(PageEvent::Use(clipping.clone())),
         })
         .detach();
+        let hex = (tool.info().id == hex::TOOL).then(|| {
+            let hex = cx.new(|cx| HexView::new(window, cx));
+            cx.subscribe_in(&hex, window, Self::handle_hex).detach();
+            hex
+        });
         let mut page = Self {
             options,
             inputs,
             session,
+            hex,
             state: State {
                 mode: first.mode(),
                 trigger: tool.trigger(&first),
@@ -153,6 +167,11 @@ impl Page {
 
     pub fn session(&self) -> &Entity<SessionView> {
         &self.session
+    }
+
+    /// Returns the editor if it shows a file.
+    pub fn hex(&self, cx: &App) -> Option<&Entity<HexView>> {
+        self.hex.as_ref().filter(|hex| hex.read(cx).is_open())
     }
 
     fn is_session(&self) -> bool {
@@ -224,6 +243,9 @@ impl Page {
         self.form
             .update(cx, |form, cx| form.show_problem(None, window, cx));
         self.session.update(cx, SessionView::forget_problem);
+        if self.request_file(&input, window, cx) {
+            return;
+        }
         if self.state.runs_alone() && self.state.is_complete {
             self.runner
                 .update(cx, |runner, cx| runner.run_now(input, cx));
@@ -268,12 +290,48 @@ impl Page {
         self.focus(window, cx);
     }
 
+    /// Lets the hex editor show the file of the form. Returns `false` for another tool.
+    fn request_file(&mut self, input: &Input, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(hex) = self.hex.clone() else {
+            return false;
+        };
+        self.outcome = Outcome::Nothing;
+        let path = input.paths("source").first().cloned();
+        hex.update(cx, |hex, cx| hex.request(path, window, cx));
+        cx.notify();
+        true
+    }
+
+    fn handle_hex(
+        &mut self,
+        _: &Entity<HexView>,
+        event: &HexEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            HexEvent::Source(path) => {
+                let paths: Vec<_> = path.iter().cloned().collect();
+                let input = self.input(cx).with("source", paths);
+                self.show_fields(input, window, cx);
+                self.outcome = Outcome::Nothing;
+            }
+            HexEvent::Failed(problem) => self.outcome = Outcome::Problem(problem.clone()),
+            HexEvent::Unsaved(loss) => cx.emit(PageEvent::Unsaved(loss.clone())),
+            HexEvent::Use(clipping) => cx.emit(PageEvent::Use(clipping.clone())),
+        }
+        cx.notify();
+    }
+
     /// Runs the tool now. If a required field is empty, the page asks for its value.
     pub fn run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_active(cx) {
             let input = self.input(cx);
             self.session
                 .update(cx, |session, cx| session.perform(input, window, cx));
+            return;
+        }
+        if self.hex(cx).is_some() {
             return;
         }
         let input = self.input(cx);
@@ -292,6 +350,9 @@ impl Page {
                 .update(cx, |session, cx| session.perform(input, window, cx));
             return;
         }
+        if self.request_file(&input, window, cx) {
+            return;
+        }
         self.runner
             .update(cx, |runner, cx| runner.run_now(input, cx));
     }
@@ -302,6 +363,10 @@ impl Page {
             .session
             .update(cx, |session, cx| session.stop(window, cx));
         if has_stopped {
+            return;
+        }
+        if let Some(hex) = &self.hex {
+            hex.update(cx, |hex, _| hex.stop());
             return;
         }
         if let Some(removal) = &self.removal {
@@ -315,6 +380,10 @@ impl Page {
 
     /// Copies the first value of the result.
     pub fn copy_result(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(hex) = self.hex(cx).cloned() {
+            hex.update(cx, |hex, cx| hex.copy(window, cx));
+            return;
+        }
         let report = if self.is_session() {
             self.session.read(cx).report().clone()
         } else {
@@ -332,6 +401,10 @@ impl Page {
             .session
             .update(cx, |session, cx| session.focus(window, cx));
         if is_focused {
+            return;
+        }
+        if let Some(hex) = self.hex(cx).cloned() {
+            hex.update(cx, |hex, cx| hex.focus(window, cx));
             return;
         }
         self.form
@@ -395,6 +468,9 @@ impl Page {
             FormEvent::Changed => {
                 let input = self.input(cx);
                 let input = self.show_fields(input, window, cx);
+                if self.request_file(&input, window, cx) {
+                    return;
+                }
                 // The result of the last click stays.
                 if self.state.runs_alone() {
                     if self.state.is_complete {

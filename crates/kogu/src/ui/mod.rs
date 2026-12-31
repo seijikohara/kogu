@@ -2,6 +2,7 @@
 
 pub mod commands;
 pub mod dialogs;
+pub mod hex;
 pub mod page;
 pub mod palette;
 pub mod session;

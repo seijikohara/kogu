@@ -20,7 +20,7 @@ use kogu_tool::{Clipping, Input};
 use kogu_ui::notices;
 
 use super::{
-    Page, dialogs,
+    Page, dialogs, hex,
     page::PageEvent,
     palette::{self, Purpose},
     sidebar::{Sidebar, SidebarEvent},
@@ -173,9 +173,9 @@ impl Shell {
                 cx.notify();
             })
             .detach();
-            cx.subscribe_in(&page, window, |this, _, event, window, cx| {
-                let PageEvent::Use(clipping) = event;
-                this.use_value(clipping.clone(), window, cx);
+            cx.subscribe_in(&page, window, |this, _, event, window, cx| match event {
+                PageEvent::Use(clipping) => this.use_value(clipping.clone(), window, cx),
+                PageEvent::Unsaved(loss) => this.set_unsaved(info.id, loss.clone()),
             })
             .detach();
             self.pages.insert(info.id, page.clone());
@@ -459,7 +459,11 @@ impl Render for Shell {
             }));
         Self::add_app_commands(content, cx)
             .when_some(self.page(), |this, page| {
-                Self::add_tool_commands(this, page)
+                let content = Self::add_tool_commands(this, page);
+                match page.read(cx).hex(cx) {
+                    Some(hex) => hex::add_commands(content, hex),
+                    None => content,
+                }
             })
             .child(self.render_title_bar(window, cx))
             .child(div().flex_1().min_h_0().child(self.render_content(cx)))

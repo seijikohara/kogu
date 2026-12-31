@@ -65,9 +65,11 @@ impl Render for Page {
         let this = cx.weak_entity();
         let border = cx.theme().border;
         let result = self.render_result(cx);
+        let hex = self.hex(cx).cloned();
         let fields = || div().size_full().child(self.inputs.clone());
         let content = match Arrangement::new(self.state.large_fields, self.width) {
             _ if self.is_session() => self.session.clone().into_any_element(),
+            _ if hex.is_some() => div().size_full().children(hex.clone()).into_any_element(),
             Arrangement::Above => v_flex()
                 .size_full()
                 .child(
@@ -140,7 +142,7 @@ impl Render for Page {
                     .child(caption(contacts, cx).min_w_0())
             }))
             // The view of a connection also hides the options while the tool is active.
-            .when(!self.is_session(), |this| {
+            .when(!self.is_session() && hex.is_none(), |this| {
                 this.child(div().flex_none().w_full().child(self.options.clone()))
             })
             .child(div().flex_1().min_h_0().child(content))

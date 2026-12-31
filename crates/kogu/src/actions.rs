@@ -11,6 +11,10 @@ pub const WINDOW_CONTEXT: &str = "Kogu";
 pub const LIST_CONTEXT: &str = "KoguTools";
 /// The key context of a value in the place of the text on the start page.
 pub const VALUE_CONTEXT: &str = "KoguValue";
+/// The key context of the hex editor.
+pub const HEX_CONTEXT: &str = "KoguHex";
+/// The key context of the bytes in the hex editor.
+pub const BYTES_CONTEXT: &str = "KoguBytes";
 
 /// The website of the project.
 pub const WEBSITE: &str = env!("CARGO_PKG_REPOSITORY");
@@ -92,6 +96,22 @@ actions!(
         Expand,
         /// Hides the content of the selected section.
         Collapse,
+        /// Writes the changes into the file.
+        Save,
+        /// Writes the content into another file.
+        SaveAs,
+        /// Finds bytes in the file.
+        Find,
+        /// Selects the next place of the search.
+        FindNext,
+        /// Selects the previous place of the search.
+        FindPrevious,
+        /// Goes to a position in the file.
+        GoTo,
+        /// Moves from the numbers to the characters, and then to the next control.
+        NextSide,
+        /// Moves from the characters to the numbers, and then to the previous control.
+        PreviousSide,
     ]
 );
 
@@ -155,7 +175,33 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("delete", RemoveValue, value),
         KeyBinding::new("escape", RemoveValue, value),
     ]);
+    bind_hex_keys(cx);
     cx.set_menus(menus());
+}
+
+fn bind_hex_keys(cx: &mut App) {
+    // A field in the editor uses some of the keys for other commands.
+    for context in [WINDOW_CONTEXT, "KoguHex > Input"].map(Some) {
+        cx.bind_keys([
+            KeyBinding::new("cmd-s", Save, context),
+            KeyBinding::new("shift-cmd-s", SaveAs, context),
+            KeyBinding::new("cmd-f", Find, context),
+            KeyBinding::new("cmd-g", FindNext, context),
+            KeyBinding::new("shift-cmd-g", FindPrevious, context),
+            KeyBinding::new("cmd-l", GoTo, context),
+        ]);
+    }
+    let bytes = Some(BYTES_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("tab", NextSide, bytes),
+        KeyBinding::new("shift-tab", PreviousSide, bytes),
+        KeyBinding::new("cmd-z", input::Undo, bytes),
+        KeyBinding::new("shift-cmd-z", input::Redo, bytes),
+        KeyBinding::new("cmd-x", input::Cut, bytes),
+        KeyBinding::new("cmd-c", input::Copy, bytes),
+        KeyBinding::new("cmd-v", input::Paste, bytes),
+        KeyBinding::new("cmd-a", input::SelectAll, bytes),
+    ]);
 }
 
 /// Returns a click handler that runs `action`. Buttons, menus, and keys therefore share
@@ -191,6 +237,9 @@ fn menus() -> Vec<Menu> {
                 MenuItem::action("New Value", ShowStart),
                 MenuItem::action("Find a Tool…", FindTool),
                 MenuItem::separator(),
+                MenuItem::action("Save", Save),
+                MenuItem::action("Save As…", SaveAs),
+                MenuItem::separator(),
                 MenuItem::action("Close Window", CloseWindow),
             ],
         ),
@@ -205,6 +254,11 @@ fn menus() -> Vec<Menu> {
                 MenuItem::os_action("Paste", input::Paste, OsAction::Paste),
                 MenuItem::action("New Value from Clipboard", FillFromClipboard),
                 MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
+                MenuItem::separator(),
+                MenuItem::action("Find…", Find),
+                MenuItem::action("Find Next", FindNext),
+                MenuItem::action("Find Previous", FindPrevious),
+                MenuItem::action("Go to…", GoTo),
                 MenuItem::separator(),
                 MenuItem::action("Copy Result", CopyResult),
             ],

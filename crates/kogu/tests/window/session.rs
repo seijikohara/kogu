@@ -72,7 +72,7 @@ impl<'a> Desk<'a> {
         })
     }
 
-    fn label(&mut self, id: impl Into<ElementId>) -> String {
+    pub(super) fn label(&mut self, id: impl Into<ElementId>) -> String {
         self.start(|window, _| window.find(id).label().unwrap_or_default().to_owned())
     }
 

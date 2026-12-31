@@ -6,6 +6,7 @@ mod sessions;
 mod tools;
 
 mod dialogs;
+mod hex;
 mod list;
 mod page;
 mod palette;
