@@ -32,6 +32,10 @@ pub const HIDDEN: &str = "••••••••••••";
 const NAME_SHARE: f32 = 0.35;
 const LINE_HEIGHT: f32 = 1.5;
 
+/// Shows the names and the values in two columns.
+///
+/// The component `DescriptionList` has no element for a row. A row here connects the name with
+/// the value for VoiceOver, and shows its buttons at the pointer and with the focus.
 pub struct FactsSection {
     facts: PartOf<Facts>,
     host: Host,

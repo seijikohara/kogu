@@ -77,7 +77,7 @@ Press <kbd>⌥⌘E</kbd> to fill the fields with an example. A tool or a mode th
 | Long work, or use of the network | The tool runs after a click on its button, such as **Send**. |
 | Connection or watch | The tool runs from **Connect** or **Start** until **Disconnect** or **Stop**. |
 
-- **Keys:** <kbd>⌘⏎</kbd> runs a tool, and <kbd>⌘.</kbd> stops a tool.
+- **Keys:** <kbd>⌘⏎</kbd> runs a tool, and <kbd>⌘.</kbd> stops a tool. A tool runs only once while you hold the keys.
 - **Changed fields:** If you change a field after a click, the result becomes faint. A message tells you that the result belongs to earlier values, and its button runs the tool again.
 - **Files as input:** Drop a file on a field, or select **Open…**. A field that shows the text of the file accepts files up to 10 MB, and colors the text up to 1 MB.
 
@@ -739,12 +739,15 @@ If you turn off **Check certificate** in HTTP Request, Kogu accepts each certifi
 
 Press <kbd>⌘,</kbd> to open the settings. A change applies at once.
 
-| Setting | Choices | Default |
-| --- | --- | --- |
-| **Appearance** | Match macOS, Light, Dark | Match macOS |
-| **Text size** | 12 to 22 | 16 |
-| **Wrap long lines** | On, off | On |
-| **Recent tools** | **Clear** empties the list of the start page | |
+- **Search:** Type a word in the search field to find a setting.
+- **Pages:** Select a page in the list next to the settings.
+
+| Page | Setting | Choices | Default |
+| --- | --- | --- | --- |
+| **Appearance** | **Colors** | Match macOS, Light, Dark | Match macOS |
+| **Appearance** | **Text size** | 12 to 22 | 16 |
+| **Tools** | **Wrap long lines** | On, off | On |
+| **Tools** | **Recent tools** | **Clear** empties the list of the start page | |
 
 ## Keyboard shortcuts
 
@@ -768,6 +771,13 @@ Press <kbd>⌘/</kbd> in Kogu to see the list of keys.
 | Larger, smaller, original text size | <kbd>⌘+</kbd>, <kbd>⌘-</kbd>, <kbd>⌘0</kbd> |
 | Open the settings | <kbd>⌘,</kbd> |
 | Close the window, and quit Kogu | <kbd>⌘W</kbd> |
+
+| Task in the sidebar | Keys |
+| --- | --- |
+| Next row, previous row | <kbd>↓</kbd>, <kbd>↑</kbd> |
+| First row, last row | <kbd>Home</kbd>, <kbd>End</kbd> |
+| Open a tool, or close or open a group | <kbd>⏎</kbd> or <kbd>Space</kbd> |
+| Open a group, close a group | <kbd>→</kbd>, <kbd>←</kbd> |
 
 | Task in the Hex Editor | Keys |
 | --- | --- |
@@ -799,7 +809,7 @@ macOS stores the data of Kogu in the preferences with the name `io.github.seijik
 
 | Data | Content |
 | --- | --- |
-| Settings | The appearance, the text size, and the wrap of long lines |
+| Settings | The colors, the text size, and the wrap of long lines |
 | Lists | The favorites, and the names of the last eight tools |
 | Window | The size, the position, and the state of the sidebar |
 

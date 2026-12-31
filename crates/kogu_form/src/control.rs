@@ -7,7 +7,7 @@ use kogu_tool::{Choice, Field, Input, Kind};
 
 use crate::{
     Form,
-    choice::{ListControl, SegmentControl, has_segments, position},
+    choice::{ListControl, has_radios},
     line::LineControl,
     number::NumberControl,
     pairs::PairsControl,
@@ -19,9 +19,11 @@ use crate::{
 pub(crate) enum Control {
     Text(TextControl),
     Line(LineControl),
-    Segments {
+    /// The choices, and the element around the radio buttons. The selected radio button is the
+    /// next one for the keyboard.
+    Radios {
         choices: &'static [Choice],
-        focus: SegmentControl,
+        focus: FocusHandle,
     },
     List(ListControl),
     /// The element around the switch. The switch itself is the next one for the keyboard.
@@ -41,26 +43,15 @@ impl Control {
         }
     }
 
-    /// Focuses the field, and selects a part of its text. `choice` is the selected value.
-    pub fn focus(
-        &self,
-        place: Option<Range<usize>>,
-        choice: &str,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+    /// Focuses the field, and selects a part of its text.
+    pub fn focus(&self, place: Option<Range<usize>>, window: &mut Window, cx: &mut App) {
         match self {
             Self::Text(control) => control.focus(place, window, cx),
             Self::Line(control) => control.focus(place, window, cx),
-            Self::Segments { choices, focus } => {
-                if let Some(focus) = position(choices, choice).and_then(|index| focus.get(index)) {
-                    focus.focus(window, cx);
-                }
-            }
             Self::List(control) => control
                 .state
                 .update(cx, |state, cx| state.focus(window, cx)),
-            Self::Switch(focus) => {
+            Self::Radios { focus, .. } | Self::Switch(focus) => {
                 focus.focus(window, cx);
                 window.focus_next(cx);
             }
@@ -87,9 +78,9 @@ impl Form {
                 Control::Text(self.create_text(field, language, window, cx))
             }
             Kind::Line | Kind::Secret => Control::Line(self.create_line(field, window, cx)),
-            Kind::Choice { choices, .. } if has_segments(choices) => Control::Segments {
+            Kind::Choice { choices, .. } if has_radios(choices) => Control::Radios {
                 choices,
-                focus: choices.iter().map(|_| cx.focus_handle()).collect(),
+                focus: cx.focus_handle(),
             },
             Kind::Choice { choices, .. } => {
                 Control::List(self.create_list(field, choices, window, cx))
@@ -125,7 +116,7 @@ impl Form {
                     self.renew_pairs(control, field, [names, values], before, window, cx);
                 }
             }
-            Control::Segments { .. } | Control::Switch(_) | Control::Paths(_) => {}
+            Control::Radios { .. } | Control::Switch(_) | Control::Paths(_) => {}
         }
     }
 }

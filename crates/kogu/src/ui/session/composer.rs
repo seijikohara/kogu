@@ -2,7 +2,7 @@
 
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, Styled as _, Window,
+    ParentElement as _, Styled as _, Window,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
@@ -171,13 +171,6 @@ impl SessionView {
             .border_t_1()
             .border_color(theme.border)
             // The editor uses the keys for other commands.
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                let key = &event.keystroke;
-                if key.key == "enter" && key.modifiers.platform {
-                    cx.stop_propagation();
-                    this.send(window, cx);
-                }
-            }))
             .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
                 this.recall_earlier(window, cx);
             }))
@@ -205,7 +198,7 @@ impl SessionView {
                 self.composer
                     .problem
                     .as_ref()
-                    .map(|problem| problem_line("send-problem", problem, cx)),
+                    .map(|problem| problem_line("send-problem", problem)),
             )
             .into_any_element()
     }

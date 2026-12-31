@@ -2,31 +2,21 @@
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window,
-    base::{Radio, RadioGroup},
-    component::{
-        ActiveTheme as _, StyledExt as _,
-        select::{SearchableVec, SelectEvent, SelectItem, SelectState},
-    },
-    div,
-    prelude::FluentBuilder as _,
-    px,
+    IntoElement as _, SharedString, Subscription, Window,
+    component::select::{SearchableVec, SelectEvent, SelectItem, SelectState},
 };
 use kogu_tool::{Choice, Field, Value};
+use kogu_ui::elements::choice;
 
 use crate::{Form, form::part};
 
-/// The most values in a row of segments.
-const MAX_SEGMENTS: usize = 4;
-/// The most characters in all labels of a row of segments. A longer row leaves no space
+/// The most values in a row of radio buttons.
+const MAX_RADIOS: usize = 4;
+/// The most characters in all labels of a row of radio buttons. A longer row leaves no space
 /// for the other options in a narrow window.
-const MAX_SEGMENT_LETTERS: usize = 32;
+const MAX_RADIO_LETTERS: usize = 32;
 /// The number of values from which a list has a search field.
 const SEARCHABLE: usize = 8;
-
-/// The focus of each segment.
-pub(crate) type SegmentControl = Vec<FocusHandle>;
 
 pub(crate) struct ListControl {
     pub state: Entity<SelectState<SearchableVec<Item>>>,
@@ -51,12 +41,12 @@ impl SelectItem for Item {
 }
 
 /// Returns whether all values of a choice fit next to each other.
-pub(crate) fn has_segments(choices: &[Choice]) -> bool {
+pub(crate) fn has_radios(choices: &[Choice]) -> bool {
     let letters: usize = choices
         .iter()
         .map(|choice| choice.label.chars().count())
         .sum();
-    choices.len() <= MAX_SEGMENTS && letters <= MAX_SEGMENT_LETTERS
+    choices.len() <= MAX_RADIOS && letters <= MAX_RADIO_LETTERS
 }
 
 /// Returns the position of a value.
@@ -100,82 +90,25 @@ impl Form {
         control
     }
 
-    pub(crate) fn render_segments(
+    pub(crate) fn render_radios(
         &self,
         field: &Field,
         choices: &'static [Choice],
-        control: &SegmentControl,
+        focus: &FocusHandle,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let form = cx.weak_entity();
         let id = field.id;
-        let selected = self.input.choice(id);
-        let theme = cx.theme();
-        let (border, mark, surface, hover) = (
-            theme.border,
-            theme.primary,
-            theme.secondary,
-            theme.secondary_hover,
-        );
-        let ring = theme.ring;
-        let segments = choices.iter().zip(control).enumerate();
-        let segments = segments
-            .flat_map(|(index, (choice, focus))| {
-                let is_selected = choice.id == selected;
-                let value = choice.id;
-                let form = form.clone();
-                let line = div().flex_none().h_full().w(px(1.)).bg(border);
-                let segment = Radio::new(part(id, value))
-                    .checked(is_selected)
-                    .track_focus(focus)
-                    .set_position(index + 1, choices.len())
-                    .accessibility_label(choice.label)
-                    .on_change(move |_, _, _, cx| {
-                        let change = |form: &mut Self, cx: &mut Context<Self>| {
-                            form.change(id, Value::Choice(value), cx);
-                        };
-                        // The form can be closed.
-                        let _ = form.update(cx, change);
-                    })
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .h_full()
-                    .px_2()
-                    .border_1()
-                    .border_color(gpui_kit::transparent_black())
-                    .focus_visible(|style| style.border_color(ring))
-                    .map(|this| {
-                        if is_selected {
-                            this.bg(surface).font_semibold()
-                        } else {
-                            this.hover(|style| style.bg(hover))
-                        }
-                    })
-                    .child(choice.label)
-                    .children(is_selected.then(|| {
-                        // The line marks the selection like a tab.
-                        div()
-                            .absolute()
-                            .bottom_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(2.))
-                            .bg(mark)
-                    }));
-                let line = (index > 0).then(|| line.into_any_element());
-                line.into_iter().chain([segment.into_any_element()])
-            })
-            .collect::<Vec<_>>();
-        RadioGroup::new(id)
-            .aria_label(field.label)
-            .flex()
-            .h_6()
-            .border_1()
-            .border_color(cx.theme().input)
-            .rounded(cx.theme().radius)
-            .overflow_hidden()
-            .children(segments)
+        let values = choices
+            .iter()
+            .map(|choice| (part(id, choice.id), choice.label.into()));
+        let selected = position(choices, self.input.choice(id));
+        let select = cx.listener(move |form, index: &usize, _, cx| {
+            if let Some(choice) = choices.get(*index) {
+                form.change(id, Value::Choice(choice.id), cx);
+            }
+        });
+        choice(field.label, id, values, selected, select)
+            .track_focus(focus)
             .into_any_element()
     }
 }

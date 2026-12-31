@@ -1,20 +1,24 @@
 //! Small elements that all parts of the window share.
 
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    App, ClipboardItem, Div, ElementId, InteractiveElement, IntoElement, ParentElement as _, Role,
+    SharedString, StatefulInteractiveElement as _, Styled, Window,
+    base::{TestSupportExt as _, TestTextExt as _},
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
+        alert::{Alert, AlertVariant},
         button::{Button, ButtonVariants as _},
+        empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
         h_flex,
         notification::{Notification, NotificationType},
+        radio::{Radio, RadioGroup},
         spinner::Spinner,
-        v_flex,
     },
     div,
     prelude::FluentBuilder as _,
     px, relative,
 };
+use kogu_tool::Tone;
 
 use crate::{
     assets::IconName,
@@ -23,6 +27,8 @@ use crate::{
 
 /// The widest line of an explanation.
 const EXPLANATION_WIDTH: f32 = 440.;
+/// The line height of a message.
+const LINE: f32 = 1.5;
 
 /// Shows text in the font for code.
 pub fn code(text: impl Into<SharedString>, cx: &App) -> Div {
@@ -46,92 +52,70 @@ pub fn quiet_icon(icon: IconName, cx: &App) -> Icon {
         .text_color(cx.theme().muted_foreground)
 }
 
-/// Shows a short state, such as `Expired`.
-pub fn badge(text: impl Into<SharedString>, color: Hsla) -> Div {
-    div()
-        .flex_none()
-        .max_w_64()
-        .truncate()
-        .px_1p5()
-        .rounded_sm()
-        .border_1()
-        .border_color(color.opacity(0.4))
-        .bg(color.opacity(0.08))
-        .text_size(CAPTION)
-        .text_color(color)
-        .child(text.into())
-}
-
-/// Shows an explanation in the middle of a page without content.
-pub struct Placeholder {
+/// Explains in the middle of a page why the page has no content, or what the user can do.
+/// The caller adds the buttons.
+pub fn empty(
     icon: IconName,
-    title: SharedString,
+    title: impl Into<SharedString>,
     explanation: Option<SharedString>,
-    actions: Vec<AnyElement>,
+) -> Empty {
+    let media = EmptyMedia::new()
+        .with_variant(EmptyMediaVariant::Icon)
+        .child(Icon::new(icon));
+    Empty::new().size_full().header(
+        EmptyHeader::new()
+            .max_w(px(EXPLANATION_WIDTH))
+            .media(media)
+            .title(EmptyTitle::new().text_size(TITLE).child(title.into()))
+            .when_some(explanation, |this, text| {
+                this.description(EmptyDescription::new().text_size(BODY).child(text))
+            }),
+    )
 }
 
-impl Placeholder {
-    pub fn new(icon: IconName, title: impl Into<SharedString>) -> Self {
-        Self {
-            icon,
-            title: title.into(),
-            explanation: None,
-            actions: Vec::new(),
-        }
-    }
-
-    /// Explains why the page is empty, or what the user can do.
-    pub fn explanation(mut self, text: impl Into<SharedString>) -> Self {
-        self.explanation = Some(text.into());
-        self
-    }
-
-    /// Adds a button.
-    pub fn action(mut self, button: impl IntoElement) -> Self {
-        self.actions.push(button.into_any_element());
-        self
-    }
-
-    pub fn render(self, cx: &App) -> Div {
-        v_flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .p_6()
-            .child(
-                Icon::new(self.icon)
-                    .size_8()
-                    .text_color(cx.theme().muted_foreground.opacity(0.6)),
-            )
-            .child(
-                v_flex()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_size(TITLE)
-                            .font_semibold()
-                            .text_center()
-                            .child(self.title),
-                    )
-                    .children(self.explanation.map(|text| {
-                        div()
-                            .max_w(px(EXPLANATION_WIDTH))
-                            .text_size(BODY)
-                            .line_height(relative(1.5))
-                            .text_center()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(text)
-                    })),
-            )
-            .when(!self.actions.is_empty(), |this| {
-                this.child(h_flex().gap_2().pt_1().children(self.actions))
-            })
-    }
+/// Shows a message with a meaning. The text must also name the meaning.
+pub fn alert(
+    id: impl Into<ElementId>,
+    tone: Tone,
+    text: impl Into<SharedString>,
+) -> impl IntoElement + Styled {
+    let text = text.into();
+    named(id, message(tone, text.clone()), text)
 }
 
-/// Shows that a page reads its content.
+/// Shows a message with a meaning across the width of a page or of a list.
+pub fn strip(
+    id: impl Into<ElementId>,
+    tone: Tone,
+    text: impl Into<SharedString>,
+) -> impl IntoElement + Styled {
+    let text = text.into();
+    let message = message(tone, text.clone());
+    named(id, message.banner().border_0().border_b_1().px_4(), text)
+}
+
+fn message(tone: Tone, text: SharedString) -> Alert {
+    let (variant, icon) = match tone {
+        Tone::Plain => (AlertVariant::Default, IconName::Info),
+        Tone::Good => (AlertVariant::Success, IconName::CircleCheck),
+        Tone::Caution => (AlertVariant::Warning, IconName::TriangleAlert),
+        Tone::Bad => (AlertVariant::Error, IconName::CircleX),
+    };
+    Alert::new("alert", text)
+        .with_variant(variant)
+        .icon(Icon::new(icon).small())
+        .small()
+        .text_size(BODY)
+        .line_height(relative(LINE))
+}
+
+/// Gives a message an ID for the tests. VoiceOver reads the text of the component.
+fn named(id: impl Into<ElementId>, alert: Alert, text: SharedString) -> impl IntoElement + Styled {
+    let element = div().id(id).test_support().flex_none().w_full();
+    element.child(alert).test_text(text)
+}
+
+/// Shows that a page reads its content. The component `Spinner` has no text.
 pub fn reading(text: impl Into<SharedString>, cx: &App) -> Div {
     h_flex()
         .size_full()
@@ -142,22 +126,6 @@ pub fn reading(text: impl Into<SharedString>, cx: &App) -> Div {
         .text_color(cx.theme().muted_foreground)
         .child(Spinner::new().small())
         .child(text.into())
-}
-
-/// Shows an important state above the content of a page.
-pub fn banner(icon: IconName, color: Hsla, content: impl IntoElement, cx: &App) -> Div {
-    h_flex()
-        .flex_none()
-        .min_h_10()
-        .gap_2()
-        .px_4()
-        .py_1p5()
-        .border_b_1()
-        .border_color(cx.theme().border)
-        .bg(color.opacity(0.08))
-        .text_size(BODY)
-        .child(Icon::new(icon).small().text_color(color))
-        .child(content)
 }
 
 /// Shows the title and the commands of a page or of a part of it.
@@ -177,6 +145,35 @@ pub fn header(title: impl Into<SharedString>, cx: &App) -> Div {
                 .text_size(BODY)
                 .font_semibold()
                 .child(title),
+        )
+}
+
+/// Shows a choice of a few values in a row. `values` has the identifier and the label of each
+/// value.
+///
+/// The component `RadioGroup` has no name for VoiceOver. The group around it adds the name.
+pub fn choice(
+    name: impl Into<SharedString>,
+    id: impl Into<SharedString>,
+    values: impl IntoIterator<Item = (SharedString, SharedString)>,
+    selected: Option<usize>,
+    select: impl Fn(&usize, &mut Window, &mut App) + 'static,
+) -> impl IntoElement + InteractiveElement {
+    let id = id.into();
+    let radios = values
+        .into_iter()
+        .map(|(id, label)| Radio::new(id).label(label).small().text_size(BODY));
+    div()
+        .id(SharedString::from(format!("{id}-choice")))
+        .test_support()
+        .flex_none()
+        .role(Role::Group)
+        .aria_label(name)
+        .child(
+            RadioGroup::horizontal(id)
+                .selected_index(selected)
+                .children(radios)
+                .on_change(select),
         )
 }
 

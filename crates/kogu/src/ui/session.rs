@@ -19,7 +19,7 @@ use std::{
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, FocusHandle, Pixels, SharedString,
     Subscription, Task, UniformListScrollHandle, Window,
-    component::{input::InputState, resizable::ResizableState},
+    component::{WindowExt as _, input::InputState, resizable::ResizableState},
 };
 use kogu_form::{Form, Inputs, Options};
 use kogu_report::{ReportEvent, ReportView};
@@ -83,6 +83,8 @@ pub struct SessionView {
     log: Log,
     filter: Entity<InputState>,
     focus: FocusHandle,
+    /// Tells whether the window shows the view. It never has the focus.
+    marker: FocusHandle,
     scroll: UniformListScrollHandle,
     /// The event that the user selected. Without one, the view shows the last event.
     selected: Option<u64>,
@@ -139,6 +141,7 @@ impl SessionView {
             log: Log::default(),
             filter,
             focus: cx.focus_handle(),
+            marker: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
             selected: None,
             unseen: 0,
@@ -283,6 +286,7 @@ impl SessionView {
                     self.release(window, cx);
                 } else {
                     self.set_phase(Phase::Active, cx);
+                    self.offer_composer(window, cx);
                     self.follow_events(window, cx);
                 }
             }
@@ -294,6 +298,16 @@ impl SessionView {
                 }
             }
             (Ok(_), None) => self.finish(cx),
+        }
+    }
+
+    /// Moves the keyboard focus to the field for the messages. The button that started the
+    /// tool disappeared, so a user without a mouse would need many steps to the field.
+    fn offer_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
+        // The user can open another tool or a dialog during a slow start.
+        let is_visible = self.marker.is_rendered(window) && !window.has_active_dialog(cx);
+        if is_visible && self.shows_composer() && !window.has_focused_input(cx) {
+            self.composer.focus(window, cx);
         }
     }
 

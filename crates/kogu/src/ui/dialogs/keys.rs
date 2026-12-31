@@ -44,14 +44,19 @@ pub fn open(window: &mut Window, cx: &mut App) {
     if window.has_active_dialog(cx) {
         return;
     }
-    window.open_dialog(cx, |dialog, window, cx| {
+    let focus = cx.focus_handle();
+    let first = focus.clone();
+    window.open_dialog(cx, move |dialog, window, cx| {
         let column = || v_flex().flex_1().min_w(rems(COLUMN_WIDTH)).gap_5();
         dialog
             .title("Keyboard shortcuts")
             .w(dialog_width(WIDTH, window))
             .entrance(DialogEntrance::FadeSlide)
+            .on_ok(|_, _, _| false)
             .child(
                 h_flex()
+                    .id("keys")
+                    .track_focus(&focus)
                     .flex_wrap()
                     .items_start()
                     .gap_x_8()
@@ -71,6 +76,9 @@ pub fn open(window: &mut Window, cx: &mut App) {
                     ),
             )
     });
+    // The library would focus the first button. A held Return, which opened the dialog, would
+    // then press the button.
+    first.focus(window, cx);
 }
 
 fn commands(section: Section, window: &Window, cx: &App) -> AnyElement {
@@ -115,6 +123,10 @@ fn key_text(action: &dyn Action, window: &Window) -> Option<String> {
     Some(keys.collect::<Vec<_>>().join(" "))
 }
 
+/// Shows a command and its keys.
+///
+/// The component `DescriptionList` has no roles, so VoiceOver would not connect the keys to the
+/// command.
 fn row(label: &'static str, keys: String) -> AnyElement {
     h_flex()
         .id(label)

@@ -233,6 +233,25 @@ fn a_slow_tool_shows_its_progress_and_stops(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_second_return_after_a_button_disappeared_has_no_effect(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open("letters");
+    let held = desk.cx.update(Held::install);
+    desk.change("source", "slow");
+    desk.wait(Duration::from_millis(600));
+    desk.tab_to("Stop");
+    desk.press("enter");
+    assert_eq!(desk.outcome(), Outcome::Stopped);
+    desk.press("enter");
+    assert_eq!(desk.input().text("source"), "slow");
+    assert_eq!(desk.outcome(), Outcome::Stopped);
+    // The keys of the window still work.
+    desk.press("cmd-n");
+    assert_eq!(desk.tool(), None);
+    assert!(held.run_next());
+}
+
+#[gpui_kit::test]
 fn a_value_of_a_result_goes_to_another_tool(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.open("letters");

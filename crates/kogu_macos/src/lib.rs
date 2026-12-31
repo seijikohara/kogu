@@ -12,6 +12,7 @@ mod files;
 mod flush;
 mod image_file;
 mod instance;
+mod keyboard;
 mod services;
 mod termination;
 mod window_frame;
@@ -29,6 +30,7 @@ pub use files::{TrashFailure, file_from_url, is_package, move_to_trash, reveal_i
 pub use flush::{flush, write_back};
 pub use image_file::{ImageFailure, ImagePixels, color_profile, image_count, read_image};
 pub use instance::show_earlier_instance;
+pub use keyboard::{KeyPress, current_key};
 pub use services::{Shared, provide_services};
 pub use termination::ask_before_quit;
 pub use window_frame::WindowFrame;

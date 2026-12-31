@@ -83,7 +83,7 @@ impl Form {
     ) -> Option<AnyElement> {
         let id = field.id;
         let option = match control {
-            Control::Segments { choices, focus } => self.render_segments(field, choices, focus, cx),
+            Control::Radios { choices, focus } => self.render_radios(field, choices, focus, cx),
             Control::List(control) => Select::new(&control.state)
                 .id(id)
                 .small()

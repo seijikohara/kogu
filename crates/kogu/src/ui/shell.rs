@@ -4,8 +4,9 @@ use std::{collections::BTreeMap, time::Duration};
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    Task, Window,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, StyleRefinement, Styled as _,
+    Subscription, Task, Window,
+    base::cached_unless_a11y,
     component::{
         ActiveTheme as _, WindowExt as _,
         dialog::DialogId,
@@ -23,6 +24,7 @@ use super::{
     Page, dialogs, hex,
     page::PageEvent,
     palette::{self, Purpose},
+    repeats,
     sidebar::{Sidebar, SidebarEvent},
     start::{self, Start, StartEvent},
     trail::{Step, Trail, TrailEvent},
@@ -207,6 +209,7 @@ impl Shell {
     fn focus_content(&self, window: &mut Window, cx: &mut Context<Self>) {
         // The commands need a focus in the window if the tool has no field for a text.
         self.focus.focus(window, cx);
+        repeats::forget_button(cx);
         if let Some(page) = self.page() {
             page.update(cx, |page, cx| page.focus(window, cx));
         } else {
@@ -218,7 +221,11 @@ impl Shell {
     /// other fields, and a button can disappear after a click.
     fn restore_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         if !window.has_active_dialog(cx) {
-            self.focus_content(window, cx);
+            if repeats::has_pressed_button(cx) {
+                self.focus.focus(window, cx);
+            } else {
+                self.focus_content(window, cx);
+            }
         } else if let Some(focus) = window.focus_lost_restore_target(cx) {
             focus.focus(window, cx);
         }
@@ -386,7 +393,7 @@ impl Shell {
         }
     }
 
-    fn render_content(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let page = match self.page() {
             Some(page) => page.clone().into_any_element(),
             None => self.start.clone().into_any_element(),
@@ -400,6 +407,9 @@ impl Shell {
         if Settings::get(cx).hides_sidebar {
             return page.into_any_element();
         }
+        // The list has many rows, and most changes of the window leave it as it is.
+        let style = StyleRefinement::default().size_full();
+        let sidebar = cached_unless_a11y(self.sidebar.clone().into(), style, window);
         h_resizable("columns")
             .with_state(&self.columns)
             .child(
@@ -407,7 +417,7 @@ impl Shell {
                     .size(px(SIDEBAR_WIDTH))
                     .size_range(px(SIDEBAR_WIDTHS.0)..px(SIDEBAR_WIDTHS.1))
                     .fixed()
-                    .child(self.sidebar.clone()),
+                    .child(sidebar),
             )
             .child(resizable_panel().child(page))
             .into_any_element()
@@ -472,7 +482,9 @@ impl Shell {
             (page.clone(), page.clone(), page.clone(), page.clone());
         element
             .on_action(move |_: &RunTool, window, cx| {
-                run.update(cx, |page, cx| page.run(window, cx));
+                if !repeats::is_repeat(cx) {
+                    run.update(cx, |page, cx| page.run(window, cx));
+                }
             })
             .on_action(move |_: &StopTool, window, cx| {
                 stop.update(cx, |page, cx| page.stop(window, cx));
@@ -511,6 +523,7 @@ impl Render for Shell {
             .size_full()
             .bg(background)
             .text_color(foreground)
+            .capture_any_mouse_down(|_, _, cx| repeats::forget_press(cx))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.receive(Clipping::Paths(paths.paths().to_vec()), window, cx);
             }));
@@ -529,7 +542,12 @@ impl Render for Shell {
                 }
             })
             .child(self.render_title_bar(window, cx))
-            .child(div().flex_1().min_h_0().child(self.render_content(cx)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.render_content(window, cx)),
+            )
             .when(self.selected.is_none(), |this| {
                 this.child(
                     div()

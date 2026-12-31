@@ -12,7 +12,7 @@ use kogu_report::{ReportEvent, ReportView};
 use kogu_tool::{Fact, Report, format};
 use kogu_ui::elements::caption;
 
-use super::{HexEvent, HexView, Side, segments::segments};
+use super::{HexEvent, HexView, Side, radios::radios};
 
 /// The longest selection that the view checks for UTF-8 in each change, in bytes. A longer
 /// one gets its check after the click.
@@ -122,7 +122,7 @@ impl HexView {
                     .px_4()
                     .pt_3()
                     .child(caption("Byte order", cx))
-                    .child(segments(
+                    .child(radios(
                         "byte-order",
                         "Byte order",
                         &[
@@ -131,7 +131,6 @@ impl HexView {
                         ],
                         self.order,
                         cx.listener(|this, order: &ByteOrder, _, cx| this.set_order(*order, cx)),
-                        cx,
                     )),
             )
             .child(div().flex_1().min_h_0().child(self.values.clone()))

@@ -46,6 +46,9 @@ pub struct Step {
 pub struct TrailEvent(pub usize);
 
 /// Shows the way of a value from tool to tool.
+///
+/// The component `Breadcrumb` shows only the steps up to the present one. The ruler also shows
+/// the steps after it, and marks the present one.
 pub struct Trail {
     catalog: Catalog,
     steps: Vec<Step>,

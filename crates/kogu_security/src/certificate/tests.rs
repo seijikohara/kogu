@@ -459,8 +459,9 @@ fn the_start_page_names_the_certificate() {
         "{}",
         found.description
     );
+    let expired = recognize::recognize(Clip::Text(WEAK), &Clock::fixed(NOW)).unwrap();
     assert_eq!(
-        recognize(WEAK).unwrap().description,
+        expired.description,
         "Certificate for old.example.com, expired 6 years ago"
     );
     assert_eq!(

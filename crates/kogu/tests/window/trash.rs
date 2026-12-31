@@ -215,3 +215,21 @@ fn the_end_of_a_move_replaces_no_other_result(cx: &mut TestAppContext) {
         assert_eq!(desk.files(), 2);
     }
 }
+
+#[gpui_kit::test]
+fn the_keys_work_after_the_keyboard_moved_the_files(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let folder = Folder::new(&["a", "b", "c"], &mut desk);
+    // A selected file is necessary for the button.
+    desk.click(("file", 0_usize));
+    desk.press("space");
+    desk.tab_to("Move to Trash…");
+    desk.press("enter");
+    assert!(desk.has_dialog());
+    desk.press("tab");
+    desk.press("enter");
+    assert_eq!(folder.trash().len(), 1);
+    assert!(!desk.has_dialog());
+    desk.press("cmd-n");
+    assert_eq!(desk.tool(), None);
+}

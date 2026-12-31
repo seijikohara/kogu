@@ -158,6 +158,7 @@ mod tests {
                 let surfaces = [
                     theme.background,
                     theme.sidebar,
+                    theme.status_bar,
                     theme.list_hover,
                     theme.background.blend(theme.list_active),
                 ];
@@ -177,6 +178,11 @@ mod tests {
                             "{appearance:?}: {text} on {surface} has {contrast:.2}"
                         );
                     }
+                }
+                // The component `Alert` puts these colors on a faint tint of them.
+                for color in [theme.success, theme.warning, theme.danger] {
+                    let surface = theme.background.blend(color.opacity(0.04));
+                    assert!(contrast(color, surface) >= TEXT, "{appearance:?}: {color}");
                 }
                 assert!(contrast(theme.primary_foreground, theme.primary) >= TEXT);
                 assert!(contrast(theme.danger_foreground, theme.danger) >= TEXT);

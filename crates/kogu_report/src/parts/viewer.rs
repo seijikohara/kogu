@@ -1,18 +1,13 @@
 //! An editor that shows a text and does not accept changes.
 
 use gpui_kit::{
-    App, AppContext as _, Entity, Focusable as _, InteractiveElement as _, IntoElement, Pixels,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    base::{TestSupportExt as _, TestTextExt as _},
-    canvas,
-    component::{
-        ActiveTheme as _,
-        input::{Editor, EditorState, RopeExt as _},
-    },
+    App, AppContext as _, Entity, Focusable as _, IntoElement, Pixels, SharedString, Styled as _,
+    Window, canvas,
+    component::input::{Editor, EditorState, RopeExt as _},
     px,
 };
-use kogu_tool::format;
-use kogu_ui::{elements::caption, long_lines, theme::BODY};
+use kogu_tool::{Tone, format};
+use kogu_ui::{elements::strip, long_lines, theme::BODY};
 
 use super::rows::scale;
 
@@ -106,24 +101,14 @@ impl Shown {
     }
 
     /// Explains that the view cuts the text.
-    pub fn render_note(self, content: &str, cx: &App) -> Option<impl IntoElement + use<>> {
+    pub fn render_note(self, content: &str) -> Option<impl IntoElement + use<>> {
         self.cut.map(|_| {
             let [shown, all] =
                 [SHOWN_LENGTH, content.len()].map(|length| format::bytes(length as u64));
             let note = format!(
                 "Kogu shows the first {shown} of {all}. Copy and Save use the complete text."
             );
-            caption(note.clone(), cx)
-                .id("cut")
-                .test_support()
-                .role(Role::Note)
-                .aria_label(note.clone())
-                .flex_none()
-                .px_4()
-                .py_1p5()
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .test_text(note)
+            strip("cut", Tone::Plain, note)
         })
     }
 }

@@ -123,6 +123,9 @@ impl Form {
         notes
     }
 
+    /// Shows the problem of a field.
+    ///
+    /// The component `Alert` accepts only a text, and the message here has a link to its place.
     pub(crate) fn render_problem(&self, id: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         let mark = self.problem.as_ref().filter(|mark| mark.field == id)?;
         let color = tone_color(Tone::Bad, cx);

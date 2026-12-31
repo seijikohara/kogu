@@ -34,6 +34,8 @@ pub fn open(window: &mut Window, cx: &mut App) {
         return;
     }
     let licenses = library_licenses();
+    let focus = cx.focus_handle();
+    let first = focus.clone();
     window.open_dialog(cx, move |dialog, window, cx| {
         let link = |id: &'static str, label: &'static str, url: String| {
             Button::new(id)
@@ -53,8 +55,11 @@ pub fn open(window: &mut Window, cx: &mut App) {
         dialog
             .w(dialog_width(WIDTH, window))
             .entrance(DialogEntrance::FadeSlide)
+            .on_ok(|_, _, _| false)
             .child(
                 v_flex()
+                    .id("about")
+                    .track_focus(&focus)
                     .items_center()
                     .gap_4()
                     .child(img(APP_ICON).size(px(ICON_SIZE)))
@@ -92,6 +97,9 @@ pub fn open(window: &mut Window, cx: &mut App) {
                     ),
             )
     });
+    // The library would focus the first button. A held Return, which opened the dialog, would
+    // then press the button.
+    first.focus(window, cx);
 }
 
 fn version() -> SharedString {

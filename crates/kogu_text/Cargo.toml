@@ -22,6 +22,7 @@ regex = "1.13"
 regex-syntax = "0.8"
 similar = { version = "3.3", default-features = false, features = ["std"] }
 unicode-normalization = "0.1"
+# Version 0.1.3 is in the lock file. gpui_platform_web 0.3.0 requires it exactly.
 unicode-properties = "0.1"
 unicode-script = "0.5"
 unicode-security = "0.1"

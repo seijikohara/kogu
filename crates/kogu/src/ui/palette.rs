@@ -3,12 +3,10 @@
 use std::sync::Arc;
 
 use gpui_kit::{
-    Action, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    WeakEntity, Window,
-    base::TestSupportExt as _,
+    Action, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, WeakEntity, Window,
     component::{
-        ActiveTheme as _, Icon, IndexPath, Sizable as _, WindowExt as _,
+        ActiveTheme as _, IndexPath, Sizable as _, WindowExt as _,
         command::{Command as CommandList, CommandGroup, CommandItem, CommandState},
         dialog::DialogEntrance,
         h_flex,
@@ -20,8 +18,8 @@ use gpui_kit::{
 use kogu_tool::{Clipping, Confidence, Input, Tone, Tool};
 use kogu_ui::{
     assets::IconName,
-    elements::{caption, quiet_icon},
-    theme::{BODY, tone_color, tone_icon},
+    elements::{caption, quiet_icon, strip},
+    theme::BODY,
 };
 
 use super::{
@@ -327,29 +325,6 @@ impl Row {
     }
 }
 
-/// Explains what happens to a secret after the selection of a tool.
-fn secret_note(cx: &App) -> impl IntoElement + use<> {
-    let icon = tone_icon(Tone::Caution).map(|icon| {
-        Icon::new(icon)
-            .small()
-            .flex_none()
-            .text_color(tone_color(Tone::Caution, cx))
-    });
-    h_flex()
-        .id("secret-note")
-        .test_support()
-        .role(Role::Note)
-        .aria_label(SECRET_NOTE)
-        .gap_2()
-        .px_4()
-        .py_2p5()
-        .border_b_1()
-        .border_color(cx.theme().border)
-        .text_size(BODY)
-        .children(icon)
-        .child(div().min_w_0().child(SECRET_NOTE))
-}
-
 impl Render for Palette {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.weak_entity();
@@ -416,7 +391,7 @@ impl Render for Palette {
         v_flex()
             .rounded(cx.theme().radius_lg)
             .bg(cx.theme().background)
-            .children(is_secret.then(|| secret_note(cx)))
+            .children(is_secret.then(|| strip("secret-note", Tone::Caution, SECRET_NOTE)))
             .child(list)
     }
 }

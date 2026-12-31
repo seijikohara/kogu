@@ -22,6 +22,7 @@ use self::{
 };
 use super::{
     hex::{self, HexEvent, HexView},
+    repeats,
     session::{SessionEvent, SessionView},
     sidebar::Activity,
 };
@@ -523,6 +524,7 @@ impl Page {
         cx: &mut Context<Self>,
     ) {
         match event {
+            FormEvent::Submit if repeats::is_repeat(cx) => {}
             FormEvent::Submit => self.run(window, cx),
             FormEvent::Changed => {
                 let input = self.input(cx);
