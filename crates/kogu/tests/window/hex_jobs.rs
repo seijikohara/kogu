@@ -1,9 +1,16 @@
 //! The hex editor while it opens or saves a file.
 
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use gpui_kit::{TestAppContext, component::WindowExt as _, test::TestWindowExt as _};
-use kogu::{ui::hex::HexView, work::Held};
+use kogu::{
+    ui::{SAVE_STOP_LIMIT, hex::HexView, sidebar::Activity},
+    work::Held,
+};
+use tempfile::TempDir;
 
 use super::{
     DELAY, Desk,
@@ -129,4 +136,76 @@ fn another_file_never_gets_the_name_from_the_panel(cx: &mut TestAppContext) {
         assert_eq!(desk.bytes(), b"xyz");
         desk.cx.update(|cx| cx.remove_global::<Held>());
     }
+}
+
+/// Starts to write an unchanged file under another name, and returns the new path.
+fn save_a_copy(desk: &mut Desk<'_>, path: &Path) -> (Held, PathBuf) {
+    let target = path.with_file_name("copy.bin");
+    desk.press("shift-cmd-s");
+    let held = desk.cx.update(Held::install);
+    let chosen = target.clone();
+    desk.cx.simulate_new_path_selection(move |_| Some(chosen));
+    desk.wait(DELAY);
+    assert_eq!(held.count(), 1);
+    (held, target)
+}
+
+fn names(folder: &TempDir) -> Vec<String> {
+    let entries = fs::read_dir(folder.path()).unwrap();
+    let name = |entry: std::io::Result<fs::DirEntry>| entry.unwrap().file_name();
+    let mut names: Vec<_> = entries
+        .map(|entry| name(entry).into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[gpui_kit::test]
+fn the_window_closes_only_after_the_end_of_a_save(cx: &mut TestAppContext) {
+    let (mut desk, folder, path) = Desk::hex(cx, b"abc");
+    let question = desk.question();
+    let (held, _) = save_a_copy(&mut desk, &path);
+    assert!(!question.can_quit());
+    assert!(desk.has_dialog());
+    desk.click("cancel");
+    desk.press("cmd-w");
+    assert!(desk.has_dialog() && desk.has_window());
+    desk.click("perform");
+    assert!(desk.has_window(), "the save did not end");
+    assert!(!question.can_quit());
+    assert!(!desk.has_dialog(), "the user already answered");
+    assert!(held.run_next());
+    desk.wait(DELAY);
+    assert!(!desk.has_window());
+    assert!(question.can_quit());
+    assert_eq!(names(&folder), ["data.bin"], "the save stopped");
+}
+
+#[gpui_kit::test]
+fn a_save_without_an_end_does_not_keep_the_window_forever(cx: &mut TestAppContext) {
+    let (mut desk, _folder, path) = Desk::hex(cx, b"abc");
+    let _held = save_a_copy(&mut desk, &path);
+    desk.press("cmd-q");
+    desk.click("perform");
+    assert!(desk.has_window());
+    desk.wait(SAVE_STOP_LIMIT);
+    assert!(!desk.has_window());
+}
+
+#[gpui_kit::test]
+fn a_finished_save_needs_no_question(cx: &mut TestAppContext) {
+    let (mut desk, folder, path) = Desk::hex(cx, b"abc");
+    let question = desk.question();
+    let (held, target) = save_a_copy(&mut desk, &path);
+    let hex = desk.page();
+    // The save continues while another tool is visible.
+    desk.open("letters");
+    let is_saving = desk.cx.update(|cx| hex.read(cx).activity(cx));
+    assert_eq!(is_saving, Some(Activity::Running));
+    assert!(!question.can_quit());
+    desk.click("cancel");
+    desk.finish(&held);
+    assert_eq!(fs::read(&target).unwrap(), b"abc");
+    assert_eq!(names(&folder), ["copy.bin", "data.bin"]);
+    assert!(question.can_quit());
 }

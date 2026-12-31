@@ -13,4 +13,4 @@ mod title_bar;
 pub mod trail;
 
 pub use page::Page;
-pub use shell::Shell;
+pub use shell::{SAVE_STOP_LIMIT, Shell};

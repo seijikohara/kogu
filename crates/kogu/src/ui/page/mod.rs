@@ -250,6 +250,13 @@ impl Page {
         self.removal.is_some() || self.runner.read(cx).is_slow()
     }
 
+    /// Returns whether the hex editor writes a file now.
+    pub fn is_saving(&self, cx: &App) -> bool {
+        self.hex
+            .as_ref()
+            .is_some_and(|hex| hex.read(cx).is_saving())
+    }
+
     /// Returns what the tool does while the user can open another tool.
     pub fn activity(&self, cx: &App) -> Option<Activity> {
         let is_slow = |hex: &Entity<HexView>| hex.read(cx).is_slow();

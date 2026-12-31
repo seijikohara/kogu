@@ -167,15 +167,16 @@ impl HexView {
             self.say("The file has no changes.", cx);
             return;
         }
-        let document = Arc::clone(&file.document);
+        let (document, path) = (Arc::clone(&file.document), file.path.clone());
         self.typing.digit = None;
         self.begin(
-            JobKind::Save,
+            JobKind::Save(path),
             move |control| lock(&document).save(control),
             Self::finish_save,
             window,
             cx,
         );
+        self.tell_loss(cx);
     }
 
     /// Writes the bytes into another file, and continues with it.
@@ -222,7 +223,7 @@ impl HexView {
         let target = path.clone();
         self.typing.digit = None;
         self.begin(
-            JobKind::Save,
+            JobKind::Save(path.clone()),
             move |control| lock(&document).save_as(&target, control),
             move |this, result, window, cx| {
                 if let (Ok(_), Some(file)) = (&result, &mut this.file) {
@@ -234,6 +235,7 @@ impl HexView {
             window,
             cx,
         );
+        self.tell_loss(cx);
     }
 
     fn finish_save(

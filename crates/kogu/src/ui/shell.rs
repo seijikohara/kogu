@@ -1,11 +1,11 @@
 //! The window with the title bar, the list of the tools, and the page.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    Window,
+    Task, Window,
     component::{
         ActiveTheme as _, WindowExt as _,
         dialog::DialogId,
@@ -43,6 +43,11 @@ const DROP_GROUP: &str = "window";
 const SIDEBAR_WIDTH: f32 = 232.;
 const SIDEBAR_WIDTHS: (f32, f32) = (170., 400.);
 const APP_NAME: &str = "Kogu";
+/// The longest time that a closed window waits for the end of a save. A longer wait would
+/// keep the app open if the volume does not answer. The temporary file can then stay.
+pub const SAVE_STOP_LIMIT: Duration = Duration::from_secs(5);
+/// The time between two checks whether a save ended.
+const SAVE_CHECK: Duration = Duration::from_millis(50);
 
 /// The content of the window.
 pub struct Shell {
@@ -61,6 +66,8 @@ pub struct Shell {
     unsaved: BTreeMap<&'static str, String>,
     /// The last question whether the window can close.
     question: Option<DialogId>,
+    /// Closes the window after the end of a save. The user already agreed.
+    closing: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -122,6 +129,7 @@ impl Shell {
             columns: cx.new(|_| ResizableState::default()),
             unsaved: BTreeMap::new(),
             question: None,
+            closing: None,
             _subscriptions: subscriptions,
         }
     }
@@ -292,6 +300,9 @@ impl Shell {
     /// Returns whether the window has no unsaved changes. Otherwise it asks the user, and
     /// closes after the confirmation.
     fn can_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.closing.is_some() {
+            return false;
+        }
         if self.unsaved.is_empty() {
             return true;
         }
@@ -301,15 +312,56 @@ impl Shell {
             let losses: Vec<&str> = self.unsaved.values().map(String::as_str).collect();
             let shell = cx.weak_entity();
             let close = move |window: &mut Window, cx: &mut App| {
-                // The end of the app asks the window again.
-                let _ = shell.update(cx, |shell, _| shell.unsaved.clear());
-                window.remove_window();
+                let _ = shell.update(cx, |shell, cx| shell.close_after_save(window, cx));
             };
-            let title = "Close Kogu and discard the changes?";
+            let title = if self.is_saving(cx) {
+                "Close Kogu and stop the save?"
+            } else {
+                "Close Kogu and discard the changes?"
+            };
             let id = dialogs::confirm(title, "Close", losses.join(" "), close, window, cx);
             self.question = Some(id);
         }
         false
+    }
+
+    fn is_saving(&self, cx: &App) -> bool {
+        self.pages.values().any(|page| page.read(cx).is_saving(cx))
+    }
+
+    /// Stops a save, and closes the window after its end. The end removes the temporary file
+    /// of the save.
+    fn close_after_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for page in self.pages.values() {
+            if page.read(cx).is_saving(cx) {
+                page.update(cx, |page, cx| page.stop(window, cx));
+            }
+        }
+        if !self.is_saving(cx) {
+            self.discard_and_close(window);
+            return;
+        }
+        let end = cx.background_executor().now() + SAVE_STOP_LIMIT;
+        self.closing = Some(cx.spawn_in(window, async move |this, cx| {
+            while this
+                .update(cx, |this, cx| this.is_saving(cx))
+                .unwrap_or(false)
+            {
+                if cx.background_executor().now() >= end {
+                    log::warn!("a save did not stop before the window closed");
+                    break;
+                }
+                cx.background_executor().timer(SAVE_CHECK).await;
+            }
+            let _ = this.update_in(cx, |this, window, _| this.discard_and_close(window));
+        }));
+    }
+
+    fn discard_and_close(&mut self, window: &mut Window) {
+        // The end of the app asks the window again.
+        self.unsaved.clear();
+        self.closing = None;
+        window.remove_window();
     }
 
     /// Returns whether the app can quit now. Otherwise the window asks the user.

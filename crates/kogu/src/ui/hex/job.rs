@@ -1,6 +1,6 @@
 //! The work of the editor outside the main thread.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::{Context, Task, Window};
 use kogu_tool::{Control, Problem, Progress};
@@ -12,10 +12,11 @@ use crate::{
 };
 
 /// What a job does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JobKind {
     Open,
-    Save,
+    /// Writes the file with the path.
+    Save(PathBuf),
     Find,
     /// Reads a long text from the clipboard.
     Paste,
@@ -24,14 +25,14 @@ pub enum JobKind {
 impl JobKind {
     /// Returns whether the bytes must stay until the end of the job. A new file replaces
     /// the bytes without a question, so a change during [`Self::Open`] would disappear.
-    fn needs_bytes(self) -> bool {
-        matches!(self, Self::Open | Self::Save | Self::Paste)
+    fn needs_bytes(&self) -> bool {
+        matches!(self, Self::Open | Self::Save(_) | Self::Paste)
     }
 
-    fn text(self) -> &'static str {
+    fn text(&self) -> &'static str {
         match self {
             Self::Open => "Opening…",
-            Self::Save => "Saving…",
+            Self::Save(_) => "Saving…",
             Self::Find => "Searching…",
             Self::Paste => "Pasting…",
         }
@@ -60,18 +61,24 @@ impl HexView {
         self.job.as_ref().is_some_and(|job| job.kind.needs_bytes())
     }
 
-    fn is_doing(&self, kind: JobKind) -> bool {
-        self.job.as_ref().is_some_and(|job| job.kind == kind)
-    }
-
     /// Returns whether another file replaces the present one soon.
     pub(super) fn is_opening(&self) -> bool {
-        self.is_doing(JobKind::Open)
+        self.job
+            .as_ref()
+            .is_some_and(|job| job.kind == JobKind::Open)
     }
 
-    /// Returns whether a job on another thread holds the document.
-    pub(super) fn is_saving(&self) -> bool {
-        self.is_doing(JobKind::Save)
+    /// Returns whether a job on another thread writes the document.
+    pub fn is_saving(&self) -> bool {
+        self.saved_path().is_some()
+    }
+
+    /// Returns the path of the file that a job writes now.
+    pub(super) fn saved_path(&self) -> Option<&Path> {
+        match &self.job.as_ref()?.kind {
+            JobKind::Save(path) => Some(path),
+            _ => None,
+        }
     }
 
     /// Tells the user why the bytes cannot change now, and returns whether they stay.

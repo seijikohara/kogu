@@ -6,14 +6,14 @@ use super::*;
 
 impl Desk<'_> {
     /// Returns the question of AppKit before the app quits.
-    fn question(&mut self) -> QuitQuestion {
+    pub fn question(&mut self) -> QuitQuestion {
         let question = QuitQuestion::default();
         let (window, shell) = (self.window, self.shell.clone());
         self.cx.update(|cx| question.follow(window, &shell, cx));
         question
     }
 
-    fn has_window(&mut self) -> bool {
+    pub fn has_window(&mut self) -> bool {
         !self.cx.windows().is_empty()
     }
 }

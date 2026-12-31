@@ -340,12 +340,27 @@ impl HexView {
         if let Some(file) = &mut self.file {
             file.renew();
         }
-        let loss = self.file.as_ref().and_then(OpenFile::loss);
+        self.tell_loss(cx);
+        cx.notify();
+    }
+
+    /// Tells the page what the user loses if the app ends now.
+    fn tell_loss(&mut self, cx: &mut Context<Self>) {
+        let save = self.saved_path().map(|path| {
+            let name = format::file_name(path);
+            format!(
+                "Kogu is saving {name}. If you close Kogu now, the save stops, and the file \
+                 does not get the new content."
+            )
+        });
+        // The answer also covers a save that fails while the user reads the question.
+        let changes = self.file.as_ref().and_then(OpenFile::loss);
+        let losses: Vec<_> = save.into_iter().chain(changes).collect();
+        let loss = (!losses.is_empty()).then(|| losses.join(" "));
         if self.loss != loss {
             self.loss.clone_from(&loss);
             cx.emit(HexEvent::Unsaved(loss));
         }
-        cx.notify();
     }
 }
 
