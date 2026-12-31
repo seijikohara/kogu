@@ -1,6 +1,9 @@
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
-use kogu_tool::{Clip, Confidence, Input, Part, Problem, Report, Tone, Tool as _, testing};
+use kogu_tool::{Clip, Confidence, Input, Part, Problem, Report, Start, Tone, Tool as _, testing};
 
 use super::*;
 
@@ -379,6 +382,11 @@ fn the_start_page_knows_the_files_of_openssh() {
     assert_eq!(key.as_deref(), Some(expected));
     assert_eq!(recognize("notes.txt", ED25519), None);
     assert_eq!(recognize("empty.pub", ""), None);
+    let by_name = |name: &str| recognize::describe_file(Path::new(name), Start::CloudOnly);
+    let expected = Some((Confidence::Likely, "SSH key file".to_owned()));
+    assert_eq!(by_name("/a/id_ed25519.pub"), expected);
+    assert_eq!(by_name("/a/known_hosts"), expected);
+    assert_eq!(by_name("/a/server"), None);
 }
 
 #[test]

@@ -30,7 +30,6 @@ image = { workspace = true, features = [
     "webp",
 ] }
 kamadak-exif = "0.6.2"
-kogu_files.workspace = true
 kogu_macos.workspace = true
 kogu_tool.workspace = true
 memchr = "2.8.4"

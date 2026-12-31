@@ -11,7 +11,7 @@ use std::{
 };
 
 use blake3::{Hash, Hasher};
-use kogu_tool::{Control, Problem, Progress, format};
+use kogu_tool::{Control, Problem, Progress, format, is_cloud_only};
 
 use crate::{
     disk::{self, Identity},
@@ -226,7 +226,7 @@ pub fn visit(
                 return None;
             }
             // Each look into such a folder starts a download. The walk counts the entry.
-            if disk::is_cloud_only(metadata) {
+            if is_cloud_only(metadata) {
                 return None;
             }
             if metadata.is_dir() {
@@ -313,7 +313,7 @@ fn split(
                     control.check()?;
                     // macOS can remove the content from the disk after the walk.
                     let metadata = fs::symlink_metadata(&file.path);
-                    if metadata.is_ok_and(|metadata| disk::is_cloud_only(&metadata)) {
+                    if metadata.is_ok_and(|metadata| is_cloud_only(&metadata)) {
                         skipped.cloud += 1;
                     } else {
                         skipped.add_unreadable(&file.path);

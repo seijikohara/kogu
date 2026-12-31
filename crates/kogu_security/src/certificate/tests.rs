@@ -1,6 +1,6 @@
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
-use kogu_tool::{Confidence, Part, Tree, TreeNode};
+use kogu_tool::{Confidence, Part, Start, Tree, TreeNode};
 
 use super::*;
 
@@ -334,6 +334,18 @@ fn a_private_key_stays_hidden() {
     let line = key.lines().nth(2).unwrap();
     assert!(!format!("{:?}", report.parts).contains(line));
     assert!(problem(key).message.contains("private key"));
+}
+
+#[test]
+fn a_file_without_its_content_has_only_a_name() {
+    let by_name = |name: &str| {
+        let clock = Clock::fixed(NOW);
+        recognize::describe_file(Path::new(name), Start::CloudOnly, &clock)
+    };
+    assert_eq!(by_name("/a/leaf.CRT").unwrap(), "Certificate file");
+    assert_eq!(by_name("/a/leaf.pem").unwrap(), "PEM file");
+    assert_eq!(by_name("/a/leaf.csr").unwrap(), "Certificate request file");
+    assert_eq!(by_name("/a/leaf.txt"), None);
 }
 
 #[test]

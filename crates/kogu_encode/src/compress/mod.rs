@@ -2,16 +2,12 @@
 
 mod method;
 
-use std::{
-    fs,
-    io::Read as _,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use kogu_tool::{
     Cell, Choice, Clip, Column, Confidence, Content, Control, Download, Fact, Field, Group, Info,
-    Input, Language, Meter, Problem, Progress, Recognition, Report, Table, Tone, Tool, Trigger,
-    format,
+    Input, Language, Meter, Problem, Progress, Recognition, Report, Start, Table, Tone, Tool,
+    Trigger, format,
 };
 
 use crate::{
@@ -82,6 +78,8 @@ const LIVE_LIMIT: usize = 300_000;
 const GZIP_BASE64: &str = "H4sI";
 /// The part of a long text that the start page examines, in bytes.
 const RECOGNIZED_START: usize = 65_536;
+/// The length of the longest signature at the start of a file, in bytes.
+const SIGNATURE: u64 = 4;
 /// The shortest gzip data has 20 bytes, and Base64 writes them with 28 characters.
 const GZIP_BASE64_LENGTH: usize = 28;
 
@@ -148,7 +146,7 @@ impl Tool for Compress {
                 (input.with("source", text), description)
             }
             Clip::Paths([path]) => {
-                let method = file_method(path)?;
+                let method = file_method(path, Start::read(path, SIGNATURE)?)?;
                 let name = method.choice().label;
                 let input = input.with("source", vec![PathBuf::from(path)]);
                 (input, format!("{name} file"))
@@ -171,16 +169,19 @@ impl Tool for Compress {
 /// The output of the module `gzip` in Python for an invented log.
 const EXAMPLE: &str = "H4sIAAAAAAAA/zMyMDLTNTTSNTZUMLC0MjBQ8PRz81coSi0sTS0uUUjLzMsszkhNUcjMUzA0Usgt5jJCVW+IR70JFvVGeNQbYlFvrBDuGOSHVb2lqQFIAwAA/yH1wQAAAA==";
 
-/// Returns the format of a file, from its first bytes.
-fn file_method(path: &Path) -> Option<Method> {
-    // Opening another type of file, such as a pipe, can wait without an end.
-    if !fs::metadata(path).ok()?.is_file() {
-        return None;
+/// Returns the format of a file. Only the name can show the format if the content is not on
+/// this Mac.
+fn file_method(path: &Path, start: Start) -> Option<Method> {
+    match start {
+        Start::Content(start) => Method::from_signature(&start),
+        Start::CloudOnly => {
+            let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+            // The start page knows only the formats with a signature.
+            [Method::Gzip, Method::Zstd]
+                .into_iter()
+                .find(|method| method.extension() == extension)
+        }
     }
-    let mut start = Vec::new();
-    let file = fs::File::open(path).ok()?;
-    file.take(4).read_to_end(&mut start).ok()?;
-    Method::from_signature(&start)
 }
 
 fn compress(input: &Input, control: &Control) -> Result<Report, Problem> {
@@ -551,6 +552,15 @@ mod tests {
         assert_eq!(Compress.recognize(Clip::Paths(&other)), None);
         let other = [folder.path().to_owned()];
         assert_eq!(Compress.recognize(Clip::Paths(&other)), None);
+    }
+
+    #[test]
+    fn a_name_shows_the_format_of_a_file_without_its_content() {
+        let method = |name: &str| file_method(Path::new(name), Start::CloudOnly);
+        assert_eq!(method("/a/notes.txt.GZ"), Some(Method::Gzip));
+        assert_eq!(method("/a/notes.zst"), Some(Method::Zstd));
+        assert_eq!(method("/a/notes.txt"), None);
+        assert_eq!(method("/a/gz"), None);
     }
 
     #[test]

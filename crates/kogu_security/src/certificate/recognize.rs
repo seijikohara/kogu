@@ -1,8 +1,8 @@
 //! Tells the start page what a pasted text or a file contains.
 
-use std::{fs::File, io::Read as _, path::Path};
+use std::path::Path;
 
-use kogu_tool::{Clip, Confidence, Input, Recognition, format};
+use kogu_tool::{Clip, Confidence, Input, Recognition, Start, format};
 use x509_parser::prelude::{
     CertificateRevocationList, FromDer as _, X509Certificate, X509CertificationRequest,
 };
@@ -35,7 +35,7 @@ pub fn recognize(clip: Clip<'_>, clock: &Clock) -> Option<Recognition> {
             Some(Recognition::new(confidence, description, input))
         }
         Clip::Paths([path]) => {
-            let description = describe_file(path, clock)?;
+            let description = describe_file(path, Start::read(path, START as u64)?, clock)?;
             let input = Input::new("").with("source", vec![path.clone()]);
             Some(Recognition::new(Confidence::Likely, description, input))
         }
@@ -43,14 +43,23 @@ pub fn recognize(clip: Clip<'_>, clock: &Clock) -> Option<Recognition> {
     }
 }
 
-fn describe_file(path: &Path, clock: &Clock) -> Option<String> {
+/// Returns the description of a file with a certificate. Only the name can show the type if
+/// the content is not on this Mac.
+pub(super) fn describe_file(path: &Path, start: Start, clock: &Clock) -> Option<String> {
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
     if !EXTENSIONS.contains(&extension.as_str()) {
         return None;
     }
-    let mut start = Vec::new();
-    let file = File::open(path).ok()?;
-    file.take(START as u64).read_to_end(&mut start).ok()?;
+    let Some(start) = start.content() else {
+        let description = match extension.as_str() {
+            // The file can also contain a key.
+            "pem" => "PEM file",
+            "csr" => "Certificate request file",
+            "crl" => "Certificate revocation list file",
+            _ => "Certificate file",
+        };
+        return Some(description.to_owned());
+    };
     if let Ok(text) = std::str::from_utf8(&start) {
         return describe_pem(text, text, clock).map(|(_, description)| description);
     }

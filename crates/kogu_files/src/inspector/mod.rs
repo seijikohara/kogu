@@ -16,7 +16,7 @@ use std::{
 use jiff::tz::TimeZone;
 use kogu_tool::{
     Bytes, Clip, Confidence, Control, Fact, Field, Group, Info, Input, Language, Problem,
-    Recognition, Report, Text, Tone, Tool, Wants, format,
+    Recognition, Report, Text, Tone, Tool, Wants, format, is_cloud_only,
 };
 
 use crate::{disk, kind};
@@ -78,7 +78,7 @@ impl Tool for FileInspector {
         };
         let (target, metadata) = disk::file(path).ok()?;
         let size = format::bytes(metadata.len());
-        let name = if disk::is_cloud_only(&metadata) {
+        let name = if is_cloud_only(&metadata) {
             "File not on this Mac"
         } else {
             let (_, head) = head(&target, RECOGNIZED_HEAD).ok()?;
@@ -106,7 +106,7 @@ fn inspect(path: &Path, zone: &TimeZone, control: &Control) -> Result<Report, Pr
     let mut report = Report::new();
     let mut facts = Vec::new();
     let mut content = Report::new();
-    if disk::is_cloud_only(&metadata) {
+    if is_cloud_only(&metadata) {
         report = report.note(
             Tone::Caution,
             "The contents of the file are not on this Mac, so Kogu did not read them. Download \

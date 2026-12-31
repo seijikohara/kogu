@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kogu_tool::{Control, Problem, Progress, format};
+use kogu_tool::{Control, Problem, Progress, format, is_cloud_only};
 
 use super::search::{self, BUFFER, Candidate, Places};
 use crate::{
@@ -104,7 +104,7 @@ fn selected(paths: &[PathBuf]) -> Result<BTreeMap<PathBuf, Selected>, Problem> {
     for path in paths {
         let metadata = fs::symlink_metadata(path)
             .map_err(|error| Problem::unreadable(path, &error).hint(HINT))?;
-        if !metadata.is_file() || disk::is_cloud_only(&metadata) {
+        if !metadata.is_file() || is_cloud_only(&metadata) {
             let message = format!("{} is not a file on the disk.", path.display());
             return Err(Problem::new(message).hint(HINT));
         }

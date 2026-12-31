@@ -1,4 +1,9 @@
-use std::{io::Cursor, num::NonZeroU32, sync::Arc, time::Duration};
+use std::{
+    io::{Cursor, Read as _},
+    num::NonZeroU32,
+    sync::Arc,
+    time::Duration,
+};
 
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
 use kogu_tool::{Download, Part, Picture, Table, Tone, testing};
@@ -462,17 +467,6 @@ fn recognizes_images() {
     assert_eq!(clip.description, "PNG image");
     assert_eq!(clip.input.picture("source"), Some(&png));
     assert_eq!(Image.recognize(Clip::Text("a.png")), None);
-}
-
-/// The access to the content would start a download. Only macOS can set the flag of such a
-/// file, so a function replaces the flag.
-#[test]
-fn an_image_without_its_content_stays_closed() {
-    let png = written(&sample(20, 10), ImageFormat::Png);
-    let files = Files::new(&[("a.png", &png)]);
-    let path = &files.paths[0];
-    assert!(start_with(path, |_| false).is_some());
-    assert!(start_with(path, |_| true).is_none());
 }
 
 #[test]

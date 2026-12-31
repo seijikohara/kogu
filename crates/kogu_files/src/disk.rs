@@ -13,26 +13,13 @@ use std::{
 };
 
 use jiff::{Timestamp, tz::TimeZone};
-use kogu_tool::Problem;
+use kogu_tool::{Problem, is_cloud_only};
 use rustix::fs::OFlags;
 
-/// `SF_DATALESS` of `sys/stat.h`. The content of the file is only on a server, and a
-/// program that reads the file starts a download.
-const DATALESS: u32 = 0x4000_0000;
 /// `UF_HIDDEN` of `sys/stat.h`. The Finder does not show the file.
 const HIDDEN: u32 = 0x8000;
 /// The unit of `st_blocks`, in bytes.
 const BLOCK: u64 = 512;
-
-/// Returns whether the content of a file or of a folder is not on this Mac. iCloud or another
-/// service has the content.
-pub fn is_cloud_only(metadata: &Metadata) -> bool {
-    has_cloud_flag(metadata.st_flags())
-}
-
-fn has_cloud_flag(flags: u32) -> bool {
-    flags & DATALESS != 0
-}
 
 /// Returns whether the Finder hides an entry of a folder.
 pub fn is_hidden(name: &OsStr, metadata: &Metadata) -> bool {
@@ -221,13 +208,6 @@ mod tests {
     use std::{os::unix::fs::symlink, time::Duration};
 
     use super::*;
-
-    #[test]
-    fn the_flag_of_a_file_without_its_content_is_dataless() {
-        // `SF_DATALESS` in the header `sys/stat.h` of the macOS SDK.
-        assert!(has_cloud_flag(0x4000_0020));
-        assert!(!has_cloud_flag(0x0000_8020));
-    }
 
     #[test]
     fn a_problem_names_no_service() {

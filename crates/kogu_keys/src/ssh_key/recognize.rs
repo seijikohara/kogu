@@ -1,8 +1,8 @@
 //! Tells the start page what a pasted text or a file contains.
 
-use std::{fs::File, io::Read as _, path::Path};
+use std::path::Path;
 
-use kogu_tool::{Clip, Confidence, Control, Input, Recognition, format};
+use kogu_tool::{Clip, Confidence, Control, Input, Recognition, Start, format};
 
 use super::{
     READ,
@@ -26,9 +26,10 @@ pub fn recognize(clip: Clip<'_>) -> Option<Recognition> {
             Some(Recognition::new(confidence, description, input))
         }
         Clip::Paths([path]) => {
-            let description = describe_file(path)?;
+            let start = Start::read(path, START as u64 + 1)?;
+            let (confidence, description) = describe_file(path, start)?;
             let input = Input::new(READ).with("source", vec![path.clone()]);
-            Some(Recognition::new(Confidence::Certain, description, input))
+            Some(Recognition::new(confidence, description, input))
         }
         Clip::Paths(_) | Clip::Picture(_) => None,
     }
@@ -40,32 +41,35 @@ pub fn describe(text: &str) -> Option<(Confidence, String)> {
     if !text.starts_with(PRIVATE_START) && !PUBLIC_STARTS.iter().any(is_key) {
         return None;
     }
-    let found = entry::find(start(text), "", &Control::default());
+    let found = entry::find(complete_lines(text), "", &Control::default());
     let found = match found {
         Ok(found) if found.entries.is_empty() && found.damaged.is_empty() => return None,
         Ok(found) if !found.entries.is_empty() => found,
         _ => return Some((Confidence::Likely, "Damaged SSH key".to_owned())),
     };
-    let is_complete = start(text).len() == text.len();
+    let is_complete = complete_lines(text).len() == text.len();
     Some((Confidence::Certain, describe_entries(&found, is_complete)?))
 }
 
-fn describe_file(path: &Path) -> Option<String> {
-    let mut bytes = Vec::new();
-    let file = File::open(path).ok()?;
-    file.take(START as u64 + 1).read_to_end(&mut bytes).ok()?;
-    let text = String::from_utf8_lossy(&bytes);
+/// Returns the description of a file with a key. Only the name can show the type if the
+/// content is not on this Mac.
+pub(super) fn describe_file(path: &Path, start: Start) -> Option<(Confidence, String)> {
     let name = path.file_name()?.to_str()?;
     let has_name = name.ends_with(".pub") || FILE_NAMES.contains(&name);
+    let Some(bytes) = start.content() else {
+        return has_name.then(|| (Confidence::Likely, "SSH key file".to_owned()));
+    };
+    let text = String::from_utf8_lossy(&bytes);
     if !has_name && !text.starts_with(PRIVATE_START) {
         return None;
     }
-    let found = entry::find(start(&text), "", &Control::default()).ok()?;
-    describe_entries(&found, text.len() <= START)
+    let found = entry::find(complete_lines(&text), "", &Control::default()).ok()?;
+    let description = describe_entries(&found, text.len() <= START)?;
+    Some((Confidence::Certain, description))
 }
 
 /// Returns the complete lines in the first part of a text.
-fn start(text: &str) -> &str {
+fn complete_lines(text: &str) -> &str {
     if text.len() <= START {
         return text;
     }
