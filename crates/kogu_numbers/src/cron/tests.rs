@@ -3,7 +3,7 @@
 //! `CronExpression`, and the user guide of Amazon EventBridge.
 
 use kogu_tool::{
-    Clip, Confidence, Input, Part, Problem, Report, Tool as _,
+    Clip, Confidence, Input, Part, Problem, Report, Tone, Tool as _,
     testing::{self, run},
 };
 
@@ -32,7 +32,12 @@ fn explain(source: &str) -> String {
 }
 
 fn cautions(source: &str) -> String {
-    notes(&read(source).unwrap())[1..].join("\n")
+    let report = read(source).unwrap();
+    let notes = report.parts.iter().filter_map(|part| match part {
+        Part::Note(note) if note.tone == Tone::Caution => Some(note.text.as_str()),
+        _ => None,
+    });
+    notes.collect::<Vec<_>>().join("\n")
 }
 
 /// Returns the times in the table without their offsets.
@@ -250,6 +255,25 @@ fn a_rare_or_missing_run_has_a_caution() {
     assert_eq!(cautions("0 0 31 1 *"), "");
     assert!(cautions("*/7 * * * *").contains("shorter"));
     assert_eq!(cautions("*/15 */6 * * *"), "");
+}
+
+/// The documentation of GitHub Actions says that a schedule runs in UTC.
+#[test]
+fn the_time_zone_of_a_server_can_be_different() {
+    let expected = "The table uses the time zone of this Mac. The server decides the time zone \
+                    of the job. GitHub Actions uses UTC.";
+    let has_note = |input: Input| {
+        let report = run(&TOOL, input).unwrap();
+        notes(&report).contains(&expected)
+    };
+    let source = |text: &str| Input::new(READ).with("source", text);
+    assert!(has_note(source("0 9 * * *")));
+    assert!(has_note(source("@daily").with("zone", " ")));
+    assert!(has_note(Input::new(BUILD)));
+    assert!(!has_note(source("0 9 * * *").with("zone", "UTC")));
+    for other in ["0 0 9 * * *", "cron(0 10 * * ? *)", "@reboot", "@every 1h"] {
+        assert!(!has_note(source(other)), "{other}");
+    }
 }
 
 #[test]

@@ -9,6 +9,7 @@ mod schedule;
 mod tests;
 mod unit;
 
+use jiff::tz::TimeZone;
 use kogu_tool::{
     Cell, Choice, Clip, Column, Confidence, Control, Fact, Field, Group, Info, Input, Language,
     Problem, Recognition, Report, Table, Text, Tone, Tool,
@@ -107,7 +108,10 @@ impl Tool for Cron {
 
     fn run(&self, input: &Input, control: &Control) -> Result<Report, Problem> {
         let clock = (self.clock)();
-        let zone = zone::read(input.text("zone"), &clock)?;
+        let zone = Zone {
+            zone: zone::read(input.text("zone"), &clock)?,
+            is_default: input.text("zone").trim().is_empty(),
+        };
         let selected = Dialect::from_id(input.choice("dialect"));
         if input.mode() == BUILD {
             let dialect = selected.unwrap_or(Dialect::Unix);
@@ -161,12 +165,19 @@ impl Tool for Cron {
     }
 }
 
+/// The time zone for the runs.
+struct Zone {
+    zone: TimeZone,
+    /// Whether the user selected no time zone, so the zone is the one of the Mac.
+    is_default: bool,
+}
+
 fn describe(
     mut report: Report,
     expression: &Expression,
     selected: Option<Dialect>,
     clock: &Clock,
-    zone: &jiff::tz::TimeZone,
+    Zone { zone, is_default }: &Zone,
     control: &Control,
 ) -> Result<Report, Problem> {
     let runs = runs::next(&expression.plan, clock.now, zone, RUNS, control)?;
@@ -193,6 +204,14 @@ fn describe(
     }
     if !is_never {
         report.push(table(&runs.times, clock));
+    }
+    let is_schedule = matches!(expression.plan, Plan::Schedule(_));
+    if expression.dialect == Dialect::Unix && is_schedule && *is_default {
+        report = report.note(
+            Tone::Plain,
+            "The table uses the time zone of this Mac. The server decides the time zone of the \
+             job. GitHub Actions uses UTC.",
+        );
     }
     if expression.dialect == Dialect::Aws {
         report = report.note(
