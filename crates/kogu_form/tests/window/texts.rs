@@ -1,0 +1,265 @@
+//! The editors for long texts, and the file in the place of a text.
+
+use std::fs;
+
+use gpui_kit::{
+    App, ClipboardItem, Entity, EntityInputHandler as _, TestAppContext, Window,
+    component::{WindowExt as _, input::EditorState},
+    test::TestWindowExt as _,
+};
+use kogu_form::{Arrangement, FormEvent};
+use kogu_tool::{Choice, Field, Input, Language, Value};
+
+use super::Desk;
+
+const FORMS: &[Choice] = &[
+    Choice::new("plain", "Plain"),
+    Choice::new("key", "With a key"),
+];
+
+/// A tool whose choice adds a field.
+fn fields(input: &Input) -> Vec<Field> {
+    let mut fields = vec![
+        Field::choice("form", "Form", FORMS),
+        Field::content("data", "Data", Language::Json).hint("Paste JSON"),
+    ];
+    if input.choice("form") == "key" {
+        fields.push(Field::text("key", "Key", Language::Plain));
+    }
+    fields
+}
+
+fn two_texts(_: &Input) -> Vec<Field> {
+    vec![
+        Field::text("left", "Left", Language::Plain),
+        Field::text("right", "Right", Language::Plain),
+    ]
+}
+
+fn editor(window: &mut Window, cx: &mut App) -> Entity<EditorState> {
+    let input = window.focused_input(cx).expect("an editor has the focus");
+    input.as_editor().expect("the text is long").clone()
+}
+
+#[gpui_kit::test]
+fn typing_reaches_the_input_and_keeps_the_caret(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(fields, cx);
+    desk.form(|form, window, cx| form.focus_first(window, cx));
+    desk.write("1234");
+    assert_eq!(desk.text("data"), "1234");
+    let events = desk.events();
+    assert!(!events.is_empty());
+    assert!(events.iter().all(|event| *event == FormEvent::Changed));
+
+    desk.press("left left");
+    desk.write("0");
+    desk.write("5");
+    // The page showed the fields after both changes.
+    assert_eq!(desk.editor(), ("120534".to_owned(), 4..4));
+    assert_eq!(desk.text("data"), "120534");
+}
+
+#[gpui_kit::test]
+fn an_unfinished_composition_stays(cx: &mut TestAppContext) {
+    let mut desk = Desk::with_input(fields, Input::default().with("data", "a"), cx);
+    desk.focus("data");
+    desk.press("cmd-down");
+    desk.act(|window, cx| {
+        editor(window, cx).update(cx, |editor, cx| {
+            editor.replace_and_mark_text_in_range(None, "にほ", Some(2..2), window, cx);
+        });
+    });
+    // Another change makes the page show the fields again.
+    let input = desk.input().with_choice("form", "key");
+    desk.show(input);
+    desk.act(|window, cx| {
+        let editor = editor(window, cx);
+        assert!(editor.read(cx).is_composing());
+        assert_eq!(editor.read(cx).value(), "aにほ");
+    });
+}
+
+#[gpui_kit::test]
+fn one_undo_restores_a_replaced_text(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(fields, cx);
+    desk.focus("data");
+    desk.write("mine");
+    desk.events();
+    desk.show(Input::default().with("data", "example"));
+    assert_eq!(desk.editor().0, "example");
+    assert_eq!(desk.events(), [], "`show` sends no event");
+
+    desk.press("cmd-z");
+    assert_eq!(desk.editor().0, "mine");
+    assert_eq!(desk.text("data"), "mine");
+    assert_eq!(desk.events(), [FormEvent::Changed]);
+}
+
+#[gpui_kit::test]
+fn a_value_stays_after_its_field_disappears(cx: &mut TestAppContext) {
+    let start = Input::default().with_choice("form", "key").with("key", "k");
+    let mut desk = Desk::with_input(fields, start, cx);
+    desk.focus("key");
+    desk.write("1");
+    let key = desk.text("key");
+    let input = desk.input().with_choice("form", "plain");
+    desk.show(input);
+    assert!(!desk.has("key-field"));
+    assert_eq!(desk.text("key"), key);
+    let input = desk.input().with_choice("form", "key");
+    desk.show(input);
+    desk.focus("key");
+    assert_eq!(desk.editor().0, key);
+}
+
+#[gpui_kit::test]
+fn command_return_submits_and_return_adds_a_line(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(fields, cx);
+    desk.focus("data");
+    desk.press("enter");
+    assert_eq!(desk.text("data"), "\n");
+    assert_eq!(desk.events(), [FormEvent::Changed]);
+    desk.press("cmd-enter");
+    assert_eq!(desk.text("data"), "\n");
+    assert_eq!(desk.events(), [FormEvent::Submit]);
+}
+
+#[gpui_kit::test]
+fn tab_leaves_an_editor(cx: &mut TestAppContext) {
+    let mut desk = Desk::with_input(two_texts, Input::default().with("right", "r"), cx);
+    desk.focus("left");
+    for _ in 0..4 {
+        desk.press("tab");
+        let is_right = desk.act(|window, cx| {
+            window
+                .focused_input(cx)
+                .is_some_and(|input| input.value(cx) == "r")
+        });
+        if is_right {
+            assert_eq!(desk.text("left"), "");
+            return;
+        }
+    }
+    panic!("the focus does not reach the second editor");
+}
+
+#[gpui_kit::test]
+fn the_buttons_paste_and_clear(cx: &mut TestAppContext) {
+    let mut desk = Desk::with_input(fields, Input::default().with("data", "old"), cx);
+    desk.cx
+        .write_to_clipboard(ClipboardItem::new_string("[1]\n[2]".to_owned()));
+    desk.click("data-paste");
+    assert_eq!(desk.text("data"), "[1]\n[2]");
+    let label = |desk: &mut Desk<'_>| {
+        desk.act(|window, _| window.find("data-info").label().map(str::to_owned))
+    };
+    assert_eq!(label(&mut desk).as_deref(), Some("7 characters, 2 lines"));
+    desk.press("cmd-a");
+    assert_eq!(label(&mut desk).as_deref(), Some("7 characters selected"));
+
+    desk.click("data-clear");
+    assert_eq!(desk.text("data"), "");
+    desk.press("cmd-z");
+    assert_eq!(desk.text("data"), "[1]\n[2]");
+}
+
+#[gpui_kit::test]
+fn a_dropped_file_replaces_the_text_of_a_content(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("data.json");
+    fs::write(&file, "[true]").unwrap();
+    let mut desk = Desk::with_input(fields, Input::default().with("data", "mine"), cx);
+    desk.drop_on("data-field", std::slice::from_ref(&file));
+    assert_eq!(desk.value("data"), Some(Value::Paths(vec![file.clone()])));
+    assert!(desk.has("data-file"));
+
+    // The text returns without the file.
+    desk.click("data-remove");
+    assert_eq!(desk.text("data"), "mine");
+    assert!(!desk.has("data-file"));
+
+    desk.events();
+    desk.drop_on("data-field", &[folder.path().to_owned()]);
+    assert_eq!(desk.text("data"), "mine");
+    assert_eq!(desk.notices(), 1, "the form explains the refusal");
+    assert_eq!(desk.events(), []);
+}
+
+#[gpui_kit::test]
+fn a_panel_selects_the_file_of_a_content(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("data.json");
+    fs::write(&file, "[true]").unwrap();
+    let mut desk = Desk::new(fields, cx);
+    desk.click("data-open");
+    let chosen = file.clone();
+    desk.cx.simulate_path_prompt_response(|options| {
+        assert!(options.files && !options.directories && !options.multiple);
+        Some(vec![chosen])
+    });
+    desk.act(|_, _| {});
+    assert_eq!(desk.value("data"), Some(Value::Paths(vec![file])));
+}
+
+#[gpui_kit::test]
+fn a_dropped_file_becomes_the_text(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("notes.txt");
+    fs::write(&file, "one\ntwo").unwrap();
+    let mut desk = Desk::with_input(two_texts, Input::default().with("left", "mine"), cx);
+    desk.arrange(Arrangement::Row);
+    desk.drop_on("left-field", std::slice::from_ref(&file));
+    assert_eq!(desk.text("left"), "one\ntwo");
+    assert_eq!(desk.text("right"), "");
+    desk.focus("left");
+    desk.press("cmd-z");
+    assert_eq!(desk.text("left"), "mine");
+
+    let bytes = folder.path().join("image");
+    fs::write(&bytes, [0xFF, 0xD8, 0xFF]).unwrap();
+    desk.drop_on("right-field", &[bytes]);
+    assert_eq!(desk.text("right"), "");
+    assert_eq!(desk.notices(), 1, "the form explains the refusal");
+
+    // The field takes no file above the limit.
+    let large = folder.path().join("large.txt");
+    fs::write(&large, "a".repeat(10_000_001)).unwrap();
+    desk.drop_on("right-field", &[large]);
+    assert_eq!(desk.text("right"), "");
+}
+
+#[gpui_kit::test]
+fn a_long_text_has_no_colors(cx: &mut TestAppContext) {
+    let mut desk = Desk::with_input(fields, Input::default().with("data", "[1]"), cx);
+    desk.focus("data");
+    let language =
+        |desk: &mut Desk<'_>| desk.act(|window, cx| editor(window, cx).read(cx).language_name());
+    assert_eq!(language(&mut desk), "json");
+    let long = "1234567\n".repeat(150_000);
+    desk.cx.write_to_clipboard(ClipboardItem::new_string(long));
+    desk.press("cmd-a cmd-v");
+    assert_eq!(desk.text("data").len(), 1_200_000);
+    assert_eq!(language(&mut desk), "text");
+    desk.press("cmd-z");
+    assert_eq!(language(&mut desk), "json");
+}
+
+#[gpui_kit::test]
+fn the_large_fields_share_the_height(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(two_texts, cx);
+    let bounds = |desk: &mut Desk<'_>| {
+        desk.act(|window, _| {
+            let bounds = |id| window.find(id).bounds();
+            (bounds("left-field"), bounds("right-field"))
+        })
+    };
+    let (left, right) = bounds(&mut desk);
+    assert_eq!(left.size, right.size);
+    assert!(left.bottom() <= right.top());
+
+    desk.arrange(Arrangement::Row);
+    let (left, right) = bounds(&mut desk);
+    assert_eq!(left.size, right.size);
+    assert_eq!(left.top(), right.top());
+    assert!(left.right() <= right.left());
+}

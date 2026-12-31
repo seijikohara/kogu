@@ -1,9 +1,14 @@
 //! The values and the editors of the fields.
 
-use std::ops::Range;
+use std::{collections::HashMap, mem, ops::Range, path::PathBuf};
 
-use gpui_kit::{App, Context, EventEmitter, Window};
-use kogu_tool::{Field, Input, Problem};
+use gpui_kit::{
+    App, Context, EventEmitter, InteractiveElement, KeyDownEvent, SharedString, Window,
+    component::input::Enter,
+};
+use kogu_tool::{Field, Input, Kind, Problem, Value};
+
+use crate::{control::Control, files::Facts, problem::Mark};
 
 /// What the user did in the form.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,8 +21,14 @@ pub enum FormEvent {
 
 /// The values of a tool, and the editors for them.
 pub struct Form {
-    fields: Vec<Field>,
-    input: Input,
+    pub(crate) fields: Vec<Field>,
+    pub(crate) input: Input,
+    /// The state of each field, in the order of `fields`.
+    pub(crate) controls: Vec<Control>,
+    pub(crate) problem: Option<Mark>,
+    /// What the disk contains at the chosen paths.
+    pub(crate) facts: HashMap<PathBuf, Facts>,
+    pub(crate) wraps: bool,
 }
 
 impl EventEmitter<FormEvent> for Form {}
@@ -27,6 +38,10 @@ impl Form {
         Self {
             fields: Vec::new(),
             input: Input::default(),
+            controls: Vec::new(),
+            problem: None,
+            facts: HashMap::new(),
+            wraps: true,
         }
     }
 
@@ -36,12 +51,32 @@ impl Form {
     pub fn show(
         &mut self,
         fields: Vec<Field>,
-        input: Input,
-        _window: &mut Window,
+        mut input: Input,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.fields = fields;
-        self.input = input;
+        input.complete(&fields);
+        let before = mem::replace(&mut self.input, input);
+        let mut earlier: Vec<_> = mem::replace(&mut self.fields, fields)
+            .into_iter()
+            .zip(mem::take(&mut self.controls))
+            .collect();
+        for index in 0..self.fields.len() {
+            let field = self.fields[index].clone();
+            let position = earlier
+                .iter()
+                .position(|(shown, control)| shown.id == field.id && control.fits(shown, &field));
+            let control = if let Some(position) = position {
+                let (shown, mut control) = earlier.swap_remove(position);
+                self.renew(&mut control, &shown, &field, &before, window, cx);
+                control
+            } else {
+                self.create(&field, window, cx)
+            };
+            self.controls.push(control);
+        }
+        self.check_place(&before, cx);
+        self.inspect_new_paths(cx);
         cx.notify();
     }
 
@@ -55,38 +90,85 @@ impl Form {
         self.input.clone()
     }
 
-    /// Shows a problem at its field. `None` removes the earlier problem.
-    pub fn show_problem(
-        &mut self,
-        _problem: Option<&Problem>,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        cx.notify();
-    }
-
     /// Returns whether the form has the field of a problem. The page shows all other
     /// problems.
     pub fn shows(&self, problem: &Problem) -> bool {
-        let has_field = |id| self.fields.iter().any(|field| field.id == id);
-        problem.field.is_some_and(has_field)
+        problem.field.is_some_and(|id| self.position(id).is_some())
     }
 
     /// Focuses a field, and selects the bytes in its text.
     pub fn go_to(
         &mut self,
-        _field: &str,
-        _place: Option<Range<usize>>,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
+        field: &str,
+        place: Option<Range<usize>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) {
+        if let Some(index) = self.position(field) {
+            self.controls[index].focus(place, window, cx);
+        }
     }
 
     /// Focuses the first field for a text.
-    pub fn focus_first(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
+    pub fn focus_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_text = |field: &Field| {
+            matches!(
+                field.kind,
+                Kind::Text { .. } | Kind::Content { .. } | Kind::Line | Kind::Secret
+            )
+        };
+        if let Some(index) = self.fields.iter().position(is_text) {
+            self.controls[index].focus(None, window, cx);
+        }
+    }
 
     /// Sets whether the editors continue a long line in the next row.
-    pub fn set_wrap(&mut self, _is_on: bool, _window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_wrap(&mut self, is_on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.wraps = is_on;
+        for control in &self.controls {
+            if let Control::Text(control) = control {
+                control.set_wrap(is_on, window, cx);
+            }
+        }
         cx.notify();
     }
+
+    pub(crate) fn position(&self, id: &str) -> Option<usize> {
+        self.fields.iter().position(|field| field.id == id)
+    }
+
+    /// Stores a value that the user entered, and informs the page.
+    pub(crate) fn change(&mut self, id: &'static str, value: Value, cx: &mut Context<Self>) {
+        if self.input.value(id) == Some(&value) {
+            return;
+        }
+        self.input.set(id, value);
+        self.forget_place(id, cx);
+        cx.emit(FormEvent::Changed);
+        cx.notify();
+    }
+
+    pub(crate) fn submit(&mut self, cx: &mut Context<Self>) {
+        cx.emit(FormEvent::Submit);
+    }
+
+    /// Lets ⌘↩ submit the form in all controls below an element. Return does the same in
+    /// a field with one line, because only its editor passes the action on.
+    pub(crate) fn submits<E: InteractiveElement>(element: E, cx: &mut Context<Self>) -> E {
+        element
+            .on_action(cx.listener(|form, _: &Enter, _, cx| form.submit(cx)))
+            // The other controls have no action for the key.
+            .capture_key_down(cx.listener(|form, event: &KeyDownEvent, _, cx| {
+                let key = &event.keystroke;
+                if key.key == "enter" && key.modifiers.platform {
+                    cx.stop_propagation();
+                    form.submit(cx);
+                }
+            }))
+    }
+}
+
+/// Returns the identifier of an element that belongs to a field.
+pub(crate) fn part(field: &str, name: &str) -> SharedString {
+    format!("{field}-{name}").into()
 }

@@ -8,9 +8,14 @@
     reason = "the library exists only for the app and its tests"
 )]
 
+mod control;
+mod files;
 mod form;
+mod frame;
 mod inputs;
 mod options;
+mod problem;
+mod text;
 
 pub use form::{Form, FormEvent};
 pub use inputs::{Arrangement, Inputs};
