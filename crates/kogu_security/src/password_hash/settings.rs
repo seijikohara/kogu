@@ -1,7 +1,8 @@
 //! The algorithms and their settings.
 
-use kogu_tool::{Fact, Problem, format};
-use sha2::{Sha256, Sha512};
+use kogu_tool::{Control, Fact, Problem, format};
+
+use super::pbkdf2;
 
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * KIB;
@@ -9,14 +10,16 @@ const MIB: u64 = 1024 * KIB;
 /// at most.
 const MEMORY_LIMIT: u64 = 1024 * MIB;
 /// The most memory that a calculation can write in all passes, in bytes. The libraries
-/// cannot stop, so the limit keeps the time below a minute. OpenSSL calculates scrypt with
-/// the limit in some 20 seconds.
+/// cannot stop, so the limit keeps the time below 30 seconds. An Apple M2 Pro calculates
+/// scrypt with the limit in 22 seconds, and Argon2 in 6 seconds.
 const WORK_LIMIT: u64 = 10 * MEMORY_LIMIT;
-/// The highest cost of bcrypt. `htpasswd` needs one second for a cost of 14, and each step
+/// The highest cost of bcrypt. An Apple M2 Pro needs 15 seconds for it, and each step
 /// doubles the time.
 const BCRYPT_LIMIT: u32 = 18;
-/// The most iterations of PBKDF2. OpenSSL calculates them in some five seconds.
-const PBKDF2_LIMIT: u32 = 50_000_000;
+/// The most iterations of PBKDF2 in all blocks of a hash. An Apple M2 Pro needs 19 seconds
+/// for SHA-256 and 27 seconds for SHA-512 in a build for the development.
+const PBKDF2_SHA256_LIMIT: u32 = 10_000_000;
+const PBKDF2_SHA512_LIMIT: u32 = 8_000_000;
 
 /// The number of bytes of a password that bcrypt uses.
 pub const BCRYPT_BYTES: usize = 72;
@@ -54,6 +57,16 @@ pub enum Settings {
         hash: Pbkdf2Hash,
         iterations: u32,
     },
+}
+
+impl Pbkdf2Hash {
+    /// Returns the length of a block in bytes, and the most iterations in all blocks.
+    const fn limits(self) -> (usize, u32) {
+        match self {
+            Self::Sha256 => (32, PBKDF2_SHA256_LIMIT),
+            Self::Sha512 => (64, PBKDF2_SHA512_LIMIT),
+        }
+    }
 }
 
 impl Settings {
@@ -165,27 +178,44 @@ impl Settings {
         })
     }
 
-    /// Checks that the calculation ends in some seconds.
+    /// Checks that the calculation of a hash with `length` bytes ends in 30 seconds.
     ///
     /// # Errors
     ///
     /// Returns a problem if the calculation needs too much memory or time.
-    pub fn check_size(&self) -> Result<(), Problem> {
+    pub fn check_size(&self, length: usize) -> Result<(), Problem> {
         let too_high = |name: &str, limit: String| {
             Err(Problem::new(format!("The {name} of the hash is too high."))
                 .hint(format!("The tool calculates hashes with up to {limit}.")))
         };
         let (memory, rounds) = match self {
             Self::Argon2 { memory, passes, .. } => (u64::from(*memory) * KIB, *passes),
-            Self::Scrypt { log_n, r, p } => (scrypt_memory(*log_n, *r), *p),
+            Self::Scrypt { log_n, r, p } => {
+                // The library also keeps one block for each lane.
+                let lanes = scrypt_memory(0, *r).saturating_mul(u64::from(*p));
+                if scrypt_memory(*log_n, *r).saturating_add(lanes) > MEMORY_LIMIT {
+                    return too_high("memory", memory_text(MEMORY_LIMIT));
+                }
+                (scrypt_memory(*log_n, *r), *p)
+            }
             Self::Bcrypt { cost, .. } if *cost > BCRYPT_LIMIT => {
                 return too_high("cost", format!("a cost of {BCRYPT_LIMIT}"));
             }
-            Self::Pbkdf2 { iterations, .. } if *iterations > PBKDF2_LIMIT => {
-                let limit = format::number(u64::from(PBKDF2_LIMIT));
-                return too_high("number of iterations", format!("{limit} iterations"));
+            Self::Pbkdf2 { hash, iterations } => {
+                let (block, limit) = hash.limits();
+                let blocks = length.div_ceil(block).max(1) as u64;
+                let limit = u64::from(limit) / blocks;
+                if u64::from(*iterations) <= limit {
+                    return Ok(());
+                }
+                let text = Problem::new("The number of iterations of the hash is too high.");
+                return Err(text.hint(format!(
+                    "The tool calculates a hash with {} with up to {} iterations.",
+                    format::count(length, "byte"),
+                    format::number(limit)
+                )));
             }
-            Self::Bcrypt { .. } | Self::Pbkdf2 { .. } => return Ok(()),
+            Self::Bcrypt { .. } => return Ok(()),
         };
         if memory > MEMORY_LIMIT {
             too_high("memory", memory_text(MEMORY_LIMIT))
@@ -200,41 +230,46 @@ impl Settings {
     /// Calculates the bytes of the hash. The function is not for bcrypt, because its
     /// library works with texts.
     ///
-    /// Returns `None` if the settings are not valid.
-    pub fn calculate(&self, password: &[u8], salt: &[u8], length: usize) -> Option<Vec<u8>> {
+    /// Only PBKDF2 can stop during the calculation. The other libraries have no way to
+    /// stop.
+    ///
+    /// # Errors
+    ///
+    /// Returns a problem if the settings are not valid, or if the user cancels the tool.
+    pub fn calculate(
+        &self,
+        password: &[u8],
+        salt: &[u8],
+        length: usize,
+        control: &Control,
+    ) -> Result<Vec<u8>, Problem> {
         let mut hash = vec![0; length];
-        match self {
+        let result = match self {
             Self::Argon2 {
                 algorithm,
                 version,
                 memory,
                 passes,
                 lanes,
-            } => {
-                let params = argon2::Params::new(*memory, *passes, *lanes, Some(length)).ok()?;
-                let argon2 = argon2::Argon2::new(*algorithm, *version, params);
-                argon2.hash_password_into(password, salt, &mut hash).ok()?;
-            }
-            Self::Bcrypt { .. } => return None,
-            Self::Scrypt { log_n, r, p } => {
-                let log_n = u8::try_from(*log_n).ok()?;
-                let params = scrypt::Params::new(log_n, *r, *p).ok()?;
-                scrypt::scrypt(password, salt, &params, &mut hash).ok()?;
-            }
-            Self::Pbkdf2 { iterations: 0, .. } => return None,
+            } => argon2::Params::new(*memory, *passes, *lanes, Some(length))
+                .and_then(|params| {
+                    let argon2 = argon2::Argon2::new(*algorithm, *version, params);
+                    argon2.hash_password_into(password, salt, &mut hash)
+                })
+                .ok(),
+            Self::Bcrypt { .. } => None,
+            Self::Scrypt { log_n, r, p } => u8::try_from(*log_n)
+                .ok()
+                .and_then(|log_n| scrypt::Params::new(log_n, *r, *p).ok())
+                .and_then(|params| scrypt::scrypt(password, salt, &params, &mut hash).ok()),
             Self::Pbkdf2 {
                 hash: kind,
                 iterations,
-            } => match kind {
-                Pbkdf2Hash::Sha256 => {
-                    pbkdf2::pbkdf2_hmac::<Sha256>(password, salt, *iterations, &mut hash);
-                }
-                Pbkdf2Hash::Sha512 => {
-                    pbkdf2::pbkdf2_hmac::<Sha512>(password, salt, *iterations, &mut hash);
-                }
-            },
-        }
-        Some(hash)
+            } => {
+                return pbkdf2::calculate(*kind, password, salt, *iterations, length, control);
+            }
+        };
+        result.map(|()| hash).ok_or_else(not_valid)
     }
 }
 

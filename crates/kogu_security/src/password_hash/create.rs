@@ -18,7 +18,7 @@ pub fn create(input: &Input, control: &Control) -> Result<Report, Problem> {
     let mut salt = [0; 16];
     random::fill(&mut salt)?;
     let start = Instant::now();
-    let hash = stored::create(&settings, password, salt)?;
+    let hash = stored::create(&settings, password, salt, control)?;
     let time = start.elapsed();
 
     let title = format!("{} hash", settings.name());

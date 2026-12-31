@@ -5580,7 +5580,6 @@ dependencies = [
  "p256",
  "p384",
  "p521",
- "pbkdf2",
  "rsa",
  "scrypt",
  "serde",

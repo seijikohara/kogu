@@ -49,6 +49,8 @@ const SCRYPT: &str =
 /// `hashlib.pbkdf2_hmac` of Python created the values for the password `password`.
 const PBKDF2: &str =
     "$pbkdf2-sha256$i=1000,l=32$MDEyMzQ1Njc4OWFiY2RlZg$hRRjgXWkW8ResfIvBP99J/T4vkgEmMRV/0tJTOjR59I";
+const LONG_SHA512: &str = "$pbkdf2-sha512$i=25001$MDEyMzQ1Njc4OWFiY2RlZmc$nMw2v0i8eFll+nKbPVhY9VLrdXLoyU+oBJl/eP2NXV53/nWSxEd50w4pmybLzZgYUUF3HhztsOwUf6l2e/1l+Gc4ftYjK8nOsVe9od0nzALiWGpUoOBg8lrZ4po3QEBZc9vhvmzapWt/hTjfjznjVU5tkKf16k5h8dlMNtvfMu2qPSUqf9sg96m6SE4oaFQWGbjkcQ5K";
+const LONG_SHA256: &str = "$pbkdf2-sha256$i=20001$MDEyMzQ1Njc4OWFiY2RlZmc$2jzIWRgorsH9qxQ+MSJTFo1SkXeEfclMdFq11zUdbU9L0AsJZy6GJw";
 /// The form of the Python library Passlib, which uses a dot instead of a plus sign.
 const PBKDF2_PASSLIB: &str = "$pbkdf2-sha512$1000$MDEyMzQ1Njc4OWFiY2RlZg$38DzhdBT7fPaUGBlsh42VTuuKSFAIYGZJ7l6feCDLIl.K3hdPFgxxu7xuUi4gIuH6cEIoODn18xH9Ig2ryNgUw";
 
@@ -168,7 +170,7 @@ fn the_default_settings_are_strong() {
         let input = testing::complete(&PasswordHash, input);
         let settings = create::settings(&input);
         assert_eq!(settings.weakness(), None, "{}", algorithm.label);
-        assert!(settings.check_size().is_ok(), "{}", algorithm.label);
+        assert!(settings.check_size(32).is_ok(), "{}", algorithm.label);
     }
 }
 
@@ -293,4 +295,80 @@ fn the_start_page_knows_the_forms() {
     // The tool explains what is wrong with a damaged hash.
     assert!(PasswordHash.recognize(Clip::Text(&BCRYPT[..40])).is_some());
     assert!(PasswordHash.receive("a text").is_none());
+}
+
+/// `hashlib.pbkdf2_hmac` of Python created the values for the password `password`. The
+/// lengths need several blocks, and the last block is not complete.
+#[test]
+fn a_long_hash_of_pbkdf2_has_several_blocks() {
+    for hash in [LONG_SHA512, LONG_SHA256] {
+        assert!(is_correct("password", hash), "{hash}");
+        assert!(!is_correct("Password", hash), "{hash}");
+    }
+}
+
+#[test]
+fn a_cancellation_stops_pbkdf2() {
+    let hash = format!("$pbkdf2-sha256$i=9000000$MDEy${}", "A".repeat(43));
+    let input = Input::new(CHECK).with("source", "a").with("hash", hash);
+    let input = testing::complete(&PasswordHash, input);
+    let control = Control::default();
+    std::thread::scope(|scope| {
+        let run = scope.spawn(|| PasswordHash.run(&input, &control));
+        while control.progress().is_none_or(|progress| progress.done == 0) {
+            assert!(!run.is_finished());
+            std::thread::yield_now();
+        }
+        assert_eq!(control.progress().unwrap().total, Some(9_000_000));
+        let start = Instant::now();
+        control.cancel();
+        assert!(run.join().unwrap().unwrap_err().is_canceled());
+        assert!(start.elapsed().as_secs() < 2);
+    });
+}
+
+#[test]
+fn the_length_of_a_hash_changes_the_limit() {
+    // A hash with 512 bytes has 16 blocks of SHA-256 or 8 blocks of SHA-512.
+    let limit = |name: &str, iterations: u32, length: usize| {
+        let hash = data_encoding::BASE64_NOPAD.encode(&vec![0; length]);
+        let hash = format!("$pbkdf2-{name}$i={iterations}$MDEy${hash}");
+        let stored = Stored::read(&hash).unwrap();
+        stored.settings.check_size(length)
+    };
+    assert_eq!(limit("sha256", 10_000_000, 32), Ok(()));
+    assert_eq!(limit("sha256", 625_000, 512), Ok(()));
+    assert_eq!(limit("sha512", 1_000_000, 512), Ok(()));
+    for (name, iterations, length, text) in [
+        ("sha256", 10_000_001, 32, "10,000,000"),
+        ("sha256", 5_000_001, 33, "5,000,000"),
+        ("sha256", 625_001, 512, "625,000"),
+        ("sha512", 8_000_001, 64, "8,000,000"),
+        ("sha512", 1_000_001, 512, "1,000,000"),
+    ] {
+        let problem = limit(name, iterations, length).unwrap_err();
+        assert!(problem.message.contains("too high"), "{problem:?}");
+        assert!(problem.hint.contains(text), "{problem:?}");
+    }
+}
+
+/// RFC 7914, 5 and 6: scrypt needs 128 * r * N bytes and 128 * r * p bytes.
+#[test]
+fn the_parallelism_of_scrypt_needs_memory() {
+    let check = |log_n, r, p| Settings::Scrypt { log_n, r, p }.check_size(32);
+    assert_eq!(check(17, 8, 1), Ok(()));
+    assert_eq!(check(1, 1, 8_000_000), Ok(()));
+    let problem = check(1, 1, 9_000_000).unwrap_err();
+    assert!(problem.message.contains("memory"), "{problem:?}");
+}
+
+#[test]
+fn the_debug_output_contains_only_the_settings() {
+    let stored = Stored::read(PBKDF2).unwrap();
+    let output = format!("{stored:?}");
+    assert!(output.contains("iterations: 1000"), "{output}");
+    assert!(
+        !output.contains("hRRjgXWkW8") && !output.contains("133, 20"),
+        "{output}"
+    );
 }

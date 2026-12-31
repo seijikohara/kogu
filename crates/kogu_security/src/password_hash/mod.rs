@@ -1,6 +1,7 @@
 //! The tool that creates and checks password hashes.
 
 mod create;
+mod pbkdf2;
 mod settings;
 mod stored;
 #[cfg(test)]
@@ -162,7 +163,7 @@ fn check(input: &Input, control: &Control) -> Result<Report, Problem> {
     let password = input.text("source").as_bytes();
     let stored = Stored::read(input.text("hash"))?;
     let start = Instant::now();
-    let is_correct = stored.verify(password)?;
+    let is_correct = stored.verify(password, control)?;
     let time = start.elapsed();
 
     let mut report = if is_correct {

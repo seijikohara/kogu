@@ -3,10 +3,10 @@
 //! Argon2, scrypt, and PBKDF2 use the PHC string format:
 //! <https://github.com/P-H-C/phc-string-format/blob/master/phc-sf-spec.md>
 
-use std::str::FromStr as _;
+use std::{fmt, str::FromStr as _};
 
 use data_encoding::BASE64_NOPAD;
-use kogu_tool::Problem;
+use kogu_tool::{Control, Problem};
 
 use super::settings::{Pbkdf2Hash, Settings, not_valid};
 use crate::bytes;
@@ -19,13 +19,23 @@ const BCRYPT_LENGTH: usize = 60;
 const NAME_SHOWN: usize = 20;
 
 /// A password hash.
-#[derive(Debug)]
 pub struct Stored {
     pub settings: Settings,
     pub salt: Vec<u8>,
     hash: Vec<u8>,
     /// The complete text.
     text: String,
+}
+
+/// An attacker can guess the password with the hash, so the output contains only the
+/// settings.
+impl fmt::Debug for Stored {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Stored")
+            .field("settings", &self.settings)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Stored {
@@ -120,16 +130,17 @@ impl Stored {
     ///
     /// # Errors
     ///
-    /// Returns a problem if the settings are not valid, or if the calculation needs too
-    /// long.
-    pub fn verify(&self, password: &[u8]) -> Result<bool, Problem> {
-        self.settings.check_size()?;
+    /// Returns a problem if the settings are not valid, if the calculation needs too long,
+    /// or if the user cancels the tool.
+    pub fn verify(&self, password: &[u8], control: &Control) -> Result<bool, Problem> {
+        let length = self.hash.len();
+        self.settings.check_size(length)?;
         if matches!(self.settings, Settings::Bcrypt { .. }) {
             return bcrypt::verify(password, &self.text).map_err(|_| not_valid());
         }
-        let length = self.hash.len();
-        let hash = self.settings.calculate(password, &self.salt, length);
-        Ok(hash.ok_or_else(not_valid)? == self.hash)
+        let settings = &self.settings;
+        let hash = settings.calculate(password, &self.salt, length, control)?;
+        Ok(hash == self.hash)
     }
 }
 
@@ -179,17 +190,22 @@ fn damaged() -> Problem {
 ///
 /// # Errors
 ///
-/// Returns a problem if the settings are not valid.
-pub fn create(settings: &Settings, password: &[u8], salt: [u8; 16]) -> Result<String, Problem> {
+/// Returns a problem if the settings are not valid, or if the user cancels the tool.
+pub fn create(
+    settings: &Settings,
+    password: &[u8],
+    salt: [u8; 16],
+    control: &Control,
+) -> Result<String, Problem> {
     /// The length that the reference implementations use, in bytes.
     const LENGTH: usize = 32;
-    settings.check_size()?;
+    settings.check_size(LENGTH)?;
     if let Settings::Bcrypt { cost, .. } = settings {
         let hash = bcrypt::hash_with_salt(password, *cost, salt).map_err(|_| not_valid())?;
         return Ok(hash.format_for_version(bcrypt::Version::TwoB));
     }
-    let hash = settings.calculate(password, &salt, LENGTH);
-    let hash = BASE64_NOPAD.encode(&hash.ok_or_else(not_valid)?);
+    let hash = settings.calculate(password, &salt, LENGTH, control)?;
+    let hash = BASE64_NOPAD.encode(&hash);
     let salt = BASE64_NOPAD.encode(&salt);
     let start = match settings {
         Settings::Argon2 {
