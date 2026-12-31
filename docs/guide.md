@@ -27,7 +27,7 @@ Kogu has one window with four parts.
 
 - **Border:** Drag the border between the fields and the result to change their sizes. In a narrow window, the result is below the fields.
 - **Sidebar:** Press <kbd>⌘\\</kbd> to show or hide the sidebar. Select the title of a group to close or open the group.
-- **Active tools:** A mark in the sidebar shows each tool with an open connection or a running watch.
+- **Active tools:** A dot in the sidebar shows each tool with an open connection or a running watch. A ring shows each tool that still works on its result.
 - **State:** Each tool keeps its values and its result until you quit Kogu.
 - **Language:** The user interface is in English.
 
@@ -51,6 +51,7 @@ Paste a value on the start page, and Kogu shows the tools that recognize the val
 | Selection in another app | Select **Services** > **Open in Kogu** in the menu of the app. |
 
 - **No match:** If no tool recognizes a text, select **Choose a tool…**, and select a tool for the text. A file or an image opens only in the tools that recognize it.
+- **Files in iCloud:** If the content of a file is not on your Mac, Kogu recognizes the file only by its name. macOS downloads the content when a tool opens the file.
 - **Empty page:** Without a value, the start page shows your favorites, the recent tools, and three examples.
 
 ## Find a tool
@@ -77,6 +78,7 @@ Press <kbd>⌥⌘E</kbd> to fill the fields with an example. A tool or a mode th
 | Connection or watch | The tool runs from **Connect** or **Start** until **Disconnect** or **Stop**. |
 
 - **Keys:** <kbd>⌘⏎</kbd> runs a tool, and <kbd>⌘.</kbd> stops a tool.
+- **Changed fields:** If you change a field after a click, the result becomes faint. A message tells you that the result belongs to earlier values, and its button runs the tool again.
 - **Files as input:** Drop a file on a field, or select **Open…**. A field that shows the text of the file accepts files up to 10 MB, and colors the text up to 1 MB.
 
 ## Use the result
@@ -114,7 +116,8 @@ Each part of a result has its own buttons.
 ### Save a result
 
 - **Existing file:** Kogu writes a temporary file, and then replaces the existing file. If the save fails, the existing file keeps its content.
-- **Permissions:** The new file has the permissions of the file that it replaces. Kogu does not copy Finder tags and access control lists.
+- **Kept information:** The new file keeps the permissions, the group, the creation date, the Finder tags, and the access control list of the file that it replaces.
+- **Lost information:** Your user account owns the new file. The other hard links of the old file keep the old content.
 - **Folder:** The save fails if you have no write permission for the folder.
 
 ### Handle secret values
@@ -123,7 +126,7 @@ Kogu marks passwords, private keys, and JSON Web Tokens as secret when a tool cr
 
 - **Window:** Kogu hides a secret value until you select **Show**.
 - **Clipboard:** Kogu marks a copied secret as concealed. A clipboard manager that respects the mark does not store the secret.
-- **File:** Only your user account can read and write a saved secret, because its file has the permissions `0600`.
+- **File:** Only your user account can read and write a saved secret, because its file has the permissions `0600`. Kogu does not copy the access control list of an earlier file.
 - **Your input:** A text field shows a pasted secret, such as a private key. Only the fields for passwords, passphrases, tokens, API keys, and HMAC keys hide the text.
 - **Next tool:** **Use in…** can open a secret in a tool that shows its text. A note tells you before you select the tool.
 
@@ -682,7 +685,8 @@ The tool converts and resizes images, and removes their metadata.
 2. In **Keep**, select the file that stays in each group: the oldest file, the newest file, or the file with the shortest path.
 3. Select **Search**. Kogu selects the other files of each group.
 4. Check the selected files.
-5. Select **Move to Trash…**, and then select **Move to Trash**.
+5. Select **Move to Trash…**.
+6. Read the names and the size of the files in the question, and then select **Move to Trash**.
 
 > [!CAUTION]
 > If you select all files of a group, no copy stays outside the Trash. Kogu shows a warning before you move the files.
@@ -700,6 +704,7 @@ The tool converts and resizes images, and removes their metadata.
 - **Locked file:** Kogu does not save a locked file. Unlock the file in the Finder, or save the content with another name.
 - **Hard links:** The other names of the file keep the old content. A message tells you about the names after the save.
 - **Unsaved changes:** Kogu asks before you quit the app or open another file.
+- **During a save:** Kogu opens no other file until the save ends. If you quit the app, Kogu asks whether to stop the save. A stopped save does not change the file.
 
 ### Remove personal data from an image
 
@@ -780,7 +785,8 @@ Press <kbd>⌘/</kbd> in Kogu to see the list of keys.
 | Kogu cannot read a file. | Check the permissions of the file in the Finder. If macOS asked for access to the folder, open **System Settings** > **Privacy & Security** > **Files & Folders**, and turn on the access for **Kogu**. |
 | A tool cannot connect to a device in your network. | Open **System Settings** > **Privacy & Security** > **Local Network**, and turn on **Kogu**. |
 | A file is not UTF-8 text. | Open the file in [Text Encoding](#text-encoding), and pass the text to the next tool. |
-| The window shows only the first part of a long line. | Copy or save the text. Kogu shows the first 1 MB of a line, and copies and saves the complete text. |
+| The window shows only the first part of a long line. | Copy or save the text. Kogu shows the first 1 MB of a text with long lines, and copies and saves the complete text. |
+| The search is not available in a field. | The text has a line of more than 50,000 characters. Format the text in a tool such as [Structured Data](#structured-data), and search in the result. |
 | A tool does not start after a change of a field. | Select the button of the tool, or press <kbd>⌘⏎</kbd>. Tools for long work and tools that use the network do not run after a change. |
 | You cannot change the fields of a connection or a watch. | Select **Disconnect** or **Stop**, and then change the fields. |
 | macOS does not open Kogu. | Read [Approve the app](../README.md#approve-the-app). |

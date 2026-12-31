@@ -219,9 +219,10 @@ Kogu treats a secret, such as a created password or a private key, differently f
 
 - **One window:** Kogu has one window, and each tool keeps one set of values.
 - **Large files in a text field:** A field for a text loads a file of at most 10 MB, because the editor shows a longer text too slowly. Many tools read a larger file directly, and the guide lists the limit of each tool.
-- **Long lines:** If a line of a result is longer than 1 MB, Kogu shows only the first 1 MB of the result. **Copy** and **Save…** use the complete result.
+- **Long lines:** If the long lines of a result have more than 1 MB together, Kogu shows only the first 1 MB of the result. **Copy** and **Save…** use the complete result.
+- **Search in a field:** A field with a line of more than 50,000 characters has no search, because the window would react too slowly.
 - **Colors:** A text of more than 1 MB has no colors, because the colors use much memory.
-- **Saved results:** If you replace a file with a saved result, the file loses its Finder tags and its other extended attributes. Kogu writes a complete new file before Kogu replaces the old file.
+- **Replaced files:** If you replace a file with a saved result, your user account owns the new file. The other hard links of the old file keep the old content.
 
 ### Data and security tools
 
