@@ -1,10 +1,12 @@
 //! The tools for tables, statements, and invented data.
 
+mod sql;
+
 use kogu_tool::Tool;
 
 /// Returns the tools of the crate in the order of the sidebar.
 pub fn tools() -> Vec<Box<dyn Tool>> {
-    Vec::new()
+    vec![Box::new(sql::Sql)]
 }
 
 #[cfg(test)]
