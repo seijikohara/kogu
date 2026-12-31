@@ -51,7 +51,8 @@ def linked_packages(metadata: dict) -> list[dict]:
     return sorted(third_party, key=lambda package: (package["name"], package["version"]))
 
 
-def license_texts(package: dict) -> list[str]:
+def own_texts(package: dict) -> list[str]:
+    """Returns the license texts that the package contains."""
     directory = Path(package["manifest_path"]).parent
     files = sorted(
         path
@@ -59,7 +60,25 @@ def license_texts(package: dict) -> list[str]:
         if path.is_file() and path.name.lower().startswith(LICENSE_FILE_PREFIXES)
     )
     texts = [path.read_text(encoding="utf-8", errors="replace").strip() for path in files]
-    texts = [text for text in texts if len(text) >= SHORTEST_LICENSE]
+    return [text for text in texts if len(text) >= SHORTEST_LICENSE]
+
+
+def shared_texts(package: dict, packages: list[dict]) -> list[str]:
+    """Returns the texts of another package with the same repository and license.
+
+    Some repositories add the license to only one of their packages.
+    """
+    for other in packages:
+        same = all(other[key] == package[key] for key in ("repository", "license"))
+        if same and package["repository"] and other["id"] != package["id"]:
+            texts = own_texts(other)
+            if texts:
+                return texts
+    return []
+
+
+def license_texts(package: dict, packages: list[dict]) -> list[str]:
+    texts = own_texts(package) or shared_texts(package, packages)
     # A package can contain only the license of its images.
     is_incomplete = package["license"] == "Apache-2.0" and not any(
         APACHE_TITLE in text for text in texts
@@ -99,7 +118,7 @@ def main() -> None:
         print(f"License: {package['license'] or 'see the license text'}")
         if package["repository"]:
             print(f"Source: {package['repository']}")
-        for text in license_texts(package):
+        for text in license_texts(package, packages):
             print(f"\n{text}")
 
 
