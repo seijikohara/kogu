@@ -326,6 +326,20 @@ mod tests {
     }
 
     #[test]
+    fn other_data_after_an_image_has_no_effect() {
+        for content in [HEIC, AVIF] {
+            let image = read_image(content, LIMIT);
+            for end in [&b"\n"[..], &[0; 4], b"a short text"] {
+                assert_eq!(
+                    read_image(&[content, end].concat(), LIMIT),
+                    image,
+                    "{end:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_color_is_not_multiplied_with_its_alpha_value() {
         let mut pixels = vec![100, 50, 0, 128, 9, 9, 9, 0, 1, 2, 3, 255];
         divide_by_alpha(&mut pixels);

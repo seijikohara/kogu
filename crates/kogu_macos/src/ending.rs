@@ -3,6 +3,8 @@
 //! macOS decodes many files without an error if their end is missing. The missing part of
 //! the image is then gray, black, or empty. The structure of a file shows the loss.
 
+use std::{cell::Cell, collections::HashSet};
+
 /// How an image file ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ending {
@@ -30,7 +32,7 @@ pub fn ending(content: &[u8]) -> Ending {
         return jpeg(content);
     }
     let is_complete = if content.get(4..8) == Some(b"ftyp") {
-        visit_boxes(content, |_, _| Some(false)).is_some()
+        is_heif_complete(content)
     } else if content.starts_with(JP2) {
         visit_boxes(content, |kind, body| match (kind, body) {
             (b"jp2c", Body::Known(_)) => Some(true),
@@ -75,25 +77,108 @@ enum Body<'a> {
     Rest(&'a [u8]),
 }
 
+/// Returns the type and the content of the first box, and the bytes after it. Returns `None`
+/// if the box is not complete.
+fn first_box(content: &[u8]) -> Option<(&[u8; 4], Body<'_>, &[u8])> {
+    // A box starts with its length and its type. The length 0 means the rest of the file,
+    // and the length 1 means that 8 bytes with the length follow the type.
+    let kind = content.get(4..8)?.first_chunk()?;
+    let (start, length) = match number(content, 0, 4)? {
+        0 => return Some((kind, Body::Rest(&content[8..]), &[])),
+        1 => (16, number(content, 8, 8)?),
+        length => (8, length),
+    };
+    let body = content.get(start..length)?;
+    Some((kind, Body::Known(body), &content[length..]))
+}
+
 /// Visits the boxes of a file until `visit` finds the end of the image. Returns `None` if
 /// a box is not complete, or if `visit` returns `None`.
 fn visit_boxes(content: &[u8], visit: impl Fn(&[u8; 4], Body<'_>) -> Option<bool>) -> Option<bool> {
     let mut rest = content;
     while !rest.is_empty() {
-        // A box starts with its length and its type. The length 0 means the rest of the
-        // file, and the length 1 means that 8 bytes with the length follow the type.
-        let kind = rest.get(4..8)?.first_chunk()?;
-        let (start, length) = match number(rest, 0, 4)? {
-            0 => return visit(kind, Body::Rest(&rest[8..])),
-            1 => (16, number(rest, 8, 8)?),
-            length => (8, length),
-        };
-        if visit(kind, Body::Known(rest.get(start..length)?))? {
+        let (kind, body, after) = first_box(rest)?;
+        if visit(kind, body)? {
             return Some(true);
         }
-        rest = &rest[length..];
+        rest = after;
     }
     Some(false)
+}
+
+/// Returns whether a HEIC or an AVIF contains all its boxes. Some programs add other data
+/// after the last box. Such data has no effect if the image is complete.
+fn is_heif_complete(content: &[u8]) -> bool {
+    let mut rest = content;
+    let (mut description, mut has_movie, mut has_data) = (None, false, false);
+    while !rest.is_empty() {
+        let Some((kind, body, after)) = first_box(rest) else {
+            let is_described = has_movie || description.is_some();
+            let has_items = description.is_none_or(|meta| has_all_items(meta, content.len()));
+            return has_data && is_described && has_items;
+        };
+        match (kind, body) {
+            (b"meta", Body::Known(meta)) => description = Some(meta),
+            (b"moov", _) => has_movie = true,
+            (b"mdat", _) => has_data = true,
+            _ => {}
+        }
+        rest = after;
+    }
+    true
+}
+
+/// Returns whether all items of a `meta` box are in a file with the length `length`. The
+/// function ignores a list that it cannot read.
+fn has_all_items(meta: &[u8], length: usize) -> bool {
+    // The version and the flags of the box are in front of the other boxes.
+    let mut rest = meta.get(4..).unwrap_or_default();
+    while let Some((kind, body, after)) = first_box(rest) {
+        if let (b"iloc", Body::Known(places)) = (kind, body) {
+            return last_byte(places).is_none_or(|last| last <= length);
+        }
+        rest = after;
+    }
+    true
+}
+
+/// Returns the end of the last part of the items in the content of an `iloc` box. ISO/IEC
+/// 14496-12 describes the box. Returns `None` if the list is not complete.
+fn last_byte(places: &[u8]) -> Option<usize> {
+    let mut position = 0;
+    let mut next = |length| {
+        let value = number(places, position, length);
+        position += length;
+        value
+    };
+    let version = next(1)?;
+    next(3)?;
+    // Each half of the two bytes is the length of a number.
+    let sizes = next(2)?;
+    let [offset, length, base, index] = [12, 8, 4, 0].map(|shift| sizes >> shift & 0xf);
+    let index = if version > 0 { index } else { 0 };
+    // The items of the version 2 have longer numbers.
+    let long = if version > 1 { 4 } else { 2 };
+    let mut last = 0;
+    for _ in 0..next(long)? {
+        next(long)?;
+        // An item can also be in the `meta` box itself, or in another file.
+        let method = if version > 0 { next(2)? & 0xf } else { 0 };
+        let is_here = next(2)? == 0 && method == 0;
+        let base = next(base)?;
+        let parts = next(2)?;
+        // Parts without a number are all the same.
+        let has_numbers = index + offset + length > 0;
+        for _ in 0..if has_numbers { parts } else { parts.min(1) } {
+            next(index)?;
+            let start = base.checked_add(next(offset)?)?;
+            let end = start.checked_add(next(length)?)?;
+            if is_here {
+                last = last.max(end);
+            }
+        }
+    }
+    Some(last)
 }
 
 /// Returns whether an image of JPEG 2000 contains all its parts.
@@ -120,6 +205,9 @@ fn is_stream_complete(stream: &[u8]) -> bool {
 
 /// The number of the coefficients in a block of a JPEG.
 const COEFFICIENTS: usize = 64;
+/// The highest number of the color channels that the check examines. ITU-T T.81 allows no
+/// more in one scan. The limit keeps the check of a damaged file short.
+const CHANNELS_LIMIT: usize = 4;
 
 /// A color channel of a JPEG.
 struct Channel {
@@ -157,6 +245,7 @@ fn jpeg(content: &[u8]) -> Ending {
                 let parts = segment.get(6..).unwrap_or_default().as_chunks::<3>().0;
                 channels = parts
                     .iter()
+                    .take(CHANNELS_LIMIT)
                     .map(|part| Channel {
                         id: part[0],
                         missing_bits: [None; COEFFICIENTS],
@@ -235,6 +324,9 @@ fn add_scan(channels: &mut [Channel], header: &[u8], is_progressive: bool) {
     let Some((count, rest)) = header.split_first() else {
         return;
     };
+    if usize::from(*count) > CHANNELS_LIMIT {
+        return;
+    }
     let Some((ids, rest)) = rest.split_at_checked(usize::from(*count) * 2) else {
         return;
     };
@@ -259,9 +351,12 @@ fn add_scan(channels: &mut [Channel], header: &[u8], is_progressive: bool) {
 struct Tiff<'a> {
     content: &'a [u8],
     is_little: bool,
+    /// The number of bytes that the check can still read. A correct file needs each byte
+    /// once, but the directories of a damaged file can overlap.
+    remaining: Cell<usize>,
 }
 
-/// The number of directories that the check reads. A damaged file can have a circle.
+/// The highest number of directories that the check reads.
 const DIRECTORIES_LIMIT: usize = 1_000;
 /// The tags with the positions and with the lengths of the parts of an image: strips,
 /// tiles, and a JPEG.
@@ -274,6 +369,7 @@ impl<'a> Tiff<'a> {
         Self {
             content,
             is_little: content.starts_with(b"II"),
+            remaining: Cell::new(content.len()),
         }
     }
 
@@ -287,12 +383,15 @@ impl<'a> Tiff<'a> {
         usize::try_from(number).ok()
     }
 
-    /// Returns whether the file contains all directories and all parts of the images.
+    /// Returns whether the file contains all directories and all parts of the images. The
+    /// function examines only a part of a file with too many directories.
     fn is_complete(&self) -> bool {
         let mut directories: Vec<usize> = self.number(4, 4).into_iter().collect();
+        // A damaged file can have a circle.
+        let mut known: HashSet<usize> = directories.iter().copied().collect();
         let mut index = 0;
         while let Some(directory) = directories.get(index).copied() {
-            if index == DIRECTORIES_LIMIT {
+            if self.remaining.get() == 0 {
                 break;
             }
             index += 1;
@@ -300,7 +399,10 @@ impl<'a> Tiff<'a> {
                 return false;
             };
             for directory in more {
-                if directory != 0 && !directories.contains(&directory) {
+                if directories.len() == DIRECTORIES_LIMIT {
+                    break;
+                }
+                if directory != 0 && known.insert(directory) {
                     directories.push(directory);
                 }
             }
@@ -308,9 +410,16 @@ impl<'a> Tiff<'a> {
         index > 0
     }
 
+    /// Notes that the check read some bytes.
+    fn spend(&self, bytes: usize) {
+        self.remaining
+            .set(self.remaining.get().saturating_sub(bytes));
+    }
+
     /// Returns the positions of more directories, or `None` if a part is missing.
     fn read(&self, directory: usize) -> Option<Vec<usize>> {
         let count = self.number(directory, 2)?;
+        self.spend(count * 12);
         let entries: Vec<usize> = (0..count).map(|entry| directory + 2 + entry * 12).collect();
         let next = self.number(directory + 2 + count * 12, 4)?;
         let values = |tag| {
@@ -348,6 +457,7 @@ impl<'a> Tiff<'a> {
         };
         // The check prevents a large list for a wrong number.
         self.content.get(start..start.checked_add(length)?)?;
+        self.spend(length);
         (0..count)
             .map(|index| self.number(start + index * size, size))
             .collect()
@@ -382,6 +492,124 @@ mod tests {
         ] {
             assert_eq!(file(rest), Ending::CutOff, "{rest:?}");
         }
+    }
+
+    /// Returns a box of ISO/IEC 14496-12.
+    fn heif_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let length = u32::try_from(body.len() + 8).unwrap().to_be_bytes();
+        [&length[..], kind, body].concat()
+    }
+
+    #[test]
+    fn data_after_a_complete_photo_has_no_effect() {
+        // `sips -s format png` converts the photo with each of the first three ends.
+        for end in [&b"\n"[..], &[0; 4], b"a short text", &[0; 64]] {
+            assert_eq!(ending(&[HEIC, end].concat()), Ending::Complete, "{end:?}");
+        }
+        // The photo must be complete in front of the other data.
+        let start = heif_box(b"ftyp", b"heic\0\0\0\0");
+        let (meta, data) = (heif_box(b"meta", &[0; 4]), heif_box(b"mdat", b"1234"));
+        let movie = heif_box(b"moov", b"");
+        let file = |parts: &[&[u8]]| ending(&[&start, &parts.concat()[..], b"\n"].concat());
+        assert_eq!(file(&[&meta, &data]), Ending::Complete);
+        assert_eq!(file(&[&data, &meta]), Ending::Complete);
+        assert_eq!(file(&[&movie, &data]), Ending::Complete);
+        for parts in [&[][..], &[&meta[..]], &[&data], &[&meta, &movie]] {
+            assert_eq!(file(parts), Ending::CutOff, "{parts:?}");
+        }
+    }
+
+    #[test]
+    fn a_photo_needs_the_data_of_all_its_items() {
+        // ISO/IEC 14496-12 describes the box `iloc`. The numbers have 4 bytes. The two items
+        // have one part each.
+        let file = |version: u8, position: u32| {
+            let mut places = vec![version, 0, 0, 0, 0x44, 0, 0, 2];
+            for (item, position) in [(1, 0), (2, position)] {
+                places.extend([0, item]);
+                if version > 0 {
+                    // The position starts at the start of the file.
+                    places.extend([0, 0]);
+                }
+                places.extend([0, 0, 0, 1]);
+                places.extend(position.to_be_bytes());
+                places.extend(8_u32.to_be_bytes());
+            }
+            let meta = [&[0; 4], &heif_box(b"iloc", &places)[..]].concat();
+            let first = heif_box(b"mdat", b"12345678");
+            let second = heif_box(b"mdat", b"12345678");
+            [
+                heif_box(b"ftyp", b"heic"),
+                heif_box(b"meta", &meta),
+                first,
+                second,
+            ]
+            .concat()
+        };
+        for version in [0, 1] {
+            let length = file(version, 0).len();
+            let file = file(version, u32::try_from(length - 8).unwrap());
+            assert_eq!(ending(&[&file[..], b"\n"].concat()), Ending::Complete);
+            for end in length - 15..length {
+                assert_eq!(ending(&file[..end]), Ending::CutOff, "{end}");
+            }
+        }
+    }
+
+    /// The longest time of a check in a debug build.
+    const FAST: std::time::Duration = std::time::Duration::from_millis(100);
+
+    /// Returns a TIFF with one entry of 4 bytes per number, and the directories after it.
+    fn tiff_with(tag: u16, numbers: &[u32], directories: &[u8]) -> Vec<u8> {
+        let mut file = b"II*\0\x08\0\0\0\x01\0".to_vec();
+        file.extend(tag.to_le_bytes());
+        file.extend([4, 0]);
+        file.extend(u32::try_from(numbers.len()).unwrap().to_le_bytes());
+        file.extend(26_u32.to_le_bytes());
+        file.extend([0; 4]);
+        file.extend(numbers.iter().flat_map(|number| number.to_le_bytes()));
+        file.extend(directories);
+        file
+    }
+
+    #[test]
+    fn a_tiff_with_many_directories_needs_little_time() {
+        let count = 100_000;
+        let start = 26 + count * 4;
+        // Each position is different, and the 6 bytes of a directory without entries follow.
+        let numbers: Vec<_> = (start..start + count).collect();
+        let file = tiff_with(330, &numbers, &vec![0; count as usize + 6]);
+        let time = std::time::Instant::now();
+        assert_eq!(ending(&file), Ending::Complete);
+        assert!(time.elapsed() < FAST, "{:?}", time.elapsed());
+    }
+
+    #[test]
+    fn overlapping_directories_need_little_time() {
+        // All directories have 65,535 entries, and their entries are the same bytes.
+        let start = 26 + 1_000 * 4;
+        let numbers: Vec<_> = (0..1_000).map(|index| start + index * 2).collect();
+        let file = tiff_with(330, &numbers, &vec![0xff; 1_000_000]);
+        let time = std::time::Instant::now();
+        let _ = ending(&file);
+        assert!(time.elapsed() < 5 * FAST, "{:?}", time.elapsed());
+    }
+
+    #[test]
+    fn a_jpeg_with_many_channels_needs_little_time() {
+        // The header names 21,000 channels, and each scan names one of them 127 times.
+        let mut file = b"\xff\xd8\xff\xc0".to_vec();
+        file.extend((8 + 63_000_u16).to_be_bytes());
+        file.extend([8, 0, 8, 0, 8, 255]);
+        file.extend([1; 63_000]);
+        for _ in 0..200 {
+            file.extend([0xff, 0xda, 1, 4, 127]);
+            file.extend([1; 254]);
+            file.extend([0, 63, 0, 7]);
+        }
+        let time = std::time::Instant::now();
+        let _ = ending(&file);
+        assert!(time.elapsed() < FAST, "{:?}", time.elapsed());
     }
 
     #[test]
