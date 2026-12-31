@@ -18,6 +18,7 @@ bzip2 = "0.6.1"
 chardetng = "1.0.0"
 encoding_rs.workspace = true
 flate2 = "1.2.0"
+globset = { version = "0.4.22", default-features = false }
 imagesize = "0.15.0"
 jiff.workspace = true
 kogu_tool.workspace = true
@@ -27,6 +28,7 @@ lzma-rust2 = { version = "0.27.0", default-features = false, features = [
     "xz",
 ] }
 memchr = "2.8.4"
+notify = "9.0.1"
 plist = { version = "1.11.1", default-features = false }
 rustix = { version = "1.1.7", features = ["fs"] }
 ruzstd = "0.9.1"

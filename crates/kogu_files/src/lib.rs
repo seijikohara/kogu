@@ -3,6 +3,7 @@
 mod archive;
 mod disk;
 mod duplicates;
+mod file_watch;
 mod folder_sizes;
 pub mod hex;
 mod inspector;
@@ -21,6 +22,7 @@ pub fn tools() -> Vec<Box<dyn Tool>> {
         Box::new(archive::Archive),
         Box::new(folder_sizes::FolderSizes),
         Box::new(duplicates::Duplicates),
+        Box::new(file_watch::FileWatch),
         Box::new(path::PathTool::default()),
     ]
 }
