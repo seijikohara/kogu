@@ -10,13 +10,18 @@ mod shell;
 #[cfg(test)]
 mod testing;
 mod trust;
+mod webhook;
 mod websocket;
 
 use kogu_tool::Tool;
 
 /// Returns the tools of the crate in the order of the sidebar.
 pub fn tools() -> Vec<Box<dyn Tool>> {
-    vec![Box::new(http::Http), Box::new(websocket::WebSocket)]
+    vec![
+        Box::new(http::Http),
+        Box::new(websocket::WebSocket),
+        Box::new(webhook::Webhook),
+    ]
 }
 
 #[cfg(test)]
