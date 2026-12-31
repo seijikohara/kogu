@@ -5464,10 +5464,18 @@ dependencies = [
 name = "kogu_keys"
 version = "0.1.0"
 dependencies = [
+ "data-encoding",
+ "jiff 1.1.1",
  "kogu_tool",
+ "md-5",
  "pgp",
+ "pkcs8",
+ "rand 0.10.5",
  "rsa",
+ "sha1",
+ "sha2",
  "ssh-key",
+ "tempfile",
 ]
 
 [[package]]
@@ -7412,9 +7420,11 @@ dependencies = [
  "aes-gcm",
  "cbc",
  "der",
+ "des",
  "pbkdf2",
  "rand_core 0.10.1",
  "scrypt",
+ "sha1",
  "sha2",
  "spki",
 ]
@@ -9326,7 +9336,6 @@ dependencies = [
  "rsa",
  "sec1",
  "serde",
- "sha1",
  "sha2",
  "signature",
  "ssh-cipher",

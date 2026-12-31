@@ -12,7 +12,31 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+data-encoding = "2.12.0"
+jiff.workspace = true
 kogu_tool.workspace = true
+md-5 = "0.11.0"
+# The default feature needs C code for bzip2, which keys do not use.
+pgp = { version = "0.23.1", default-features = false }
+# The openssl of macOS encrypts keys with PBKDF2 and SHA-1. Older keys use Triple DES.
+pkcs8 = { version = "0.11.0", features = ["3des", "encryption", "pem", "sha1-insecure"] }
+rand = { version = "0.10.5", default-features = false, features = ["std", "std_rng", "sys_rng"] }
+# Version 0.10.0 contains the corrections for RUSTSEC-2023-0071. Older versions reveal
+# information about a private key through the time of a decryption.
+rsa = { version = "0.10.0", features = ["pkcs1v15"] }
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+# The stable version 0.6 needs other versions of the crates for keys than `rsa` and `pgp`.
+ssh-key = { version = "0.8.0-rc.0", default-features = false, features = [
+    "ed25519",
+    "encryption",
+    "p256",
+    "p384",
+    "p521",
+    "rsa",
+    "std",
+] }
 
 [dev-dependencies]
 kogu_tool = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
