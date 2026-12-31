@@ -201,6 +201,7 @@ fn load_with_macos(name: &str, content: &[u8]) -> Result<Loaded, Problem> {
             ))
             .hint("Choose a PNG, JPEG, WebP, HEIC, or AVIF file."),
             ImageFailure::TooLarge { width, height } => too_large(name, width, height),
+            ImageFailure::CutOff => cut_off(),
             ImageFailure::Damaged => damaged(name),
         })?;
     let image = RgbaImage::from_raw(pixels.width, pixels.height, pixels.pixels)
@@ -257,6 +258,11 @@ fn too_large(name: &str, width: u32, height: u32) -> Problem {
 
 fn damaged(name: &str) -> Problem {
     Problem::new(format!("{name} is damaged or not complete."))
+        .hint("Copy or export the image again.")
+}
+
+fn cut_off() -> Problem {
+    Problem::new("The file ends too early, so a part of the picture is missing.")
         .hint("Copy or export the image again.")
 }
 
@@ -364,7 +370,8 @@ mod tests {
         assert_eq!(message(vector), "a.x is a vector image without pixels.");
         let damaged = "a.x is damaged or not complete.";
         assert_eq!(message(&JPEG[..200]), damaged);
-        assert_eq!(message(&HEIC[..1000]), damaged);
+        let cut_off = "The file ends too early, so a part of the picture is missing.";
+        assert_eq!(message(&HEIC[..1000]), cut_off);
     }
 
     #[test]

@@ -11,9 +11,11 @@ use objc2_core_graphics::{
     kCGColorSpaceSRGB,
 };
 use objc2_image_io::{
-    CGImageSource, kCGImagePropertyOrientation, kCGImagePropertyPixelHeight,
+    CGImageSource, CGImageSourceStatus, kCGImagePropertyOrientation, kCGImagePropertyPixelHeight,
     kCGImagePropertyPixelWidth,
 };
+
+use crate::{Ending, ending};
 
 /// The bytes of a pixel: red, green, blue, and alpha.
 const PIXEL_BYTES: usize = 4;
@@ -62,6 +64,8 @@ pub enum ImageFailure {
         /// The height in pixels.
         height: u32,
     },
+    /// The file ends too early, so a part of the image is missing.
+    CutOff,
     /// The file starts correctly, but macOS cannot decode the image.
     Damaged,
 }
@@ -96,8 +100,8 @@ pub fn read_image(content: &[u8], greatest_pixels: u64) -> Result<ImagePixels, I
         if count == 0 {
             return Err(ImageFailure::Unknown);
         }
-        if is_cut_off(content) {
-            return Err(ImageFailure::Damaged);
+        if ending(content) == Ending::CutOff {
+            return Err(ImageFailure::CutOff);
         }
         let properties = Properties::new(&source, index).ok_or(ImageFailure::Damaged)?;
         // SAFETY: The constants exist in all versions of macOS.
@@ -116,39 +120,28 @@ pub fn read_image(content: &[u8], greatest_pixels: u64) -> Result<ImagePixels, I
         let orientation = orientation
             .and_then(|orientation| u8::try_from(orientation).ok())
             .filter(|orientation| (1..=8).contains(orientation));
-        draw(&image, orientation.unwrap_or(UPRIGHT), greatest_pixels)
+        let pixels = draw(&image, orientation.unwrap_or(UPRIGHT), greatest_pixels)?;
+        // macOS notices a missing part only while it decodes the pixels.
+        // SAFETY: The source is valid.
+        match unsafe { source.status_at_index(index) } {
+            CGImageSourceStatus::StatusComplete => Ok(pixels),
+            _ => Err(ImageFailure::CutOff),
+        }
     })
 }
 
-/// Returns whether the end of a HEIC or AVIF file is missing. macOS decodes such a file
-/// without an error, and the missing part of the image is empty.
-fn is_cut_off(content: &[u8]) -> bool {
-    if content.get(4..8) != Some(b"ftyp") {
-        return false;
-    }
-    let mut rest = content;
-    while !rest.is_empty() {
-        // A box starts with its length and its type. The length 0 means the rest of the
-        // file, and the length 1 means that 8 bytes with the length follow the type.
-        let Some(short) = rest.first_chunk().map(|bytes| u32::from_be_bytes(*bytes)) else {
-            return true;
-        };
-        let length = match short {
-            0 => return false,
-            1 => rest
-                .get(8..)
-                .and_then(<[u8]>::first_chunk)
-                .map(|bytes| u64::from_be_bytes(*bytes)),
-            _ => Some(u64::from(short)),
-        };
-        let length = length.and_then(|length| usize::try_from(length).ok());
-        let next = length.filter(|length| *length >= 8);
-        match next.and_then(|length| rest.get(length..)) {
-            Some(next) => rest = next,
-            None => return true,
-        }
-    }
-    false
+/// Returns the ICC profile that describes the colors of the main image. macOS also
+/// creates it from a short description, such as the chunk `cICP` of a PNG. Returns
+/// `None` if 8 bits per color cannot store the colors, or if macOS cannot read the file.
+pub fn color_profile(content: &[u8]) -> Option<Vec<u8>> {
+    autoreleasepool(|_| {
+        // SAFETY: The function has no options.
+        let source = unsafe { CGImageSource::with_data(&CFData::from_bytes(content), None) }?;
+        // SAFETY: The source is valid, and the function has no options.
+        let image = unsafe { source.image_at_index(source.primary_image_index(), None) }?;
+        let space = CGImage::color_space(Some(&image)).filter(|space| fits_into_bytes(space));
+        Some(CGColorSpace::icc_data(space.as_deref())?.to_vec())
+    })
 }
 
 /// The properties of an image that macOS reads without decoding the pixels.
@@ -265,6 +258,9 @@ mod tests {
     /// ImageIO wrote the file. The quarters are red, green, blue, and white.
     const HEIC: &[u8] = include_bytes!("../../kogu_images/testdata/camera.heic");
     const AVIF: &[u8] = include_bytes!("../../kogu_images/testdata/camera.avif");
+    /// A JPEG 2000 of 64 × 48 pixels. `sips -s format jp2` wrote the file.
+    const JP2: &[u8] = include_bytes!("../../kogu_images/testdata/picture.jp2");
+    const JPEG: &[u8] = include_bytes!("../../kogu_images/testdata/camera.jpg");
     const LIMIT: u64 = 1_000_000;
 
     fn is_near(pixel: &[u8], expected: [u8; 4]) -> bool {
@@ -315,20 +311,17 @@ mod tests {
     }
 
     #[test]
-    fn each_box_of_a_photo_must_be_complete() {
-        assert!(!is_cut_off(HEIC));
-        assert!(is_cut_off(&HEIC[..HEIC.len() - 1]));
-        let file = |rest: &[u8]| [b"\0\0\0\x08ftyp", rest].concat();
-        assert!(!is_cut_off(&file(b"")));
-        assert!(!is_cut_off(&file(b"\0\0\0\0mdat123")));
-        assert!(!is_cut_off(&file(b"\0\0\0\x01mdat\0\0\0\0\0\0\0\x11a")));
-        for rest in [
-            &b"\0\0"[..],
-            b"\0\0\0\x01mdat",
-            b"\0\0\0\x01mdat\xff\xff\xff\xff\xff\xff\xff\xff",
-            b"\0\0\0\x02mdat",
-        ] {
-            assert!(is_cut_off(&file(rest)), "{rest:?}");
+    fn an_image_without_its_end_has_no_pixels() {
+        for content in [JP2, JPEG, HEIC, AVIF] {
+            assert!(read_image(content, LIMIT).is_ok());
+            for percent in [60, 99] {
+                let part = &content[..content.len() * percent / 100];
+                assert_eq!(
+                    read_image(part, LIMIT),
+                    Err(ImageFailure::CutOff),
+                    "{percent}"
+                );
+            }
         }
     }
 

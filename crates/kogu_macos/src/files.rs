@@ -2,10 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{
-    NSArray, NSCocoaErrorDomain, NSError, NSFeatureUnsupportedError, NSFileManager, NSString, NSURL,
+    NSArray, NSCocoaErrorDomain, NSError, NSFeatureUnsupportedError, NSFileManager, NSNumber,
+    NSString, NSURL, NSURLIsPackageKey,
 };
 
 /// Selects files and folders in the Finder.
@@ -48,6 +49,19 @@ pub fn move_to_trash(file: &Path) -> Result<(), TrashFailure> {
         .map_err(|error| TrashFailure::new(&error))
 }
 
+/// Returns whether the Finder shows a folder as one file, such as an app or a photo
+/// library. The function works on each thread.
+pub fn is_package(folder: &Path) -> bool {
+    autoreleasepool(|_| {
+        let url = file_url(folder);
+        let mut value = None;
+        // SAFETY: The key exists in all versions of macOS, and its value is a number.
+        let result = unsafe { url.getResourceValue_forKey_error(&mut value, NSURLIsPackageKey) };
+        let number = value.and_then(|value| value.downcast::<NSNumber>().ok());
+        result.is_ok() && number.is_some_and(|number| number.boolValue())
+    })
+}
+
 /// Returns the path of a URL that starts with `file:`.
 pub fn file_from_url(url: &str) -> Option<PathBuf> {
     let url = NSURL::URLWithString(&NSString::from_str(url))?;
@@ -72,6 +86,24 @@ mod tests {
             Some(PathBuf::from("/Users/me/My data.json"))
         );
         assert_eq!(file_from_url("https://example.com/data.json"), None);
+    }
+
+    #[test]
+    fn macos_knows_the_packages() {
+        let folder = tempfile::tempdir().unwrap();
+        let is_package = |name: &str| {
+            let path = folder.path().join(name);
+            std::fs::create_dir(&path).unwrap();
+            is_package(&path)
+        };
+        // `mdls -name kMDItemContentTypeTree` lists `com.apple.package` for each type.
+        for name in ["Notes.app", "Old.photolibrary", "Film.theater", "a.rtfd"] {
+            assert!(is_package(name), "{name}");
+        }
+        for name in ["node.js", "photos", "2026.12.31"] {
+            assert!(!is_package(name), "{name}");
+        }
+        assert!(!super::is_package(&folder.path().join("missing")));
     }
 
     #[test]
