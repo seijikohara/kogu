@@ -226,12 +226,13 @@ The release workflow then tests the commit, builds the app, and creates the tag 
 
 [Rulesets](https://github.com/seijikohara/kogu/rules) protect the branches and the release tags.
 The rules apply to everyone, including administrators.
+One GitHub App has an exception for `main` and for the tags.
 
 | Ruleset | Target | Rules |
 | --- | --- | --- |
 | `develop` | `develop` | No deletion and no force push. A change needs a pull request, a successful check, and a linear history. |
-| `main` | `main` | No deletion and no force push. A change needs a pull request, a successful check, and a merge commit. |
-| `release tags` | `v*` | Nobody can move or delete a tag. |
+| `Protect main branch` | `main` | No deletion and no force push. A change needs a pull request, a successful check, and a merge commit. |
+| `Protect version tags` | `v*` | Nobody can move or delete a tag. |
 
 The tag `nightly` has no protection, because each nightly build moves the tag.
 
