@@ -264,9 +264,10 @@ fn a_canceled_check_is_not_a_permission() {
 fn the_packages_of_macos_stay_closed() {
     let (_folder, root) = folder();
     write(&root.join("file"), &[1; 5000], 1);
-    // macOS knows the first two types. `mdls` shows no package type for the others on a
-    // Mac without the apps.
+    // Only macOS knows the type of the first name. The list also covers the types
+    // of apps that are not on the Mac.
     let packages = [
+        "Standard.osax",
         "Old.photolibrary",
         "Film.theater",
         "Novel.scriv",
