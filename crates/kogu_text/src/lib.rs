@@ -6,6 +6,7 @@ mod letter_case;
 mod lists;
 mod markdown;
 mod outcome;
+mod placeholder;
 mod regex_tool;
 
 use kogu_tool::Tool;
@@ -19,6 +20,7 @@ pub fn tools() -> Vec<Box<dyn Tool>> {
         Box::new(lists::Lists),
         Box::new(characters::Characters),
         Box::new(markdown::Markdown),
+        Box::new(placeholder::PlaceholderText),
     ]
 }
 
