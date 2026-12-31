@@ -7,7 +7,8 @@ use std::{
 };
 
 use gpui_kit::{App, Context, Global, Task, Window};
-use kogu_tool::{Control, Problem, Progress, format};
+use kogu_files::removal::{self, Stop};
+use kogu_tool::{Control, Problem, format};
 use kogu_ui::notices;
 
 use super::{Outcome, Page};
@@ -52,12 +53,6 @@ impl Removal {
         let text = progress.filter(|text| !text.is_empty());
         text.unwrap_or_else(|| format!("Checking {}…", format::count(self.count, "file")))
     }
-}
-
-/// The files that did not move, and the reasons.
-struct Moved {
-    count: usize,
-    failures: Vec<String>,
 }
 
 impl Page {
@@ -105,8 +100,8 @@ impl Page {
             {
                 let (control, input) = (control.clone(), input.clone());
                 move || {
-                    tool.check_removal(&input, &paths, &control)?;
-                    move_all(&paths, &trash, &control)
+                    let mut trash = |path: &Path| (trash.0)(path);
+                    removal::remove(tool.as_ref(), &input, &paths, &control, &mut trash)
                 }
             },
             cx,
@@ -116,7 +111,7 @@ impl Page {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.removal = None;
                 let has_moved = match result {
-                    Ok(result) => report(&result, count, window, cx),
+                    Ok(result) => report(&result, window, cx),
                     Err(work::Panicked) => {
                         let reason = "The check failed because of an error in Kogu.";
                         notices::show_error("Kogu cannot check the files", reason, window, cx);
@@ -149,8 +144,7 @@ impl Page {
 /// Tells the user the end of a removal. Returns whether the files on the disk can differ
 /// from the result.
 fn report(
-    result: &Result<Moved, Problem>,
-    count: usize,
+    result: &Result<removal::Removal<String>, Problem>,
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
@@ -164,55 +158,44 @@ fn report(
             notices::show_error("No file moved to the Trash", message, window, cx);
             false
         }
-        Ok(moved) if moved.failures.is_empty() && moved.count == count => {
-            let title = format!("Moved {} to the Trash", format::count(count, "file"));
-            notices::inform(title, "", window, cx);
-            true
-        }
-        Ok(moved) => {
-            let title = format!(
-                "Moved {} of {} to the Trash",
-                moved.count,
-                format::count(count, "file")
-            );
-            let message = if moved.failures.is_empty() {
-                "You stopped Kogu. The other files stay in their folders.".to_owned()
+        Ok(removal) => {
+            let (title, message) = explain(removal);
+            if removal.stop.is_none() {
+                notices::inform(title, message, window, cx);
             } else {
-                moved.failures.join("\n")
-            };
-            notices::show_error(title, message, window, cx);
+                notices::show_error(title, message, window, cx);
+            }
             true
         }
     }
 }
 
-/// Moves the files one after the other, until the user stops the work. The failure of one
-/// file does not stop the others.
-fn move_all(paths: &[PathBuf], trash: &Trash, control: &Control) -> Result<Moved, Problem> {
-    // The check returned without an error, but the user can have stopped it.
-    control.check()?;
-    let mut moved = Moved {
-        count: 0,
-        failures: Vec::new(),
+/// Returns the number of the files that moved, and why the other files did not move.
+fn explain(removal: &removal::Removal<String>) -> (String, String) {
+    let (moved, left) = (removal.moved.len(), removal.left.len());
+    let Some(stop) = &removal.stop else {
+        let title = format!("Moved {} to the Trash", format::count(moved, "file"));
+        return (title, String::new());
     };
-    for (position, path) in paths.iter().enumerate() {
-        if control.is_canceled() {
-            break;
+    let reason = match stop {
+        Stop::Changed(file) => {
+            format!("{} changed after the check.", format::file_name(file))
         }
-        control.report(Progress {
-            done: position as u64,
-            total: Some(paths.len() as u64),
-            text: format!("Moving file {} of {}…", position + 1, paths.len()),
-        });
-        match (trash.0)(path) {
-            Ok(()) => moved.count += 1,
-            Err(reason) => {
-                let name = format::file_name(path);
-                moved.failures.push(format!("{name}: {reason}"));
-            }
-        }
-    }
-    Ok(moved)
+        Stop::CopyChanged { file, copy } => format!(
+            "{} must stay, because the equal file {} changed or disappeared.",
+            format::file_name(file),
+            copy.display()
+        ),
+        Stop::Failed(file, reason) => format!("{}: {reason}", format::file_name(file)),
+        Stop::Canceled => "You stopped Kogu.".to_owned(),
+    };
+    let title = format!(
+        "Moved {moved} of {} to the Trash",
+        format::count(moved + left, "file")
+    );
+    let verb = if left == 1 { "stays" } else { "stay" };
+    let rest = format!("{} {verb} at the old place.", format::count(left, "file"));
+    (title, format!("{reason}\n{rest}"))
 }
 
 /// Returns the size of the files. A file that is not readable has no size.
@@ -222,4 +205,45 @@ fn size(paths: &[PathBuf]) -> u64 {
         Some(metadata.len())
     });
     sizes.sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn explained(moved: &[&str], left: &[&str], stop: Option<Stop<String>>) -> (String, String) {
+        let paths = |names: &[&str]| names.iter().map(PathBuf::from).collect();
+        explain(&removal::Removal {
+            moved: paths(moved),
+            left: paths(left),
+            stop,
+        })
+    }
+
+    #[test]
+    fn the_user_learns_what_moved_and_why_the_rest_stays() {
+        let (title, message) = explained(&["/a", "/b"], &[], None);
+        assert_eq!(title, "Moved 2 files to the Trash");
+        assert_eq!(message, "");
+        let stop = Stop::Failed("/x/b".into(), "The volume has no trash.".to_owned());
+        let (title, message) = explained(&["/a"], &["/x/b", "/c"], Some(stop));
+        assert_eq!(title, "Moved 1 of 3 files to the Trash");
+        assert_eq!(
+            message,
+            "b: The volume has no trash.\n2 files stay at the old place."
+        );
+        let (file, copy) = ("/x/b".into(), "/y/c".into());
+        let stop = Stop::CopyChanged { file, copy };
+        let (title, message) = explained(&[], &["/x/b"], Some(stop));
+        assert_eq!(title, "Moved 0 of 1 file to the Trash");
+        assert_eq!(
+            message,
+            "b must stay, because the equal file /y/c changed or disappeared.\n\
+             1 file stays at the old place."
+        );
+        let (_, message) = explained(&[], &["/b"], Some(Stop::Changed("/b".into())));
+        assert!(message.starts_with("b changed after the check."));
+        let (_, message) = explained(&[], &["/b"], Some(Stop::Canceled));
+        assert!(message.starts_with("You stopped Kogu."));
+    }
 }

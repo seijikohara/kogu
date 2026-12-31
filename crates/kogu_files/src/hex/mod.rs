@@ -4,6 +4,7 @@
 //! [`Document::save`] writes them. [`Content`] is a cheap copy of the present bytes for
 //! the drawing, the search, and a background thread.
 
+mod base;
 mod content;
 mod document;
 mod save;

@@ -103,13 +103,32 @@ fn a_failed_check_moves_no_file(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_failure_of_one_file_does_not_stop_the_others(cx: &mut TestAppContext) {
+fn the_failure_of_one_file_stops_the_others(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     let folder = Folder::new(&["a", "locked", "z"], &mut desk);
     folder.remove(&["a", "locked", "z"], &mut desk);
     desk.click("perform");
-    assert_eq!(folder.trash(), ["a", "z"]);
-    assert_eq!(desk.files(), 1);
+    assert_eq!(folder.trash(), ["a"]);
+    assert_eq!(desk.files(), 2);
+}
+
+#[gpui_kit::test]
+fn a_file_that_changed_after_the_check_stays(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let folder = Folder::new(&["a", "b", "c"], &mut desk);
+    let (trash, second) = (folder.trash.clone(), folder.folder.path().join("b"));
+    desk.cx.update(|cx| {
+        cx.set_global(Trash::new(move |path| {
+            std::fs::remove_file(path).map_err(|error| error.to_string())?;
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            trash.lock().unwrap().push(name);
+            std::fs::write(&second, "new content").map_err(|error| error.to_string())
+        }));
+    });
+    folder.remove(&["a", "b", "c"], &mut desk);
+    desk.click("perform");
+    assert_eq!(folder.trash(), ["a"]);
+    assert_eq!(desk.files(), 2);
 }
 
 #[gpui_kit::test]

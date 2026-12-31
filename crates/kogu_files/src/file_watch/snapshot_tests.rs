@@ -1,5 +1,6 @@
 use std::{
     fs,
+    os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
 };
 
@@ -56,6 +57,14 @@ fn a_new_a_changed_and_a_removed_file_are_changes() {
     let changes = place.settle(&["new", "a", "b", "same", "unknown"]);
     assert_eq!(changes, ["Changed a", "Created new", "Deleted b"]);
     assert_eq!(place.settle(&["new", "a", "b"]), Vec::<String>::new());
+}
+
+#[test]
+fn new_permissions_are_no_change_of_the_content() {
+    let mut place = Place::new(&["a"], "");
+    fs::set_permissions(place.path("a"), fs::Permissions::from_mode(0o600)).unwrap();
+    xattr::set(place.path("a"), "com.example.note", b"value").unwrap();
+    assert_eq!(place.settle(&["a"]), Vec::<String>::new());
 }
 
 #[test]

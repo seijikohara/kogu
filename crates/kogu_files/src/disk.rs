@@ -70,8 +70,12 @@ impl Identity {
 pub struct Stamp {
     identity: Identity,
     size: u64,
-    seconds: i64,
-    nanoseconds: i64,
+    /// The time of the last change of the content, in seconds and in nanoseconds. A program
+    /// can set it.
+    modified: (i64, i64),
+    /// The time of the last change of the content or of the information, such as the
+    /// permissions, the name, and the tags. No program can set it.
+    changed: (i64, i64),
 }
 
 impl Stamp {
@@ -80,9 +84,22 @@ impl Stamp {
         Self {
             identity: Identity::new(metadata),
             size: metadata.len(),
-            seconds: metadata.mtime(),
-            nanoseconds: metadata.mtime_nsec(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
         }
+    }
+
+    /// Returns whether both states belong to one file. The file can have several names.
+    pub fn is_same_file(&self, other: &Self) -> bool {
+        self.identity == other.identity
+    }
+
+    /// Returns whether the content is probably the same. Only the information about the
+    /// file can differ. A program that restores the time of a changed file deceives the
+    /// function, so nothing that writes or removes a file relies on it alone.
+    pub fn has_same_time(&self, other: &Self) -> bool {
+        let Self { changed, .. } = *other;
+        Self { changed, ..*self } == *other
     }
 
     /// Returns the size of the file, in bytes.
@@ -218,6 +235,15 @@ mod tests {
         assert_eq!(stamp, Stamp::new(&fs::metadata(&path).unwrap()));
         fs::write(&path, "five!").unwrap();
         assert_ne!(stamp, Stamp::new(&fs::metadata(&path).unwrap()));
+        // A program can write the same number of bytes, and then set the old time.
+        let old = fs::metadata(&path).unwrap();
+        let file = OpenOptions::new().write(true).open(&path).unwrap();
+        fs::write(&path, "nine!").unwrap();
+        file.set_modified(old.modified().unwrap()).unwrap();
+        let new = fs::metadata(&path).unwrap();
+        assert_eq!(old.modified().unwrap(), new.modified().unwrap());
+        assert_ne!(Stamp::new(&old), Stamp::new(&new));
+        assert!(Stamp::new(&old).has_same_time(&Stamp::new(&new)));
     }
 
     #[test]

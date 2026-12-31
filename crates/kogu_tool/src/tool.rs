@@ -1,6 +1,6 @@
 //! The interface of a tool.
 
-use std::path::PathBuf;
+use std::{collections::HashMap, path::PathBuf};
 
 use crate::{
     Choice, Clip, Control, EventSink, Field, Info, Input, Kind, Problem, Recognition, Report,
@@ -90,6 +90,10 @@ pub trait Tool: Send + Sync {
     /// to the Trash. A file can change after the result, so a tool that compared files
     /// compares them again. The function runs on a background thread.
     ///
+    /// The result has the path of an equal file that stays for each file in `paths`. The
+    /// window looks at both files again before each move. A tool that compares no files
+    /// returns an empty map.
+    ///
     /// # Errors
     ///
     /// Returns a problem if one of the files must stay. The window then moves no file.
@@ -98,9 +102,9 @@ pub trait Tool: Send + Sync {
         input: &Input,
         paths: &[PathBuf],
         control: &Control,
-    ) -> Result<(), Problem> {
+    ) -> Result<HashMap<PathBuf, PathBuf>, Problem> {
         let _ = (input, paths, control);
-        Ok(())
+        Ok(HashMap::new())
     }
 
     /// Returns what a pasted or dropped value is, or `None` if the tool does not know

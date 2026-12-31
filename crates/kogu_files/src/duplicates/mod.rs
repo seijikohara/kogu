@@ -5,7 +5,7 @@ mod search;
 #[cfg(test)]
 mod tests;
 
-use std::path::PathBuf;
+use std::{collections::HashMap, fs, path::PathBuf};
 
 use jiff::tz::TimeZone;
 use kogu_tool::{
@@ -42,9 +42,40 @@ const KILOBYTE: u64 = 1000;
 /// The highest number of files in the list.
 const FILES_SHOWN: usize = 10_000;
 
+/// The explanation of the folders.
+const HELP: &str = "Kogu does not open packages, such as apps. It selects no files inside Git \
+                    repositories and system folders.";
+/// The folders with the files of macOS and of the apps. An app can need each of two equal
+/// files. macOS puts the folders `/etc`, `/tmp`, and `/var` into `/private`.
+const PLACES: &[&str] = &[
+    "/Applications",
+    "/Library",
+    "/System",
+    "/opt",
+    "/private",
+    "/usr",
+];
+/// The folders with the same purpose in the home folder.
+const HOME_PLACES: &[&str] = &["Applications", "Library"];
+
 /// Finds files with the same content.
 #[derive(Debug)]
-pub struct Duplicates;
+pub struct Duplicates {
+    /// The folders whose files are never selected in the result.
+    places: Vec<PathBuf>,
+}
+
+impl Default for Duplicates {
+    fn default() -> Self {
+        let mut places: Vec<_> = PLACES.iter().map(PathBuf::from).collect();
+        if let Some(home) = std::env::home_dir() {
+            // The search uses paths without symbolic links.
+            let home = fs::canonicalize(&home).unwrap_or(home);
+            places.extend(HOME_PLACES.iter().map(|place| home.join(place)));
+        }
+        Self { places }
+    }
+}
 
 impl Tool for Duplicates {
     fn info(&self) -> &'static Info {
@@ -53,8 +84,7 @@ impl Tool for Duplicates {
 
     fn fields(&self, _: &Input) -> Vec<Field> {
         vec![
-            Field::paths("source", "Folders", Wants::Folders)
-                .help("Kogu does not open packages, such as apps, and Git repositories."),
+            Field::paths("source", "Folders", Wants::Folders).help(HELP),
             Field::choice("keeps", "Keep", KEEPS),
             Field::number("minimum", "Smallest size in KB", 1, 0, LARGEST_MINIMUM),
             Field::switch("includes_hidden", "Hidden files", false),
@@ -70,7 +100,14 @@ impl Tool for Duplicates {
         let minimum = u64::try_from(input.number("minimum")).unwrap_or(0) * KILOBYTE;
         let mut skipped = Skipped::default();
         let includes_hidden = input.is_on("includes_hidden");
-        let groups = search::search(&roots, minimum, includes_hidden, &mut skipped, control)?;
+        let groups = search::search(
+            &roots,
+            minimum,
+            includes_hidden,
+            &self.places,
+            &mut skipped,
+            control,
+        )?;
         let mut report = report(groups, input.choice("keeps"), &TimeZone::system());
         skipped.report(&mut report, "Kogu did not compare their content.");
         Ok(report)
@@ -81,7 +118,7 @@ impl Tool for Duplicates {
         input: &Input,
         paths: &[PathBuf],
         control: &Control,
-    ) -> Result<(), Problem> {
+    ) -> Result<HashMap<PathBuf, PathBuf>, Problem> {
         let roots = search::roots(input.paths("source"))?;
         check::check(&roots, input.is_on("includes_hidden"), paths, control)
     }
@@ -177,10 +214,14 @@ fn file_group(group: &[Candidate], zone: &TimeZone) -> FileGroup {
                 // The removal of one name does not free the space.
                 detail.push_str(&format!(", {} names", file.names));
             }
+            if let Some(protection) = file.protection {
+                detail.push_str(", ");
+                detail.push_str(protection.text());
+            }
             FileEntry {
                 path: file.path.clone(),
                 detail,
-                is_selected: index > 0 && file.names == 1,
+                is_selected: index > 0 && file.names == 1 && file.protection.is_none(),
             }
         });
     FileGroup {

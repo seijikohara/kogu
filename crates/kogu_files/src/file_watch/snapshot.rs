@@ -345,7 +345,8 @@ impl Snapshot {
             };
             let present = Seen::new(&metadata);
             // The time of a folder changes with each entry inside.
-            if present.stamp != seen.stamp && !present.is_folder {
+            // New permissions and new tags are no change of the content.
+            if !present.stamp.has_same_time(&seen.stamp) && !present.is_folder {
                 let earlier = seen.stamp.size();
                 changes.push(Change::new(
                     Kind::Changed { earlier },

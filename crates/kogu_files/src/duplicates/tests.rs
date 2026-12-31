@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     fs,
     os::unix::fs::symlink,
     path::{Path, PathBuf},
@@ -10,9 +11,12 @@ use tempfile::TempDir;
 
 use super::Duplicates;
 
-/// Creates a folder with a path without symbolic links.
+/// The tool without protected places, because the folder for temporary files is in one.
+const TOOL: Duplicates = Duplicates { places: Vec::new() };
+
+/// Creates a folder with a path without symbolic links and without a dot in a name.
 fn folder() -> (TempDir, PathBuf) {
-    let folder = tempfile::tempdir().unwrap();
+    let folder = tempfile::Builder::new().prefix("kogu").tempdir().unwrap();
     let path = fs::canonicalize(folder.path()).unwrap();
     (folder, path)
 }
@@ -31,11 +35,11 @@ fn write(path: &Path, content: &[u8], days: u64) {
 
 fn input(root: &Path) -> Input {
     let input = Input::new("").with("source", vec![root.to_path_buf()]);
-    testing::complete(&Duplicates, input)
+    testing::complete(&TOOL, input)
 }
 
 fn run(input: Input) -> Report {
-    testing::run(&Duplicates, input).unwrap()
+    testing::run(&TOOL, input).unwrap()
 }
 
 fn files(report: &Report) -> &Files {
@@ -66,9 +70,9 @@ fn first_note(report: &Report) -> &str {
     }
 }
 
-fn check(root: &Path, paths: &[&str]) -> Result<(), Problem> {
+fn check(root: &Path, paths: &[&str]) -> Result<HashMap<PathBuf, PathBuf>, Problem> {
     let paths: Vec<_> = paths.iter().map(|path| root.join(path)).collect();
-    Duplicates.check_removal(&input(root), &paths, &Control::default())
+    TOOL.check_removal(&input(root), &paths, &Control::default())
 }
 
 #[test]
@@ -170,7 +174,7 @@ fn a_folder_inside_a_package_is_a_problem() {
     let (_folder, root) = folder();
     for name in ["Notes.app/Contents", ".git/objects"] {
         fs::create_dir_all(root.join(name)).unwrap();
-        let problem = testing::run(&Duplicates, input(&root.join(name))).unwrap_err();
+        let problem = testing::run(&TOOL, input(&root.join(name))).unwrap_err();
         assert!(problem.message.contains("belongs to"), "{problem:?}");
     }
 }
@@ -181,9 +185,12 @@ fn a_copy_can_go_if_an_equal_file_stays() {
     for name in ["a", "b", "c"] {
         write(&root.join(name), &[1; 50_000], 1);
     }
-    check(&root, &["b"]).unwrap();
-    check(&root, &["a", "c"]).unwrap();
-    check(&root, &[]).unwrap();
+    // The result has a file that stays for each file.
+    let copies = check(&root, &["a", "c"]).unwrap();
+    let pair = |name: &str| (root.join(name), root.join("b"));
+    assert_eq!(copies, HashMap::from([pair("a"), pair("c")]));
+    assert_eq!(check(&root, &["b"]).unwrap().len(), 1);
+    assert!(check(&root, &[]).unwrap().is_empty());
 }
 
 #[test]
@@ -248,12 +255,117 @@ fn a_canceled_check_is_not_a_permission() {
     write(&root.join("b"), &[1; 5000], 1);
     let control = Control::default();
     control.cancel();
-    let result = Duplicates.check_removal(&input(&root), &[root.join("b")], &control);
+    let result = TOOL.check_removal(&input(&root), &[root.join("b")], &control);
     assert!(result.unwrap_err().is_canceled());
-    assert!(
-        Duplicates
-            .run(&input(&root), &control)
-            .unwrap_err()
-            .is_canceled()
+    assert!(TOOL.run(&input(&root), &control).unwrap_err().is_canceled());
+}
+
+#[test]
+fn the_packages_of_macos_stay_closed() {
+    let (_folder, root) = folder();
+    write(&root.join("file"), &[1; 5000], 1);
+    // macOS knows the first two types. `mdls` shows no package type for the others on a
+    // Mac without the apps.
+    let packages = [
+        "Old.photolibrary",
+        "Film.theater",
+        "Novel.scriv",
+        "Book.epub",
+    ];
+    for package in packages {
+        write(&root.join(package).join("file"), &[1; 5000], 2);
+        let problem = testing::run(&TOOL, input(&root.join(package))).unwrap_err();
+        assert!(problem.message.contains("belongs to"), "{problem:?}");
+        assert!(check(&root, &[&format!("{package}/file")]).is_err());
+    }
+    let report = run(input(&root));
+    assert_eq!(
+        first_note(&report),
+        "Kogu found no files with the same content."
     );
+    // A dot alone makes no package.
+    write(&root.join("node.js/file"), &[1; 5000], 2);
+    assert_eq!(
+        groups(&run(input(&root)), &root),
+        [["file", "*node.js/file"]]
+    );
+}
+
+#[test]
+fn a_file_in_a_repository_is_not_selected() {
+    let (_folder, root) = folder();
+    write(&root.join("a/LICENSE"), &[1; 5000], 1);
+    write(&root.join("project/one/LICENSE"), &[1; 5000], 2);
+    write(&root.join("module/LICENSE"), &[1; 5000], 3);
+    write(&root.join("bare.git/objects/LICENSE"), &[1; 5000], 4);
+    write(&root.join("z/LICENSE"), &[1; 5000], 5);
+    fs::create_dir(root.join("project/.git")).unwrap();
+    // A submodule has a file with the place of its data.
+    fs::write(root.join("module/.git"), "gitdir: ../data").unwrap();
+    // `git init --bare` creates the entries.
+    fs::create_dir(root.join("bare.git/refs")).unwrap();
+    fs::write(root.join("bare.git/HEAD"), "ref: refs/heads/main").unwrap();
+    let report = run(input(&root));
+    assert_eq!(
+        groups(&report, &root),
+        [[
+            "a/LICENSE",
+            "project/one/LICENSE",
+            "module/LICENSE",
+            "bare.git/objects/LICENSE",
+            "*z/LICENSE"
+        ]]
+    );
+    let detail = &files(&report).groups[0].files[1].detail;
+    assert!(detail.ends_with(", in a Git repository"), "{detail}");
+    // The folder of the search can be inside the repository.
+    write(&root.join("project/one/copy"), &[1; 5000], 9);
+    let inside = root.join("project/one");
+    assert_eq!(groups(&run(input(&inside)), &inside), [["LICENSE", "copy"]]);
+    // The user can select a file.
+    assert!(check(&root, &["project/one/LICENSE"]).is_ok());
+}
+
+#[test]
+fn a_file_in_a_protected_place_is_not_selected() {
+    let (_folder, root) = folder();
+    for (name, day) in [("a", 1), ("Library/b", 2), (".config/c", 3), ("d", 4)] {
+        write(&root.join(name), &[1; 5000], day);
+    }
+    let tool = Duplicates {
+        places: vec![root.join("Library")],
+    };
+    let result = |folder: &Path| {
+        let input = input(folder).with("includes_hidden", true);
+        groups(&testing::run(&tool, input).unwrap(), &root)
+    };
+    assert_eq!(result(&root), [["a", "Library/b", ".config/c", "*d"]]);
+    write(&root.join("Library/x/e"), &[1; 5000], 5);
+    assert_eq!(
+        result(&root.join("Library")),
+        [["Library/b", "Library/x/e"]]
+    );
+    write(&root.join(".config/x/f"), &[1; 5000], 6);
+    assert_eq!(
+        result(&root.join(".config")),
+        [[".config/c", ".config/x/f"]]
+    );
+}
+
+#[test]
+fn the_places_of_macos_are_protected() {
+    let places = Duplicates::default().places;
+    for place in [
+        "/Applications",
+        "/Library",
+        "/System",
+        "/opt",
+        "/usr",
+        "/private",
+    ] {
+        assert!(places.contains(&PathBuf::from(place)), "{place}");
+    }
+    let home = fs::canonicalize(std::env::home_dir().unwrap()).unwrap();
+    assert!(places.contains(&home.join("Library")));
+    assert!(places.contains(&home.join("Applications")));
 }

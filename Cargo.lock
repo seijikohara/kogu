@@ -5411,6 +5411,7 @@ dependencies = [
  "globset",
  "imagesize",
  "jiff 1.1.1",
+ "kogu_macos",
  "kogu_tool",
  "lzma-rust2",
  "memchr",

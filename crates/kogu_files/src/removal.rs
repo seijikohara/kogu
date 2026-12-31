@@ -24,7 +24,7 @@
 //! ```
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet, VecDeque},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -49,15 +49,22 @@ pub struct Removal<E> {
 pub enum Stop<E> {
     /// The file changed after the check.
     Changed(PathBuf),
+    /// The equal file that stays changed or disappeared after the check.
+    CopyChanged {
+        /// The file that did not move.
+        file: PathBuf,
+        /// The equal file.
+        copy: PathBuf,
+    },
     /// The move of the file failed.
     Failed(PathBuf, E),
     /// The user canceled the work.
     Canceled,
 }
 
-/// Checks all files with [`Tool::check_removal`], and then moves them with `trash`. The
-/// function stops at the first file that changed or did not move. It runs on a
-/// background thread.
+/// Checks all files with [`Tool::check_removal`], and then moves them with `trash`. Before
+/// each move, the function looks again at the file and at the equal file that stays. It
+/// stops at the first file that changed or did not move. It runs on a background thread.
 ///
 /// # Errors
 ///
@@ -76,18 +83,26 @@ pub fn remove<E>(
         let stamp = stamp(path).map_err(|error| Problem::unreadable(path, &error))?;
         files.push((path.clone(), stamp));
     }
-    tool.check_removal(input, paths, control)?;
+    let copies = tool.check_removal(input, paths, control)?;
+    let copies = copies_that_stay(copies, &known)?;
     control.check()?;
     let total = files.len() as u64;
-    let mut files = files.into_iter();
+    let mut files = VecDeque::from(files);
     let mut moved = Vec::new();
     let mut stop = None;
     let mut left = Vec::new();
-    for (path, expected) in files.by_ref() {
+    while let Some((path, expected)) = files.pop_front() {
+        let has_state = |path: &Path, expected| stamp(path).is_ok_and(|stamp| stamp == expected);
+        let copy = copies.get(&path);
         let reason = if control.is_canceled() {
             Some(Stop::Canceled)
-        } else if !stamp(&path).is_ok_and(|stamp| stamp == expected) {
+        } else if !has_state(&path, expected) {
             Some(Stop::Changed(path.clone()))
+        } else if let Some((copy, _)) = copy.filter(|(copy, state)| !has_state(copy, *state)) {
+            Some(Stop::CopyChanged {
+                file: path.clone(),
+                copy: copy.clone(),
+            })
         } else {
             trash(&path)
                 .err()
@@ -98,6 +113,15 @@ pub fn remove<E>(
             left.push(path);
             break;
         }
+        // The move of one name changes the information about the other names of the file.
+        for (path, state) in &mut files {
+            if state.is_same_file(&expected)
+                && let Ok(present) = stamp(path)
+                && present.has_same_time(state)
+            {
+                *state = present;
+            }
+        }
         moved.push(path);
         control.report(Progress {
             done: moved.len() as u64,
@@ -105,8 +129,24 @@ pub fn remove<E>(
             text: format!("{} in the Trash", format::count(moved.len(), "file")),
         });
     }
-    left.extend(files.map(|(path, _)| path));
+    left.extend(files.into_iter().map(|(path, _)| path));
     Ok(Removal { moved, left, stop })
+}
+
+/// Returns the equal file that stays for each file, and its state.
+fn copies_that_stay(
+    copies: HashMap<PathBuf, PathBuf>,
+    moving: &HashSet<&PathBuf>,
+) -> Result<HashMap<PathBuf, (PathBuf, Stamp)>, Problem> {
+    let copies = copies.into_iter().map(|(path, copy)| {
+        if moving.contains(&copy) {
+            let message = format!("No copy of {} stays.", path.display());
+            return Err(Problem::new(message).hint("Kogu moved no file. Search again."));
+        }
+        let state = stamp(&copy).map_err(|error| Problem::unreadable(&copy, &error))?;
+        Ok((path, (copy, state)))
+    });
+    copies.collect()
 }
 
 fn stamp(path: &Path) -> io::Result<Stamp> {
@@ -115,7 +155,7 @@ fn stamp(path: &Path) -> io::Result<Stamp> {
 
 #[cfg(test)]
 mod tests {
-    use kogu_tool::testing;
+    use kogu_tool::{Field, Info, Report, testing};
     use tempfile::TempDir;
 
     use super::*;
@@ -153,12 +193,18 @@ mod tests {
         ) -> Result<Removal<String>, Problem> {
             let paths: Vec<_> = names.iter().map(|name| self.root.join(name)).collect();
             let input = Input::new("").with("source", vec![self.root.clone()]);
-            let input = testing::complete(&Duplicates, input);
-            remove(&Duplicates, &input, &paths, control, &mut |file| {
-                before(file)?;
-                let target = self.trash.join(file.file_name().unwrap());
-                fs::rename(file, target).map_err(|error| error.to_string())
-            })
+            let input = testing::complete(&Duplicates::default(), input);
+            remove(
+                &Duplicates::default(),
+                &input,
+                &paths,
+                control,
+                &mut |file| {
+                    before(file)?;
+                    let target = self.trash.join(file.file_name().unwrap());
+                    fs::rename(file, target).map_err(|error| error.to_string())
+                },
+            )
         }
 
         fn names(folder: &Path) -> Vec<String> {
@@ -214,6 +260,91 @@ mod tests {
             Some(Stop::Failed(place.root.join("a"), reason))
         );
         assert_eq!(Place::names(&place.root), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn a_file_stays_if_its_copy_changed_or_disappeared() {
+        // The file `c` stays. It changes after the first move.
+        for is_removed in [true, false] {
+            let place = Place::new();
+            let copy = place.root.join("c");
+            let removal = place.remove(&["a", "b"], &Control::default(), |_| {
+                let result = if is_removed {
+                    fs::remove_file(&copy)
+                } else {
+                    fs::write(&copy, [2; 5000])
+                };
+                result.map_err(|error| error.to_string())
+            });
+            let removal = removal.unwrap();
+            assert_eq!(removal.moved, [place.root.join("a")]);
+            assert_eq!(removal.left, [place.root.join("b")]);
+            let file = place.root.join("b");
+            assert_eq!(removal.stop, Some(Stop::CopyChanged { file, copy }));
+            assert_eq!(fs::read(place.root.join("b")).unwrap(), [1; 5000]);
+        }
+    }
+
+    #[test]
+    fn two_names_of_a_file_move_together() {
+        // The move of the first name changes the state of the other name.
+        let place = Place::new();
+        fs::hard_link(place.root.join("a"), place.root.join("a2")).unwrap();
+        let removal = place.remove(&["a", "a2"], &Control::default(), |_| Ok(()));
+        let removal = removal.unwrap();
+        assert_eq!((removal.moved.len(), removal.stop), (2, None));
+        assert_eq!(Place::names(&place.root), ["b", "c"]);
+    }
+
+    /// A tool with a wrong answer about the files that stay.
+    struct Wrong(HashMap<PathBuf, PathBuf>);
+
+    impl Tool for Wrong {
+        fn info(&self) -> &'static Info {
+            unreachable!("The removal needs no name")
+        }
+
+        fn fields(&self, _: &Input) -> Vec<Field> {
+            Vec::new()
+        }
+
+        fn run(&self, _: &Input, _: &Control) -> Result<Report, Problem> {
+            Ok(Report::new())
+        }
+
+        fn check_removal(
+            &self,
+            _: &Input,
+            _: &[PathBuf],
+            _: &Control,
+        ) -> Result<HashMap<PathBuf, PathBuf>, Problem> {
+            Ok(self.0.clone())
+        }
+    }
+
+    #[test]
+    fn a_file_that_moves_is_no_copy_that_stays() {
+        let place = Place::new();
+        let (a, b) = (place.root.join("a"), place.root.join("b"));
+        let missing = place.root.join("missing");
+        for copies in [
+            HashMap::from([(a.clone(), b.clone()), (b.clone(), a.clone())]),
+            HashMap::from([(a.clone(), missing)]),
+        ] {
+            let mut calls = 0;
+            let result = remove(
+                &Wrong(copies),
+                &Input::new(""),
+                &[a.clone(), b.clone()],
+                &Control::default(),
+                &mut |_| {
+                    calls += 1;
+                    Ok::<(), String>(())
+                },
+            );
+            assert!(result.is_err());
+            assert_eq!(calls, 0);
+        }
     }
 
     #[test]

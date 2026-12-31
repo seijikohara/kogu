@@ -22,7 +22,7 @@ pub fn tools() -> Vec<Box<dyn Tool>> {
         Box::new(hex::HexEditor),
         Box::new(archive::Archive),
         Box::new(folder_sizes::FolderSizes),
-        Box::new(duplicates::Duplicates),
+        Box::new(duplicates::Duplicates::default()),
         Box::new(file_watch::FileWatch),
         Box::new(disks::Disks::default()),
         Box::new(path::PathTool::default()),

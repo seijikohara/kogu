@@ -1,17 +1,21 @@
 //! A file with changes that are not on the disk.
 
 use std::{
+    cell::Cell,
     collections::VecDeque,
     fs::{self, File},
     io,
     ops::Range,
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
 use kogu_tool::{Problem, format};
 
-use super::content::{Content, Piece};
+use super::{
+    base::Base,
+    content::{Content, Piece},
+};
 use crate::disk::{self, Stamp};
 
 /// The longest file and the longest content, in bytes.
@@ -54,10 +58,14 @@ impl Step {
 #[derive(Debug)]
 pub struct Document {
     pub(super) content: Content,
-    /// The open file. It stays available after a save replaced it.
+    /// The open file. A save replaces it, and the new file gets its information.
     pub(super) file: Arc<File>,
-    /// The state of the file when the app opened it.
-    pub(super) stamp: Stamp,
+    /// The file with the unchanged bytes.
+    pub(super) base: Base,
+    /// The state of the file when it had the same bytes as `base`.
+    stamp: Cell<Stamp>,
+    /// The folder in which the app creates a clone.
+    temporary: PathBuf,
     undo: VecDeque<Step>,
     redo: Vec<Step>,
     next_id: u64,
@@ -66,13 +74,20 @@ pub struct Document {
 }
 
 impl Document {
-    /// Opens a file with up to 1 GB. The function reads no content.
+    /// Opens a file with up to 1 GB. The function reads no content. The document keeps the
+    /// present content of the file, also if another program changes the file later. Only a
+    /// file on another volume than the temporary files, and a locked file, have no such
+    /// protection.
     ///
     /// # Errors
     ///
     /// Returns a problem if the path is not a readable file, if the file is too large,
     /// or if the file is only in iCloud.
     pub fn open(path: &Path) -> Result<Self, Problem> {
+        Self::open_with(path, &std::env::temp_dir())
+    }
+
+    pub(super) fn open_with(path: &Path, temporary: &Path) -> Result<Self, Problem> {
         let (target, _) = disk::local_file(path)?;
         let (file, metadata) =
             disk::open(&target).map_err(|error| Problem::unreadable(path, &error))?;
@@ -83,16 +98,24 @@ impl Document {
                 .hint("Choose a smaller file."));
         }
         let file = Arc::new(file);
-        let length = metadata.len();
+        // The state is older than the clone, so a change between both is visible.
+        let base = Base::new(&file, &metadata, temporary);
         Ok(Self {
-            content: Content::new(target.into(), pieces(&file, length)),
+            content: Content::new(target.into(), pieces(&base)),
             file,
-            stamp: Stamp::new(&metadata),
+            base,
+            stamp: Cell::new(Stamp::new(&metadata)),
+            temporary: temporary.to_path_buf(),
             undo: VecDeque::new(),
             redo: Vec::new(),
             next_id: 0,
             saved: None,
         })
+    }
+
+    /// Returns the file with the bytes of a new file.
+    pub(super) fn new_base(&self, file: &Arc<File>) -> io::Result<Base> {
+        Ok(Base::new(file, &file.metadata()?, &self.temporary))
     }
 
     /// Returns the path without symbolic links.
@@ -112,12 +135,45 @@ impl Document {
 
     /// Returns whether another program changed or removed the file after the app opened
     /// it. [`Document::save`] then fails.
+    ///
+    /// The function compares the complete content if only the information about the file is
+    /// new, such as its permissions or its tags. It therefore runs on a background thread.
     pub fn is_outdated(&self) -> bool {
-        let state = |metadata: io::Result<_>| metadata.ok().map(|metadata| Stamp::new(&metadata));
-        let expected = Some(self.stamp);
-        // The path can point to another file, and the open file can have a new content.
-        state(fs::symlink_metadata(self.path())) != expected
-            || state(self.file.metadata()) != expected
+        let states = || {
+            // The path can point to another file, and the open file can have a new content.
+            let at_path = Stamp::new(&fs::symlink_metadata(self.path()).ok()?);
+            let open = Stamp::new(&self.file.metadata().ok()?);
+            (at_path == open).then_some(open)
+        };
+        let Some(present) = states() else {
+            return true;
+        };
+        if present == self.stamp.get() {
+            return false;
+        }
+        let is_equal = self.base.is_clone
+            && present.has_same_time(&self.stamp.get())
+            && self.base.is_equal(&self.file).unwrap_or(false)
+            // The file can change during the comparison.
+            && states() == Some(present);
+        if is_equal {
+            self.stamp.set(present);
+        }
+        !is_equal
+    }
+
+    /// Returns whether the app can still read the bytes from the start of the document.
+    pub(super) fn has_old_content(&self) -> bool {
+        if self.base.is_clone {
+            return true;
+        }
+        let Ok(open) = self.file.metadata().map(|metadata| Stamp::new(&metadata)) else {
+            return false;
+        };
+        let at_path = fs::symlink_metadata(self.path());
+        let is_at_path = at_path.is_ok_and(|metadata| Stamp::new(&metadata).is_same_file(&open));
+        // A removed, moved, or replaced file has new information, but its old content.
+        open == self.stamp.get() || !is_at_path && open.has_same_time(&self.stamp.get())
     }
 
     /// Returns the ranges that differ from the file on the disk, in the order of the
@@ -132,14 +188,14 @@ impl Document {
         };
         for piece in self.content.pieces() {
             // An edit never moves bytes, so the pieces of the file have a rising position.
-            if let Some(place) = piece.position_in(&self.file) {
+            if let Some(place) = piece.position_in(&self.base.file) {
                 add(start..position, original..place);
                 original = place + piece.len();
                 start = position + piece.len();
             }
             position += piece.len();
         }
-        add(start..position, original..self.stamp.size());
+        add(start..position, original..self.base.length);
         changes
     }
 
@@ -273,20 +329,27 @@ impl Document {
     }
 
     /// Continues with a new file that contains the present bytes. The steps stay.
-    pub(super) fn continue_with(&mut self, path: Arc<Path>, file: File, stamp: Stamp) {
-        self.file = Arc::new(file);
-        self.stamp = stamp;
-        self.content = Content::new(path, pieces(&self.file, stamp.size()));
+    pub(super) fn continue_with(
+        &mut self,
+        path: Arc<Path>,
+        file: Arc<File>,
+        base: Base,
+        stamp: Stamp,
+    ) {
+        self.content = Content::new(path, pieces(&base));
+        self.file = file;
+        self.base = base;
+        self.stamp.set(stamp);
         self.saved = self.undo.back().map(|step| step.id);
     }
 }
 
 /// Returns the pieces of an unchanged file.
-fn pieces(file: &Arc<File>, length: u64) -> Vec<Piece> {
-    if length == 0 {
+fn pieces(base: &Base) -> Vec<Piece> {
+    if base.length == 0 {
         Vec::new()
     } else {
-        vec![Piece::file(Arc::clone(file), length)]
+        vec![Piece::file(Arc::clone(&base.file), base.length)]
     }
 }
 

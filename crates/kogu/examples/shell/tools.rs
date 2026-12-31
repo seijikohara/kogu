@@ -1,6 +1,7 @@
 //! Invented tools for the tests and for the pictures.
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -273,7 +274,7 @@ impl Tool for Copies {
         _: &Input,
         paths: &[PathBuf],
         control: &Control,
-    ) -> Result<(), Problem> {
+    ) -> Result<HashMap<PathBuf, PathBuf>, Problem> {
         control.check()?;
         let must_stay = |path: &PathBuf| {
             let name = Path::file_name(path).unwrap_or_default();
@@ -282,7 +283,7 @@ impl Tool for Copies {
         if paths.iter().any(must_stay) {
             return Err(Problem::new("A file changed.").hint("Search for the copies again."));
         }
-        Ok(())
+        Ok(HashMap::new())
     }
 
     fn recognize(&self, clip: Clip<'_>) -> Option<Recognition> {

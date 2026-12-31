@@ -22,7 +22,8 @@ use crate::{
 const HINT: &str = "Kogu moved no file. Search again.";
 
 /// Checks that an equal file stays for each file in `paths`. A file that stays is in one
-/// of the folders, and it is not another name of a file in `paths`.
+/// of the folders, and it is not another name of a file in `paths`. The result has the path
+/// of the equal file for each file.
 ///
 /// # Errors
 ///
@@ -32,20 +33,28 @@ pub fn check(
     includes_hidden: bool,
     paths: &[PathBuf],
     control: &Control,
-) -> Result<(), Problem> {
+) -> Result<HashMap<PathBuf, PathBuf>, Problem> {
     let selected = selected(paths)?;
     let identities: HashSet<Identity> = selected.values().map(|file| file.identity).collect();
     let sizes: HashSet<u64> = selected.values().map(|file| file.size).collect();
     let mut found = HashSet::new();
     let mut staying: HashMap<u64, Vec<Candidate>> = HashMap::new();
     let mut skipped = Skipped::default();
-    search::visit(roots, includes_hidden, &mut skipped, control, &mut |file| {
-        if selected.contains_key(&file.path) {
-            found.insert(file.path);
-        } else if sizes.contains(&file.size) && !identities.contains(&file.identity) {
-            staying.entry(file.size).or_default().push(file);
-        }
-    })?;
+    // The user can also select a file in a protected place.
+    search::visit(
+        roots,
+        includes_hidden,
+        &[],
+        &mut skipped,
+        control,
+        &mut |file| {
+            if selected.contains_key(&file.path) {
+                found.insert(file.path);
+            } else if sizes.contains(&file.size) && !identities.contains(&file.identity) {
+                staying.entry(file.size).or_default().push(file);
+            }
+        },
+    )?;
     if let Some(path) = selected.keys().find(|path| !found.contains(*path)) {
         return Err(Problem::new(format!(
             "{} is not a file that the search can find.",
@@ -56,6 +65,7 @@ pub fn check(
     let total = selected.values().map(|file| file.size).sum();
     let mut done = 0;
     let mut used = BTreeMap::new();
+    let mut result = HashMap::new();
     for (path, file) in &selected {
         control.report(Progress {
             done,
@@ -68,6 +78,7 @@ pub fn check(
                 .hint("Kogu moved no file. Search again, and keep one file of each group.")
         })?;
         used.insert(path.clone(), file.stamp);
+        result.insert(path.clone(), copy.clone());
         used.insert(copy, stamp);
         done += file.size;
     }
@@ -79,7 +90,7 @@ pub fn check(
             return Err(Problem::new(message).hint(HINT));
         }
     }
-    Ok(())
+    Ok(result)
 }
 
 struct Selected {

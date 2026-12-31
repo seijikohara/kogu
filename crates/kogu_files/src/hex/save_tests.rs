@@ -255,3 +255,139 @@ fn a_save_reports_other_names_of_the_file() {
     assert_eq!(fs::read(&path).unwrap(), b"a123");
     assert_eq!(fs::read(&other).unwrap(), b"0123");
 }
+
+/// Opens a document that reads the file itself, as on a volume without clones.
+fn document_without_a_copy(content: &[u8]) -> (TempDir, PathBuf, Document) {
+    let (folder, path, _) = document(content);
+    let document = Document::open_with(&path, &path.with_file_name("missing")).unwrap();
+    (folder, path, document)
+}
+
+fn all(document: &Document) -> Vec<u8> {
+    document.content().read(0..u64::MAX).unwrap()
+}
+
+/// Changes the bytes of a file at their place, and restores the time of the last change.
+fn change_secretly(path: &Path, content: &[u8]) {
+    let time = fs::metadata(path).unwrap().modified().unwrap();
+    fs::write(path, content).unwrap();
+    let file = fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(time).unwrap();
+}
+
+#[test]
+fn a_document_keeps_the_content_from_its_start() {
+    let (_folder, path, mut document) = document(b"AAAAAAAAAA");
+    document.overwrite(0, b"xy").unwrap();
+    // The program writes into the same file, and does not replace it.
+    fs::write(&path, b"BBBBBBBBBBBB").unwrap();
+    assert_eq!(all(&document), b"xyAAAAAAAA");
+    assert!(save(&mut document).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"BBBBBBBBBBBB");
+    let copy = path.with_file_name("copy.bin");
+    document.save_as(&copy, &Control::default()).unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), b"xyAAAAAAAA");
+    document.undo();
+    assert_eq!(all(&document), b"AAAAAAAAAA");
+    assert_eq!(names(&path), ["copy.bin", "data.bin"]);
+}
+
+#[test]
+fn a_step_back_after_a_save_restores_the_old_bytes() {
+    let (_folder, path, mut document) = document(b"\xee234");
+    document.overwrite(0, b"1").unwrap();
+    let copy = path.with_file_name("copy.bin");
+    document.save_as(&copy, &Control::default()).unwrap();
+    fs::write(&path, b"\xff\xff\xff\xff").unwrap();
+    // The new file can also change.
+    fs::write(&copy, b"\xdd\xdd\xdd\xdd").unwrap();
+    assert_eq!(all(&document), b"1234");
+    document.undo();
+    assert_eq!(all(&document), b"\xee234");
+    assert!(document.is_outdated());
+}
+
+#[test]
+fn a_change_with_the_old_time_is_a_change() {
+    let (_folder, path, mut document) = document(b"0123");
+    document.overwrite(0, b"a").unwrap();
+    change_secretly(&path, b"4567");
+    assert!(document.is_outdated());
+    assert!(save(&mut document).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"4567");
+}
+
+#[test]
+fn new_information_about_the_file_is_no_change() {
+    let (_folder, path, mut document) = document(b"0123");
+    xattr::set(&path, "com.example.note", b"new").unwrap();
+    assert!(!document.is_outdated());
+    document.overwrite(0, b"a").unwrap();
+    save(&mut document).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"a123");
+    let value = xattr::get(&path, "com.example.note").unwrap();
+    assert_eq!(value.as_deref(), Some(&b"new"[..]));
+}
+
+#[test]
+fn a_document_without_a_copy_writes_no_mixed_content() {
+    for is_secret in [false, true] {
+        let (_folder, path, mut document) = document_without_a_copy(b"AAAAAAAAAA");
+        document.overwrite(0, b"xy").unwrap();
+        if is_secret {
+            change_secretly(&path, b"BBBBBBBBBB");
+        } else {
+            fs::write(&path, b"BBBBBBBBBB").unwrap();
+        }
+        let copy = path.with_file_name("copy.bin");
+        let problem = document.save_as(&copy, &Control::default()).unwrap_err();
+        assert_eq!(
+            problem.message,
+            "Another program changed data.bin while it was open, so Kogu no longer has the old \
+             content."
+        );
+        fs::write(&copy, b"other").unwrap();
+        assert!(document.save_as(&copy, &Control::default()).is_err());
+        assert!(document.save_as(&path, &Control::default()).is_err());
+        assert_eq!(fs::read(&copy).unwrap(), b"other");
+        assert_eq!(fs::read(&path).unwrap(), b"BBBBBBBBBB");
+        assert_eq!(names(&path), ["copy.bin", "data.bin"]);
+    }
+}
+
+#[test]
+fn a_document_without_a_copy_survives_the_removal_of_its_file() {
+    for is_moved in [false, true] {
+        let (_folder, path, mut document) = document_without_a_copy(b"0123");
+        document.overwrite(0, b"a").unwrap();
+        if is_moved {
+            fs::rename(&path, path.with_file_name("moved.bin")).unwrap();
+        } else {
+            fs::remove_file(&path).unwrap();
+        }
+        let copy = path.with_file_name("copy.bin");
+        document.save_as(&copy, &Control::default()).unwrap();
+        assert_eq!(fs::read(&copy).unwrap(), b"a123");
+        document.overwrite(1, b"b").unwrap();
+        save(&mut document).unwrap();
+        assert_eq!(fs::read(&copy).unwrap(), b"ab23");
+    }
+}
+
+#[test]
+fn no_copy_of_the_file_stays_in_the_temporary_folder() {
+    let (_folder, path, _) = document(b"0123");
+    let temporary = tempfile::tempdir().unwrap();
+    let is_empty = || fs::read_dir(temporary.path()).unwrap().next().is_none();
+    let mut document = Document::open_with(&path, temporary.path()).unwrap();
+    assert!(is_empty());
+    document.overwrite(0, b"a").unwrap();
+    save(&mut document).unwrap();
+    assert!(is_empty());
+    // A clone of a locked file is also locked, so nobody could remove it.
+    run("/usr/bin/chflags", &["uchg"], &path);
+    let document = Document::open_with(&path, temporary.path());
+    run("/usr/bin/chflags", &["nouchg"], &path);
+    assert_eq!(all(&document.unwrap()), b"a123");
+    assert!(is_empty());
+}

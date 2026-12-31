@@ -3,7 +3,7 @@
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsStr,
-    fs::File,
+    fs::{self, File},
     io::{self, Read},
     os::unix::fs::MetadataExt as _,
     path::{Path, PathBuf},
@@ -25,15 +25,19 @@ pub const BUFFER: usize = 256 * 1024;
 /// The folder with the data of a Git repository.
 const GIT: &str = ".git";
 /// The extensions of folders that the Finder shows as one file. An app must not lose a
-/// file inside, even if another app has the same one.
+/// file inside, even if another app has the same one. macOS knows only the types of the
+/// installed apps, so the list completes its answer.
 const PACKAGES: &[&str] = &[
     "aplibrary",
     "app",
     "appex",
+    "backupbundle",
     "band",
     "bundle",
     "component",
+    "download",
     "dsym",
+    "epub",
     "fcpbundle",
     "framework",
     "imovielibrary",
@@ -41,29 +45,37 @@ const PACKAGES: &[&str] = &[
     "key",
     "logicx",
     "mdimporter",
+    "mlpackage",
     "musiclibrary",
     "numbers",
     "pages",
+    "photolibrary",
     "photoslibrary",
+    "pkg",
     "playground",
     "plugin",
     "prefpane",
     "pvm",
     "qlgenerator",
     "rtfd",
+    "saver",
     "scptd",
+    "scriv",
     "sparsebundle",
+    "theater",
     "tvlibrary",
     "utm",
     "vmwarevm",
     "vst",
     "vst3",
+    "wdgt",
     "workflow",
     "xcarchive",
     "xcdatamodeld",
     "xcframework",
     "xcodeproj",
     "xcworkspace",
+    "xpc",
 ];
 
 /// A file that the search compares.
@@ -83,17 +95,60 @@ pub struct Candidate {
     pub created: SystemTime,
     /// The identity of the content.
     pub identity: Identity,
+    /// Why the result does not select the file.
+    pub protection: Option<Protection>,
+}
+
+/// Why an equal file can be necessary at its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Protection {
+    Repository,
+    System,
+    Hidden,
+}
+
+impl Protection {
+    /// Returns the place for the user.
+    pub const fn text(self) -> &'static str {
+        match self {
+            Self::Repository => "in a Git repository",
+            Self::System => "in a system folder",
+            Self::Hidden => "in a hidden folder",
+        }
+    }
+
+    /// Returns why the files in a folder can be necessary. The function does not examine
+    /// the folders above.
+    fn of(folder: &Path, places: &[PathBuf]) -> Option<Self> {
+        let name = folder.file_name().unwrap_or_default();
+        if places.iter().any(|place| place == folder) {
+            Some(Self::System)
+        } else if name.as_encoded_bytes().starts_with(b".") {
+            Some(Self::Hidden)
+        } else {
+            is_repository(folder).then_some(Self::Repository)
+        }
+    }
+}
+
+/// Returns whether a folder contains the data of a Git repository, or the place of the data.
+fn is_repository(folder: &Path) -> bool {
+    let exists = |name| fs::symlink_metadata(folder.join(name)).is_ok();
+    // A repository without a working tree has the data in the folder itself.
+    exists(GIT) || exists("HEAD") && exists("objects") && exists("refs")
 }
 
 /// Returns whether a folder belongs to one app or to one repository.
-fn is_closed(name: &OsStr) -> bool {
-    let extension = Path::new(name).extension().and_then(OsStr::to_str);
-    name == GIT
-        || extension.is_some_and(|extension| {
-            PACKAGES
-                .iter()
-                .any(|package| package.eq_ignore_ascii_case(extension))
-        })
+fn is_closed(folder: &Path) -> bool {
+    if folder.file_name() == Some(OsStr::new(GIT)) {
+        return true;
+    }
+    let Some(extension) = folder.extension() else {
+        return false;
+    };
+    let mut packages = PACKAGES.iter();
+    packages.any(|package| extension.eq_ignore_ascii_case(package))
+        || kogu_macos::is_package(folder)
 }
 
 /// Returns the folders without symbolic links.
@@ -105,11 +160,13 @@ pub fn roots(paths: &[PathBuf]) -> Result<Vec<PathBuf>, Problem> {
     let mut roots = Vec::new();
     for path in paths {
         let root = disk::folder(path)?;
-        if let Some(closed) = root.iter().find(|name| is_closed(name)) {
+        // The last one is the outermost folder.
+        let closed = root.ancestors().filter(|folder| is_closed(folder)).last();
+        if let Some(closed) = closed {
             return Err(Problem::new(format!(
                 "{} belongs to {}, and each file inside is necessary.",
                 format::file_name(path),
-                closed.to_string_lossy()
+                format::file_name(closed)
             ))
             .hint("Choose another folder.")
             .in_field("source"));
@@ -120,7 +177,7 @@ pub fn roots(paths: &[PathBuf]) -> Result<Vec<PathBuf>, Problem> {
 }
 
 /// Visits all files that the search can compare. A path occurs again if a folder is
-/// inside another one.
+/// inside another one. The files in `places` are protected.
 ///
 /// # Errors
 ///
@@ -128,19 +185,23 @@ pub fn roots(paths: &[PathBuf]) -> Result<Vec<PathBuf>, Problem> {
 pub fn visit(
     roots: &[PathBuf],
     includes_hidden: bool,
+    places: &[PathBuf],
     skipped: &mut Skipped,
     control: &Control,
     add: &mut dyn FnMut(Candidate),
 ) -> Result<(), Problem> {
     for root in roots {
-        let mut visit = |entry: &Entry, (): ()| {
+        let mut folders = root.ancestors();
+        let protection = folders.find_map(|folder| Protection::of(folder, places));
+        let mut visit = |entry: &Entry, protection: Option<Protection>| {
             let metadata = &entry.metadata;
             if entry.is_hidden() && !includes_hidden {
                 return None;
             }
             if metadata.is_dir() {
-                let name = entry.path.file_name().unwrap_or_default();
-                return (!is_closed(name)).then_some(());
+                let folder = &entry.path;
+                return (!is_closed(folder))
+                    .then(|| protection.or_else(|| Protection::of(folder, places)));
             }
             if metadata.is_file() && !disk::is_cloud_only(metadata) {
                 add(Candidate {
@@ -151,11 +212,12 @@ pub fn visit(
                     modified: metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
                     created: metadata.created().unwrap_or(SystemTime::UNIX_EPOCH),
                     identity: Identity::new(metadata),
+                    protection,
                 });
             }
             None
         };
-        walk(root, (), skipped, control, &mut visit)?;
+        walk(root, protection, skipped, control, &mut visit)?;
     }
     Ok(())
 }
@@ -170,16 +232,24 @@ pub fn search(
     roots: &[PathBuf],
     minimum: u64,
     includes_hidden: bool,
+    places: &[PathBuf],
     skipped: &mut Skipped,
     control: &Control,
 ) -> Result<Vec<Vec<Candidate>>, Problem> {
     let mut known = HashSet::new();
     let mut sizes: HashMap<u64, Vec<Candidate>> = HashMap::new();
-    visit(roots, includes_hidden, skipped, control, &mut |candidate| {
-        if candidate.size >= minimum.max(1) && known.insert(candidate.identity) {
-            sizes.entry(candidate.size).or_default().push(candidate);
-        }
-    })?;
+    visit(
+        roots,
+        includes_hidden,
+        places,
+        skipped,
+        control,
+        &mut |candidate| {
+            if candidate.size >= minimum.max(1) && known.insert(candidate.identity) {
+                sizes.entry(candidate.size).or_default().push(candidate);
+            }
+        },
+    )?;
     let same_size: Vec<_> = sizes
         .into_values()
         .filter(|group| group.len() > 1)

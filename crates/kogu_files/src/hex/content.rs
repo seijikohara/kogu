@@ -10,7 +10,7 @@ use kogu_tool::{Problem, format};
 /// The origin of a piece.
 #[derive(Clone, Debug)]
 enum Source {
-    /// An open file. The bytes stay available after another file takes its place.
+    /// An open file. The bytes stay available after its name disappears.
     File(Arc<File>),
     /// Inserted bytes.
     Memory(Arc<[u8]>),

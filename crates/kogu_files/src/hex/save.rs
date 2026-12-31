@@ -11,24 +11,28 @@ use std::{
         unix::fs::{FileExt as _, MetadataExt as _, PermissionsExt as _},
     },
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use kogu_tool::{Control, Problem, Progress, format};
 use rustix::fs::{Access, CWD, CloneFlags, Gid};
 use tempfile::{Builder, NamedTempFile};
 
-use super::{Document, content::unreadable};
+use super::{
+    Document,
+    base::{Base, LOCKED},
+    content::unreadable,
+};
 use crate::disk::{self, Stamp};
 
 /// `CLONE_ACL` of `sys/clonefile.h`. The copy has the access control list of the file.
 const CLONE_ACL: CloneFlags = CloneFlags::from_bits_retain(4);
-/// `UF_IMMUTABLE`, `UF_APPEND`, `SF_IMMUTABLE`, and `SF_APPEND` of `sys/stat.h`. The
-/// Finder calls such a file locked.
-const LOCKED: u32 = 0x2 | 0x4 | 0x0002_0000 | 0x0004_0000;
 /// The part of the mode that the app keeps.
 const PERMISSIONS: u32 = 0o7777;
 /// `_DELETE_OK` of `sys/unistd.h`. The name of the file can point to another file.
 const DELETE_OK: Access = Access::from_bits_retain(1 << 12);
+/// The next step after the loss of the old content.
+const LOST_HINT: &str = "Open the file again, and repeat your changes.";
 /// The number of bytes that the app copies at once.
 const BLOCK: u64 = 1 << 20;
 
@@ -48,8 +52,17 @@ struct Template<'a> {
     file: &'a File,
     path: &'a Path,
     metadata: Metadata,
-    /// Whether the content is equal to the open file of the document.
+    /// Whether the content is equal to the unchanged bytes of the document.
     is_base: bool,
+}
+
+/// A complete file with a temporary name.
+struct Written {
+    file: NamedTempFile,
+    /// The unchanged bytes of the new document. No other program knows the temporary file,
+    /// so they are equal to the content.
+    base: Base,
+    stamp: Stamp,
 }
 
 impl Document {
@@ -73,13 +86,13 @@ impl Document {
             metadata,
             is_base: true,
         };
-        let file = self.write(&path, Some(&template), control)?;
+        let new = self.write(&path, Some(&template), control)?;
         // The write can need some seconds, so the state can differ now.
         self.check_state()?;
-        let file = file
-            .persist(&path)
-            .map_err(|error| cannot_write(&path, &error.error))?;
-        self.finish(path, file, other_names)
+        let file = new.file.persist(&path);
+        let file = file.map_err(|error| cannot_write(&path, &error.error))?;
+        self.finish(path, file, new.base, new.stamp)
+            .map(|size| Saved { size, other_names })
     }
 
     /// Writes the document into another file, and continues with it. The function
@@ -89,8 +102,9 @@ impl Document {
     ///
     /// # Errors
     ///
-    /// Returns a problem if the app cannot write the file, or if the user cancels the
-    /// save.
+    /// Returns a problem if the app cannot write the file, if the user cancels the save, or
+    /// if the old content is lost. The last one can happen only on another volume than the
+    /// one of the temporary files.
     pub fn save_as(&mut self, path: &Path, control: &Control) -> Result<Saved, Problem> {
         let failed = |error| cannot_write(path, &error);
         if path.try_exists().map_err(failed)? {
@@ -98,6 +112,7 @@ impl Document {
             if target == self.path() && !self.is_outdated() {
                 return self.save(control);
             }
+            self.check_old_content()?;
             check_permission(&target, &metadata)?;
             let (file, metadata) = disk::open(&target).map_err(failed)?;
             let other_names = metadata.nlink().saturating_sub(1);
@@ -108,8 +123,12 @@ impl Document {
                 is_base: false,
             };
             let new = self.write(&target, Some(&template), control)?;
-            let new = new.persist(&target).map_err(|error| failed(error.error))?;
-            return self.finish(target, new, other_names);
+            self.check_old_content()?;
+            let file = new.file.persist(&target);
+            let file = file.map_err(|error| failed(error.error))?;
+            return self
+                .finish(target, file, new.base, new.stamp)
+                .map(|size| Saved { size, other_names });
         }
         let name = path.file_name().ok_or_else(|| {
             Problem::new("The document has no name.").hint("Type a name for the file.")
@@ -117,6 +136,7 @@ impl Document {
         let folder = fs::canonicalize(folder(path)).map_err(failed)?;
         let target = folder.join(name);
         let source = self.path().to_path_buf();
+        self.check_old_content()?;
         let metadata = self.file.metadata().ok();
         // The new file could not change if it had the protection of the present file.
         let metadata = metadata.filter(|metadata| {
@@ -128,20 +148,44 @@ impl Document {
             metadata,
             is_base: true,
         });
-        let file = self.write(&target, template.as_ref(), control)?;
-        let file = file
-            .persist_noclobber(&target)
-            .map_err(|error| failed(error.error))?;
-        self.finish(target, file, 0)
+        let mut new = self.write(&target, template.as_ref(), control)?;
+        if template.is_some() && self.is_outdated() {
+            // The template can contain bytes of the other program.
+            new = self.write(&target, None, control)?;
+        }
+        self.check_old_content()?;
+        let file = new.file.persist_noclobber(&target);
+        let file = file.map_err(|error| failed(error.error))?;
+        self.finish(target, file, new.base, new.stamp)
+            .map(|size| Saved {
+                size,
+                other_names: 0,
+            })
     }
 
     fn check_state(&self) -> Result<(), Problem> {
         if self.is_outdated() {
             let name = format::file_name(self.path());
-            return Err(Problem::new(format!("Another program changed {name}."))
-                .hint("Save the document with another name, or open the file again."));
+            let hint = if self.has_old_content() {
+                "Save the document with another name, or open the file again."
+            } else {
+                LOST_HINT
+            };
+            return Err(Problem::new(format!("Another program changed {name}.")).hint(hint));
         }
         Ok(())
+    }
+
+    fn check_old_content(&self) -> Result<(), Problem> {
+        if self.has_old_content() {
+            return Ok(());
+        }
+        let name = format::file_name(self.path());
+        Err(Problem::new(format!(
+            "Another program changed {name} while it was open, so Kogu no longer has the old \
+             content."
+        ))
+        .hint(LOST_HINT))
     }
 
     /// Writes the content into a temporary file in the folder of `target`.
@@ -150,17 +194,15 @@ impl Document {
         target: &Path,
         template: Option<&Template<'_>>,
         control: &Control,
-    ) -> Result<NamedTempFile, Problem> {
+    ) -> Result<Written, Problem> {
         control.check()?;
         let failed = |error| cannot_write(target, &error);
         let file = Builder::new()
             .prefix(".kogu-")
             .make_in(folder(target), |path| create(path, template))
             .map_err(failed)?;
-        let base = template
-            .filter(|template| template.is_base)
-            .map(|_| &self.file);
-        self.write_pieces(file.as_file(), base.is_some(), target, control)?;
+        let is_copy = template.is_some_and(|template| template.is_base);
+        self.write_pieces(file.as_file(), is_copy, target, control)?;
         if let Some(template) = template {
             keep_owner(&file, &template.metadata, target)?;
             let mode = template.metadata.mode() & PERMISSIONS;
@@ -169,7 +211,10 @@ impl Document {
         }
         file.as_file().sync_all().map_err(failed)?;
         control.check()?;
-        Ok(file)
+        let handle = file.as_file().try_clone().map_err(failed)?;
+        let base = self.new_base(&Arc::new(handle)).map_err(failed)?;
+        let stamp = Stamp::new(&file.as_file().metadata().map_err(failed)?);
+        Ok(Written { file, base, stamp })
     }
 
     /// Writes all pieces. A copy of the open file already contains the pieces that did
@@ -186,7 +231,7 @@ impl Document {
         let mut buffer = Vec::new();
         let mut position = 0;
         for piece in self.content.pieces() {
-            if is_copy && piece.position_in(&self.file) == Some(position) {
+            if is_copy && piece.position_in(&self.base.file) == Some(position) {
                 position += piece.len();
                 continue;
             }
@@ -211,7 +256,15 @@ impl Document {
         file.set_len(total).map_err(failed)
     }
 
-    fn finish(&mut self, path: PathBuf, file: File, other_names: u64) -> Result<Saved, Problem> {
+    /// Continues with the new file, and returns its size. The parameter `written` is the
+    /// state before the file got its name.
+    fn finish(
+        &mut self,
+        path: PathBuf,
+        file: File,
+        base: Base,
+        written: Stamp,
+    ) -> Result<u64, Problem> {
         // Without the synchronization, a power failure can bring the old file back. The
         // new content is complete in both cases.
         if let Ok(folder) = File::open(folder(&path)) {
@@ -220,9 +273,16 @@ impl Document {
         let metadata = file
             .metadata()
             .map_err(|error| Problem::unreadable(&path, &error))?;
-        let size = metadata.len();
-        self.continue_with(path.into(), file, Stamp::new(&metadata));
-        Ok(Saved { size, other_names })
+        let present = Stamp::new(&metadata);
+        // The new name changes only the information about the file. Another program can
+        // already have a new content for the file, and the document must notice it.
+        let stamp = if present.has_same_time(&written) {
+            present
+        } else {
+            written
+        };
+        self.continue_with(path.into(), Arc::new(file), base, stamp);
+        Ok(written.size())
     }
 }
 
