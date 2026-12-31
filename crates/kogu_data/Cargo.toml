@@ -12,7 +12,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+granit-parser = "3.1"
 kogu_tool.workspace = true
+toml_edit = "0.25"
 
 [dev-dependencies]
 kogu_tool = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
