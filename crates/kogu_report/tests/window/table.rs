@@ -77,6 +77,26 @@ fn a_header_changes_the_order(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_column_has_space_for_its_widest_value(cx: &mut TestAppContext) {
+    // The Japanese name has more bytes than the other name, but needs less space.
+    let names = ["佐倉 ひなた", "Theo Lindqvist"];
+    let rows = names.map(|name| vec![name.into(), "value".into()]);
+    let table = kogu_tool::Table {
+        title: "People".to_owned(),
+        columns: vec![Column::new("Name"), Column::new("Value")],
+        rows: rows.into(),
+    };
+    let mut desk = Desk::with(Report::new().with(Part::Table(table)), cx);
+    // Each character has the same width in a test, unless the column cuts the value.
+    let texts = desk.act(|window, _| gpui_kit::base::test_support::texts(window));
+    let widths = names.map(|name| {
+        let text = texts.iter().find(|text| text.text() == name).unwrap();
+        text.bounds().size.width / name.chars().count() as f32
+    });
+    assert!((widths[0] - widths[1]).abs() < px(0.1), "{widths:?}");
+}
+
+#[gpui_kit::test]
 fn a_long_table_has_a_filter(cx: &mut TestAppContext) {
     let mut desk = Desk::with(files(), cx);
     assert!(!desk.has_label("Filter Files"));

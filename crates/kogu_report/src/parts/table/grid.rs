@@ -1,6 +1,6 @@
 //! The cells of a table. The grid draws only the visible ones.
 
-use std::sync::Arc;
+use std::{cmp::Reverse, sync::Arc};
 
 use gpui_kit::{
     App, Context, FontFeatures, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _,
@@ -21,6 +21,7 @@ use kogu_ui::{
     assets::IconName,
     theme::{BODY, tone_color, tone_icon},
 };
+use unicode_width::UnicodeWidthStr as _;
 
 use super::{
     TableSection,
@@ -47,6 +48,9 @@ const WIDTHS: (Pixels, Pixels) = (px(64.), px(320.));
 const LEAST_WIDTH: Pixels = px(40.);
 /// The number of rows that decide the width of a column.
 const MEASURED_ROWS: usize = 100;
+/// The number of values in a column that need an exact measurement. The letters of a font have
+/// different widths, so the value with the most letters is not always the widest one.
+const MEASURED_VALUES: usize = 3;
 
 pub struct Delegate {
     pub table: PartOf<Table>,
@@ -138,12 +142,19 @@ fn fit(table: &Table, index: usize, window: &Window, cx: &App) -> Pixels {
     let title = text_width(title, size, plain, window) + ORDER_WIDTH;
     let cells = table.rows.iter().take(MEASURED_ROWS);
     let cells = cells.filter_map(|row| row.get(index));
-    // Only one value needs an exact measurement. A wide character has more bytes.
-    let longest = cells.max_by_key(|cell| visible_text(&cell.text).len());
-    let value = longest.map_or(px(0.), |cell| {
-        let text = visible_text(&cell.text).into_owned();
-        text_width(text, size, value_font, window)
-    });
+    let mut texts: Vec<_> = cells.map(|cell| visible_text(&cell.text)).collect();
+    texts.sort_by_cached_key(|text| Reverse(text.width()));
+    let value = texts
+        .into_iter()
+        .take(MEASURED_VALUES)
+        .fold(px(0.), |widest, text| {
+            widest.max(text_width(
+                text.into_owned(),
+                size,
+                value_font.clone(),
+                window,
+            ))
+        });
     let has_tone = |row: &Vec<Cell>| row.get(index).is_some_and(|cell| cell.tone != Tone::Plain);
     let has_tone = table.rows.iter().take(MEASURED_ROWS).any(has_tone);
     let value = value + if has_tone { TONE_WIDTH } else { px(0.) };
