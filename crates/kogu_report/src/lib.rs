@@ -5,6 +5,10 @@
     reason = "the library exists only for the app and its tests"
 )]
 
+mod actions;
+mod parts;
+mod section;
 mod view;
 
+pub use actions::SecretClipboard;
 pub use view::{ReportEvent, ReportView};

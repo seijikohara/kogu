@@ -1,0 +1,111 @@
+//! The views of the parts. Each type of a part has a module.
+//!
+//! To add a type, implement [`Content`] here and [`Section`](crate::section::Section) in a
+//! new module, and select the section in [`create`].
+
+mod facts;
+mod pending;
+mod text;
+
+use std::sync::Arc;
+
+use gpui_kit::{App, SharedString, Window};
+use kogu_tool::{
+    Bytes, Diff, Download, Facts, Files, Marks, Meter, Note, Part, Picture, Report, Table, Text,
+    Tree,
+};
+
+use crate::section::{AnySection, Content, Host, section};
+
+/// Implements [`Content`] for types with a title.
+macro_rules! contents {
+    ($($type:ident: $title:expr),* $(,)?) => {
+        $(impl Content for $type {
+            fn of(part: &Part) -> Option<&Self> {
+                match part {
+                    Part::$type(content) => Some(content),
+                    _ => None,
+                }
+            }
+
+            fn title(&self) -> SharedString {
+                let title: fn(&Self) -> SharedString = $title;
+                title(self)
+            }
+        })*
+    };
+}
+
+contents! {
+    Bytes: |bytes| bytes.title.clone().into(),
+    Diff: |diff| format!("{} and {}", diff.left, diff.right).into(),
+    Download: |_| SharedString::default(),
+    Facts: |facts| facts.title.clone().into(),
+    Files: |files| files.title.clone().into(),
+    Marks: |marks| marks.title.clone().into(),
+    Meter: |meter| meter.title.clone().into(),
+    Note: |_| SharedString::default(),
+    Picture: |picture| picture.title.clone().into(),
+    Table: |table| table.title.clone().into(),
+    Text: |text| text.title.clone().into(),
+    Tree: |tree| tree.title.clone().into(),
+}
+
+/// The content of [`Part::Markdown`].
+impl Content for String {
+    fn of(part: &Part) -> Option<&Self> {
+        match part {
+            Part::Markdown(content) => Some(content),
+            _ => None,
+        }
+    }
+
+    fn title(&self) -> SharedString {
+        SharedString::default()
+    }
+}
+
+/// Returns the title of a part of any type.
+pub fn title(part: &Part) -> SharedString {
+    match part {
+        Part::Note(note) => note.title(),
+        Part::Facts(facts) => facts.title(),
+        Part::Text(text) => text.title(),
+        Part::Table(table) => table.title(),
+        Part::Picture(picture) => picture.title(),
+        Part::Meter(meter) => meter.title(),
+        Part::Marks(marks) => marks.title(),
+        Part::Diff(diff) => diff.title(),
+        Part::Tree(tree) => tree.title(),
+        Part::Bytes(bytes) => bytes.title(),
+        Part::Markdown(markdown) => markdown.title(),
+        Part::Files(files) => files.title(),
+        Part::Download(download) => download.title(),
+    }
+}
+
+/// Creates the view of a part.
+pub fn create(
+    report: &Arc<Report>,
+    index: usize,
+    host: Host,
+    window: &mut Window,
+    cx: &mut App,
+) -> Box<dyn AnySection> {
+    let create = match &report.parts[index] {
+        Part::Note(_) => section::<pending::Pending<Note>>,
+        Part::Facts(_) => section::<facts::FactsSection>,
+        Part::Meter(_) => section::<pending::Pending<Meter>>,
+        Part::Download(_) => section::<pending::Pending<Download>>,
+        Part::Text(_) => section::<text::TextSection>,
+        Part::Table(_) => section::<pending::Pending<Table>>,
+        Part::Picture(_) => section::<pending::Pending<Picture>>,
+        Part::Marks(_) => section::<pending::Pending<Marks>>,
+        Part::Diff(_) => section::<pending::Pending<Diff>>,
+        Part::Tree(_) => section::<pending::Pending<Tree>>,
+        Part::Bytes(_) => section::<pending::Pending<Bytes>>,
+        Part::Markdown(_) => section::<pending::Pending<String>>,
+        Part::Files(_) => section::<pending::Pending<Files>>,
+    };
+    create(report, index, host, window, cx)
+}
