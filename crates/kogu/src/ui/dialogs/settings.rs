@@ -9,14 +9,17 @@ use gpui_kit::{
         button::Button,
         dialog::DialogEntrance,
         h_flex,
-        radio::{Radio, RadioGroup},
         setting::{
             SettingField, SettingGroup, SettingItem, SettingPage, Settings as Pages, SettingsState,
         },
     },
     div, px,
 };
-use kogu_ui::{assets::IconName, elements::icon_button, theme::BODY};
+use kogu_ui::{
+    assets::IconName,
+    elements::{choice, icon_button},
+    theme::BODY,
+};
 
 use super::dialog_width;
 use crate::{
@@ -145,15 +148,18 @@ fn colors(cx: &App) -> impl IntoElement + use<> {
     let selected = APPEARANCES
         .iter()
         .position(|(other, _)| *other == appearance);
-    RadioGroup::horizontal("appearance")
-        .gap_3()
-        .selected_index(selected)
-        .children(APPEARANCES.map(|(_, label)| Radio::new(label).label(label).small()))
-        .on_change(|position: &usize, _, cx| {
+    let choices = APPEARANCES.map(|(_, label)| (label.into(), label.into()));
+    choice(
+        "Colors",
+        "appearance",
+        choices,
+        selected,
+        |position, _, cx| {
             if let Some((appearance, _)) = APPEARANCES.get(*position) {
                 Settings::update(cx, |values| values.appearance = *appearance);
             }
-        })
+        },
+    )
 }
 
 /// Returns the buttons that change the text size by one step.

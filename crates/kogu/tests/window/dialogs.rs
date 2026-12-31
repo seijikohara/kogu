@@ -71,6 +71,18 @@ fn the_keyboard_operates_the_settings(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn voiceover_reads_the_name_of_the_colors(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.press("cmd-,");
+    let choices = desk.start(|window, _| {
+        let groups = window.find_all_by_role(Role::Group);
+        let names = groups.iter().filter_map(|group| group.label());
+        names.filter(|name| *name == "Colors").count()
+    });
+    assert_eq!(choices, 1);
+}
+
+#[gpui_kit::test]
 fn the_list_contains_keys_of_every_section(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.press("cmd-/");
