@@ -69,6 +69,21 @@ pub fn blocks(text: &str) -> Vec<Block<'_>> {
     blocks
 }
 
+/// Writes a block as `openssl` does.
+pub fn write(label: &str, content: &[u8]) -> String {
+    /// The length of a line. RFC 7468 defines the number.
+    const LINE_LENGTH: usize = 64;
+    let mut text = format!("{BEGIN}{label}{DASHES}\n");
+    for (index, digit) in data_encoding::BASE64.encode(content).chars().enumerate() {
+        if index > 0 && index % LINE_LENGTH == 0 {
+            text.push('\n');
+        }
+        text.push(digit);
+    }
+    text.push_str(&format!("\n{END}{label}{DASHES}\n"));
+    text
+}
+
 /// Decodes the lines of a block. RFC 1421 separates the headers with an empty line.
 fn content(body: &str) -> (Option<Vec<u8>>, bool) {
     let body = body.trim_start_matches([' ', '\t', '\r', '\n']);
