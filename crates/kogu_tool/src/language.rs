@@ -8,6 +8,12 @@ pub enum Language {
     #[default]
     Plain,
     Json,
+    /// One JSON value per line.
+    JsonLines,
+    /// Values with commas between them.
+    Csv,
+    /// Values with tabs between them.
+    Tsv,
     Yaml,
     Toml,
     Xml,
@@ -18,6 +24,10 @@ pub enum Language {
     Sql,
     GraphQl,
     Markdown,
+    /// A comparison that `patch` and `git apply` can read.
+    Diff,
+    /// Keys and certificates as text.
+    Pem,
     Shell,
     Rust,
     Go,
@@ -36,6 +46,9 @@ impl Language {
         match self {
             Self::Plain => "txt",
             Self::Json => "json",
+            Self::JsonLines => "jsonl",
+            Self::Csv => "csv",
+            Self::Tsv => "tsv",
             Self::Yaml => "yaml",
             Self::Toml => "toml",
             Self::Xml => "xml",
@@ -46,6 +59,8 @@ impl Language {
             Self::Sql => "sql",
             Self::GraphQl => "graphql",
             Self::Markdown => "md",
+            Self::Diff => "patch",
+            Self::Pem => "pem",
             Self::Shell => "sh",
             Self::Rust => "rs",
             Self::Go => "go",

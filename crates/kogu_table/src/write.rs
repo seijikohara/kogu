@@ -5,7 +5,7 @@ mod sql;
 mod yaml;
 
 use kogu_tool::{
-    Choice, Control, Download, Fact, Field, Language, Note, Problem, Report, Text, Tone, format,
+    Choice, Control, Fact, Field, Language, Note, Problem, Report, Text, Tone, format,
 };
 
 use crate::grid::{Cell, Grid};
@@ -40,8 +40,7 @@ struct Written {
     rows: usize,
 }
 
-/// Adds the text with the rows to the report. A form without a language in the window
-/// also gets a file with the correct extension.
+/// Adds the text with the rows to the report.
 ///
 /// # Errors
 ///
@@ -53,15 +52,15 @@ pub(crate) fn add_to(
     table: &str,
     control: &Control,
 ) -> Result<(Report, Fact), Problem> {
-    let (title, language, extension) = match form {
-        "csv" => ("CSV", Language::Plain, Some("csv")),
-        "tsv" => ("TSV", Language::Plain, Some("tsv")),
-        "json-lines" => ("JSON Lines", Language::Json, Some("jsonl")),
-        "yaml" => ("YAML", Language::Yaml, None),
-        "markdown" => ("Markdown", Language::Markdown, None),
-        "html" => ("HTML", Language::Html, None),
-        "sql" => ("SQL", Language::Sql, None),
-        _ => ("JSON", Language::Json, None),
+    let (title, language) = match form {
+        "csv" => ("CSV", Language::Csv),
+        "tsv" => ("TSV", Language::Tsv),
+        "json-lines" => ("JSON Lines", Language::JsonLines),
+        "yaml" => ("YAML", Language::Yaml),
+        "markdown" => ("Markdown", Language::Markdown),
+        "html" => ("HTML", Language::Html),
+        "sql" => ("SQL", Language::Sql),
+        _ => ("JSON", Language::Json),
     };
     let written = write(grid, form, table, TEXT_LIMIT, control)?;
     if written.rows < grid.rows.len() {
@@ -84,15 +83,7 @@ pub(crate) fn add_to(
         });
     }
     let size = Fact::new("Size", format::bytes(written.text.len() as u64)).note(title);
-    let file = extension.map(|extension| Download {
-        file_name: format!("table.{extension}"),
-        content: written.text.as_bytes().into(),
-        detail: format!("{title}, {}", format::bytes(written.text.len() as u64)),
-    });
     report.push(Text::new(title, written.text, language, "table"));
-    if let Some(file) = file {
-        report.push(file);
-    }
     Ok((report, size))
 }
 

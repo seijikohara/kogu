@@ -203,18 +203,17 @@ fn a_text_above_the_limit_ends_after_a_complete_row() {
 }
 
 #[test]
-fn the_report_has_a_file_for_a_form_without_a_language() {
+fn the_report_has_the_language_of_the_form() {
     let add = |form| {
         let grid = one("a", vec![Cell::text(r"C:\a")]);
         add_to(Report::new(), &grid, form, "", &Control::default()).unwrap()
     };
     let (report, size) = add("csv");
     assert_eq!(size.value, "7 bytes");
-    let Part::Download(file) = &report.parts[1] else {
+    let [Part::Text(text)] = report.parts.as_slice() else {
         panic!("{report:?}");
     };
-    assert_eq!(file.file_name, "table.csv");
-    assert_eq!(file.content.as_ref(), b"a\nC:\\a\n");
-    assert_eq!(add("yaml").0.parts.len(), 1);
+    assert_eq!(text.language, Language::Csv);
+    assert_eq!(text.content, "a\nC:\\a\n");
     assert!(matches!(&add("sql").0.parts[0], Part::Note(note) if note.tone == Tone::Caution));
 }
