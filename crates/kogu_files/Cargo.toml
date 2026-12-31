@@ -14,11 +14,16 @@ workspace = true
 [dependencies]
 # The portable code needs no C compiler.
 blake3 = { version = "1.8.9", default-features = false, features = ["pure", "std"] }
+chardetng = "1.0.0"
+encoding_rs.workspace = true
+imagesize = "0.15.0"
 jiff.workspace = true
 kogu_tool.workspace = true
 memchr = "2.8.4"
+plist = { version = "1.11.1", default-features = false }
 rustix = { version = "1.1.7", features = ["fs"] }
 tempfile.workspace = true
+uzers = { version = "0.12.2", default-features = false }
 xattr = "1.7.0"
 
 [dev-dependencies]
