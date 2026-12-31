@@ -2206,6 +2206,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fancy-regex"
+version = "0.22.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1996b6de38a7c9efb92dddfc0f5da1a909aa1bee8a91641da1372caa861157b7"
+dependencies = [
+ "bit-set 0.8.0",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4372,6 +4383,7 @@ dependencies = [
  "jaq-core",
  "jiff 0.2.46",
  "libm",
+ "log",
  "regex-bites",
  "urlencoding",
 ]
@@ -4725,6 +4737,7 @@ dependencies = [
  "pbkdf2",
  "rsa",
  "scrypt",
+ "serde",
  "serde_json",
  "sha1",
  "sha2",
@@ -4753,8 +4766,11 @@ dependencies = [
 name = "kogu_text"
 version = "0.1.0"
 dependencies = [
+ "fancy-regex 0.22.0",
  "fastrand",
  "kogu_tool",
+ "regex",
+ "regex-syntax",
  "similar 3.3.0",
  "tempfile",
  "unicode-segmentation",

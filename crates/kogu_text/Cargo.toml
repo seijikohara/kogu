@@ -12,7 +12,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+fancy-regex = "0.22"
 kogu_tool.workspace = true
+regex = "1.13"
+regex-syntax = "0.8"
 similar = { version = "3.3", default-features = false, features = ["std"] }
 unicode-segmentation = "1.14"
 

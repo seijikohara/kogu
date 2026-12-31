@@ -2,12 +2,13 @@
 
 mod compare;
 mod outcome;
+mod regex_tool;
 
 use kogu_tool::Tool;
 
 /// Returns the tools of the crate in the order of the sidebar.
 pub fn tools() -> Vec<Box<dyn Tool>> {
-    vec![Box::new(compare::Compare)]
+    vec![Box::new(compare::Compare), Box::new(regex_tool::Regex)]
 }
 
 #[cfg(test)]
