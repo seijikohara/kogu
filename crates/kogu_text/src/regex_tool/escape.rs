@@ -165,8 +165,7 @@ pub fn describe_class(content: &str) -> String {
         "One of "
     };
     // An operation between two sets has no short description.
-    let has_operation = ["&&", "--", "~~"].iter().any(|sign| content.contains(sign));
-    let items = if has_operation {
+    let items = if set_operation(content).is_some() {
         None
     } else {
         class_items(content)
@@ -187,6 +186,44 @@ pub fn describe_class(content: &str) -> String {
     }
 }
 
+/// Returns the sign of the first operation between two sets, such as `&&`. The text starts
+/// after the `[` of the set.
+pub fn set_operation(content: &str) -> Option<&'static str> {
+    let mut rest = set_start(content);
+    while let Some(character) = rest.chars().next() {
+        let sign = ["&&", "--", "~~"]
+            .into_iter()
+            .find(|sign| rest.starts_with(sign));
+        if sign.is_some() {
+            return sign;
+        }
+        rest = &rest[character.len_utf8()..];
+        match character {
+            '\\' => rest = rest.get(rest.chars().next()?.len_utf8()..)?,
+            '[' => rest = set_start(rest),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Skips the characters at the start of a set that cannot start an operation.
+fn set_start(content: &str) -> &str {
+    let content = content.strip_prefix('^').unwrap_or(content);
+    content.trim_start_matches('-')
+}
+
+/// Returns whether a set contains an escape such as `\h`.
+pub fn contains_escape(content: &str, letter: char) -> bool {
+    let mut characters = content.chars();
+    while let Some(character) = characters.next() {
+        if character == '\\' && characters.next() == Some(letter) {
+            return true;
+        }
+    }
+    false
+}
+
 /// An entry of a set.
 struct Item {
     phrase: String,
@@ -197,7 +234,14 @@ struct Item {
 /// Returns the entries of a set, or `None` for a set inside the set.
 fn class_items(content: &str) -> Option<Vec<Item>> {
     let mut items = Vec::new();
-    let mut rest = content;
+    let mut rest = set_start(content);
+    if rest.len() < content.len() {
+        // The engine reads each hyphen at the start as a character, and not as a range.
+        items.push(Item {
+            phrase: quote("-"),
+            is_character: true,
+        });
+    }
     let read_one = |rest: &mut &str| -> Option<Meaning> {
         let first = rest.chars().next()?;
         let (meaning, length) = if first == '\\' {

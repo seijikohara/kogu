@@ -4,9 +4,10 @@ mod engine;
 mod escape;
 mod pattern;
 mod replacement;
+mod search;
 mod syntax;
 
-use std::time::{Duration, Instant};
+use std::{sync::Arc, time::Duration};
 
 use kogu_tool::{
     Cell, Choice, Clip, Column, Confidence, Control, Field, Group, Info, Input, Language, Mark,
@@ -14,9 +15,10 @@ use kogu_tool::{
 };
 
 use crate::outcome;
-use engine::{BACKTRACKING_TEXT_LIMIT, Engine, Groups, Stop};
+use engine::{BACKTRACKING_TEXT_LIMIT, Engine};
 use pattern::Flags;
 use replacement::Replacement;
+use search::{Groups, Stop};
 use syntax::Node;
 
 static INFO: Info = Info {
@@ -146,6 +148,7 @@ fn run(input: &Input, control: &Control) -> Result<Report, Problem> {
     };
     let text = outcome::read(input, "source")?;
     let (text, has_mark) = outcome::split_mark(&text);
+    let text: Arc<str> = Arc::from(text);
     if engine == Engine::Backtracking && text.len() > BACKTRACKING_TEXT_LIMIT {
         let limit = format::bytes(BACKTRACKING_TEXT_LIMIT as u64);
         let message = format!("The text is longer than {limit}, the limit of the engine.");
@@ -165,14 +168,14 @@ fn run(input: &Input, control: &Control) -> Result<Report, Problem> {
         "" => None,
         replacement => Some(Replacement::parse(replacement, &compiled.names)?),
     };
-    let found = compiled.find(text, Instant::now() + TIME_LIMIT, control)?;
+    let found = compiled.find(&text, TIME_LIMIT, control)?;
     control.check()?;
 
     let nodes = syntax::parse(pattern, flags, engine == Engine::Backtracking);
     let count = found.matches.len();
     let mut report = Report::new();
     if let Some(stop) = &found.stop {
-        report = stop_note(report, stop, text);
+        report = stop_note(report, stop, &text);
     }
     report = report.note(
         Tone::Plain,
@@ -196,6 +199,9 @@ fn run(input: &Input, control: &Control) -> Result<Report, Problem> {
             ),
         );
     }
+    for difference in syntax::differences(&nodes, text.ends_with('\n')) {
+        report = report.note(Tone::Caution, difference);
+    }
     if count > SHOWN_MATCHES {
         let limit = format::number(SHOWN_MATCHES as u64);
         let text = format!("The colors and the table contain only the first {limit} matches.");
@@ -205,16 +211,16 @@ fn run(input: &Input, control: &Control) -> Result<Report, Problem> {
     let shown = &found.matches[..count.min(SHOWN_MATCHES)];
     report.push(Marks {
         title: "Matches".to_owned(),
-        content: text.to_owned(),
+        content: text.to_string(),
         marks: marks(shown, &compiled.names),
     });
     if let Some(replacement) = replacement {
-        let replaced = replace(text, &found.matches, &replacement, control)?;
+        let replaced = replace(&text, &found.matches, &replacement, control)?;
         let title = "Replaced text";
         outcome::push_text(&mut report, title, replaced, Language::Plain, "replaced");
     }
     if count > 0 {
-        report.push(table(text, shown, &compiled.names));
+        report.push(table(&text, shown, &compiled.names));
     }
     report.push(Tree {
         title: "Explanation".to_owned(),
@@ -248,6 +254,13 @@ fn stop_note(report: Report, stop: &Stop, text: &str) -> Report {
                  steps.",
                 place(*offset),
                 format::number(*limit as u64)
+            ),
+        ),
+        Stop::Memory(offset) => report.note(
+            Tone::Bad,
+            format!(
+                "The pattern needs too much memory for the text. The search stopped at {}.",
+                place(*offset)
             ),
         ),
         Stop::Time(offset) => report.note(

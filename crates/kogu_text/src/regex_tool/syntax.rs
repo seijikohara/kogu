@@ -11,6 +11,9 @@ use super::{escape, pattern::Flags};
 /// The deepest nesting that the parser reads. The engines have similar limits.
 const DEPTH_LIMIT: usize = 200;
 
+/// The meaning of `$` without the flag for lines.
+const TEXT_END: &str = "The end of the text";
+
 /// How often a part of a pattern can occur.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Repeat {
@@ -60,6 +63,13 @@ impl Node {
         }
     }
 
+    /// Whether the part is a `$` that matches only at the end of the text.
+    fn is_text_end(&self) -> bool {
+        self.kind == Kind::Place
+            && self.source.starts_with('$')
+            && self.phrase.starts_with(TEXT_END)
+    }
+
     fn with(mut self, children: Vec<Self>) -> Self {
         self.children = children;
         self
@@ -97,6 +107,67 @@ pub fn find_ambiguous(nodes: &[Node]) -> Option<&Node> {
             return Some(node);
         }
         find_ambiguous(&node.children)
+    })
+}
+
+/// Returns sentences about the parts that have another meaning in other languages. Each
+/// kind of difference occurs only once.
+pub fn differences(nodes: &[Node], has_line_end: bool) -> Vec<String> {
+    let find = |is_wanted: &dyn Fn(&Node) -> bool| find_node(nodes, is_wanted);
+    let has_escape = |letter: char| {
+        find(&|node| match node.source.strip_prefix('[') {
+            Some(content) => escape::contains_escape(content, letter),
+            None => node
+                .source
+                .starts_with(['\\', letter].iter().collect::<String>().as_str()),
+        })
+        .is_some()
+    };
+    let mut sentences = Vec::new();
+    if has_escape('h') {
+        sentences.push(
+            "In PCRE and Java, \\h matches a horizontal space. The engine reads a hexadecimal \
+             digit."
+                .to_owned(),
+        );
+    }
+    if has_escape('H') {
+        sentences.push(
+            "In PCRE and Java, \\H matches all characters except horizontal spaces. The engine \
+             excludes hexadecimal digits."
+                .to_owned(),
+        );
+    }
+    if has_line_end && find(&|node| node.is_text_end()).is_some() {
+        sentences.push(
+            "In PCRE, Java, .NET, and Python, $ also matches before the last line end of the \
+             text. The engine matches only the end of the text."
+                .to_owned(),
+        );
+    }
+    let operation = |node: &Node| escape::set_operation(node.source.strip_prefix('[')?);
+    if let Some(node) = find(&|node| operation(node).is_some())
+        && let Some(sign) = operation(node)
+    {
+        // The source can also contain a repetition after the set.
+        let end = 1 + class_length(&node.source[1..]);
+        let set = &node.source[..end];
+        sentences.push(format!(
+            "The engine reads {sign} in the set {set} as an operation between two sets. PCRE \
+             and Python read the characters."
+        ));
+    }
+    sentences
+}
+
+/// Returns the first part without children that a condition selects.
+fn find_node<'a>(nodes: &'a [Node], is_wanted: &dyn Fn(&Node) -> bool) -> Option<&'a Node> {
+    nodes.iter().find_map(|node| {
+        if node.children.is_empty() && is_wanted(node) {
+            Some(node)
+        } else {
+            find_node(&node.children, is_wanted)
+        }
     })
 }
 
@@ -338,7 +409,7 @@ impl<'a> Parser<'a> {
             '^' if is_multiline => Node::new(Kind::Place, "The start of a line", ""),
             '^' => Node::new(Kind::Place, "The start of the text", ""),
             '$' if is_multiline => Node::new(Kind::Place, "The end of a line", ""),
-            '$' => Node::new(Kind::Place, "The end of the text", ""),
+            '$' => Node::new(Kind::Place, TEXT_END, ""),
             '[' => self.class(),
             '(' => return self.group(),
             '\\' => self.escape(),

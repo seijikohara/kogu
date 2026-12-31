@@ -1,6 +1,11 @@
+use std::time::Instant;
+
 use kogu_tool::{Part, testing::run};
 
 use super::*;
+
+/// A time limit that no test reaches.
+const MINUTE: Duration = Duration::from_secs(60);
 
 fn input(pattern: &str, text: &str) -> Input {
     Input::new("").with("pattern", pattern).with("source", text)
@@ -16,8 +21,8 @@ type Spans = Vec<Vec<Option<(usize, usize)>>>;
 /// Returns the places of the matches and of the groups.
 fn spans(pattern: &str, flags: Flags, engine: Engine, text: &str) -> Spans {
     let compiled = engine::compile(pattern, flags, engine, text.len()).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    let found = compiled.find(text, deadline, &Control::default()).unwrap();
+    let found = compiled.find(&Arc::from(text), MINUTE, &Control::default());
+    let found = found.unwrap();
     assert_eq!(found.stop, None);
     let place = |offset: usize| text[..offset].chars().count();
     let groups = |groups: &Groups| {
@@ -286,6 +291,74 @@ fn a_slow_pattern_stops() {
     assert!(started.elapsed() < Duration::from_secs(20));
 }
 
+/// One search at the first place reads the rest of the text for each character.
+#[test]
+fn one_long_search_ends_at_the_time_limit() {
+    let text = "{\"id\":12345,\"name\":\"value\"},".repeat(1_500);
+    let report = found("^(?:(?!.*secret).)*$", &text, BACKTRACKING);
+    let (tone, note) = notes(&report)[0];
+    assert_eq!(tone, Tone::Bad);
+    let expected = "The pattern is slow for the text. The search stopped at line 1, column 1 \
+                    after 800 ms.";
+    assert_eq!(note, expected);
+}
+
+#[test]
+fn a_different_meaning_in_other_languages_has_a_caution() {
+    let cautions = |pattern: &str, text: &str, engine| -> Vec<String> {
+        let report = found(pattern, text, engine);
+        let notes = notes(&report).into_iter();
+        let cautions = notes.filter(|(tone, _)| *tone == Tone::Caution);
+        cautions.map(|(_, note)| note.to_owned()).collect()
+    };
+    // The manual page `pcrepattern` and the class `Pattern` of Java define `\h`.
+    let hexadecimal = "In PCRE and Java, \\h matches a horizontal space. The engine reads a \
+                       hexadecimal digit.";
+    for pattern in [r"\h+", r"a|(\h)", r"[\h-]", r"[^a\h]"] {
+        assert_eq!(
+            cautions(pattern, "a", BACKTRACKING),
+            [hexadecimal],
+            "{pattern}"
+        );
+    }
+    let other = "In PCRE and Java, \\H matches all characters except horizontal spaces. The \
+                 engine excludes hexadecimal digits.";
+    assert_eq!(cautions(r"\H", "a", BACKTRACKING), [other]);
+    // The documentation of the module `re` in Python: `$` matches at the end and "just
+    // before the newline at the end of the string".
+    let end = "In PCRE, Java, .NET, and Python, $ also matches before the last line end of the \
+               text. The engine matches only the end of the text.";
+    for engine in [BACKTRACKING, LINEAR] {
+        for pattern in ["a$", "(?:a|b$)", "(?m:^)a$"] {
+            assert_eq!(cautions(pattern, "a\n", engine), [end], "{pattern}");
+            assert!(cautions(pattern, "a", engine).is_empty(), "{pattern}");
+        }
+        for pattern in ["(?m)a$", r"a\$", "[$]", r"a\z", "/a$/m"] {
+            assert!(cautions(pattern, "a\n", engine).is_empty(), "{pattern}");
+        }
+        // The documentation of the crate `regex` defines the operations between sets.
+        for (pattern, sign) in [
+            (r"[\w&&[^\d]]", "&&"),
+            ("[+--]", "--"),
+            ("[a-z--b]", "--"),
+            ("[^ab~~bc]", "~~"),
+            ("[a[b&&c]]", "&&"),
+        ] {
+            let expected = format!(
+                "The engine reads {sign} in the set {pattern} as an operation between two sets. \
+                 PCRE and Python read the characters."
+            );
+            assert_eq!(cautions(pattern, "a", engine), [expected]);
+        }
+        let expected = "The engine reads -- in the set [a-z--b] as an operation";
+        let found = cautions("x[a-z--b]{2,}", "a", engine);
+        assert!(found[0].starts_with(expected), "{found:?}");
+        for pattern in ["[--a]", "[^-a]", r"[\&&]", r"[a\--]", "[a&-]", "--&&~~"] {
+            assert!(cautions(pattern, "a", engine).is_empty(), "{pattern}");
+        }
+    }
+}
+
 #[test]
 fn a_repeated_repetition_has_a_caution() {
     let ambiguous = |pattern: &str| {
@@ -350,6 +423,7 @@ fn special_syntax_has_an_explanation() {
             "One of \"]\", \"a\", a digit from ASCII, \"-\"",
         ),
         (r"[\d]", "A digit"),
+        ("[--a]", "One of \"-\", \"a\""),
         (r"[\w&&[^\d]]", r"One of the set [\w&&[^\d]]"),
         (r"\p{Greek}", "A character with the Unicode property Greek"),
         (r"\PL", "A character without the Unicode property L"),
@@ -379,6 +453,9 @@ fn special_syntax_has_an_explanation() {
         "{text}"
     );
     explanation(&"(".repeat(5_000));
+    // The engine must agree with the explanation of a set that starts with hyphens.
+    let found = spans("[--a]", Flags::default(), Engine::Linear, "-0Aa");
+    assert_eq!(found, [[Some((0, 1))], [Some((3, 4))]]);
 }
 
 #[test]
@@ -411,9 +488,9 @@ fn a_byte_order_mark_is_no_part_of_the_text() {
 #[test]
 fn many_matches_have_a_limit_in_the_window() {
     let text = "a\n".repeat(20_000);
-    let deadline = Instant::now() + Duration::from_secs(60);
     let compiled = engine::compile("a", Flags::default(), Engine::Linear, text.len()).unwrap();
-    let found = compiled.find(&text, deadline, &Control::default()).unwrap();
+    let found = compiled.find(&Arc::from(text.as_str()), MINUTE, &Control::default());
+    let found = found.unwrap();
     assert_eq!(found.matches.len(), 20_000);
     let report = run(&Regex, input("^a", &text).with("is_multiline", true)).unwrap();
     assert_eq!(rows(&report).len(), SHOWN_MATCHES);
