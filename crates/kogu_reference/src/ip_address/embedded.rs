@@ -35,7 +35,7 @@ pub fn as_ipv6(address: Ipv4Addr) -> Vec<Fact> {
             .note("for IPv4 connections of an IPv6 socket"),
         Fact::new("NAT64", Ipv6Addr::from_bits(NAT64 | number).to_string())
             .note("only for public addresses"),
-        Fact::new("6to4", format!("{six_to_four}/48")).note("obsolete"),
+        Fact::new("6to4", format!("{six_to_four}/48")).note("a tunnel of RFC 3056"),
     ]
 }
 

@@ -21,7 +21,7 @@ pub fn report(text: &str) -> Result<Report, Problem> {
     let mut facts = vec![Fact::new("Network", network.to_string()).note(network.family.label())];
     if address != network.address() {
         let position = address::number(address) - network.first;
-        let note = format!("address {} of the network", digits(position));
+        let note = format!("the network and an offset of {}", digits(position));
         facts.push(Fact::new("Address", address.to_string()).note(note));
     }
     facts.extend(borders(network));
