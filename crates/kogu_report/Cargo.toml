@@ -1,0 +1,26 @@
+[package]
+name = "kogu_report"
+description = "The results of the tools in the window of Kogu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gpui-kit.workspace = true
+image = { workspace = true, features = ["bmp", "gif", "jpeg", "tiff", "webp"] }
+kogu_macos.workspace = true
+kogu_tool.workspace = true
+kogu_ui.workspace = true
+regex = "1.13"
+tempfile.workspace = true
+unicode-width = "0.2"
+
+[dev-dependencies]
+anyhow.workspace = true
+gpui-kit = { workspace = true, features = ["test-support"] }

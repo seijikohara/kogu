@@ -1,138 +1,99 @@
 name: Release
 
+# Publishes each new state of main as a release. The tag contains the date in
+# Japan and the number of the release on that day, such as v2026.12.28-1.
 on:
   push:
     branches: [main]
-    tags:
-      - 'v*.*.*'
-
-env:
-  CARGO_TERM_COLOR: always
-  NODE_OPTIONS: '--max-old-space-size=4096'
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  # Two releases at the same time would select the same tag.
+  group: release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    # This shell also stops at an error inside a pipeline.
+    shell: bash
+
+env:
+  ARCHIVE: Kogu-arm64.zip
 
 jobs:
-  validate-version:
-    name: Validate Version
-    runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
-    outputs:
-      version: ${{ steps.validate.outputs.version }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Validate version
-        id: validate
-        uses: ./.github/actions/validate-version
-        with:
-          version: ${{ github.ref_name }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          repository: ${{ github.repository }}
-
-  cleanup-nightly:
-    name: Cleanup Nightly Release
-    runs-on: ubuntu-latest
+  version:
+    name: Select the tag
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      archive: ${{ env.ARCHIVE }}
+      version: ${{ steps.version.outputs.version }}
+      number: ${{ steps.version.outputs.number }}
+      label: ${{ steps.version.outputs.label }}
     steps:
-      - name: Delete existing nightly release
+      - id: version
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          # Delete entire nightly release (recreated with correct commit info)
-          if gh release view nightly --repo ${{ github.repository }} &>/dev/null; then
-            echo "Deleting existing nightly release..."
-            gh release delete nightly --repo ${{ github.repository }} --yes --cleanup-tag
-            echo "Deleted nightly release"
-          else
-            echo "No existing nightly release"
-          fi
+          date="$(TZ=Asia/Tokyo date +%Y.%m.%d)"
+          last="$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v$date-" \
+            --jq '.[].ref | split("-") | last' | sort -n | tail -n 1)"
+          number=$((${last:-0} + 1))
+          {
+            echo "version=$date-$number"
+            echo "number=$number"
+            echo "label=Release build of commit ${GITHUB_SHA::7}"
+          } | tee -a "$GITHUB_OUTPUT"
 
-  release:
-    name: Build and Release (${{ matrix.settings.platform }})
-    runs-on: ${{ matrix.settings.os }}
-    needs: [validate-version, cleanup-nightly]
-    if: |
-      always() &&
-      (needs.validate-version.result == 'success' || needs.validate-version.result == 'skipped') &&
-      (needs.cleanup-nightly.result == 'success' || needs.cleanup-nightly.result == 'skipped')
-    strategy:
-      fail-fast: false
-      matrix:
-        settings:
-          - os: ubuntu-latest
-            platform: linux-x64
-            target: x86_64-unknown-linux-gnu
-          - os: macos-latest
-            platform: macos-arm64
-            target: aarch64-apple-darwin
-          - os: macos-latest
-            platform: macos-x64
-            target: x86_64-apple-darwin
-          - os: windows-latest
-            platform: windows-x64
-            target: x86_64-pc-windows-msvc
+  build:
+    name: Build
+    needs: version
+    uses: ./.github/workflows/build.yml
+    with:
+      archive: ${{ needs.version.outputs.archive }}
+      version: ${{ needs.version.outputs.version }}
+      build-number: ${{ needs.version.outputs.number }}
+      label: ${{ needs.version.outputs.label }}
 
+  publish:
+    name: Publish the release
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # Creates the release and its tag.
+      contents: write
+      # Signs and stores the build provenance.
+      id-token: write
+      attestations: write
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Setup frontend
-        uses: ./.github/actions/setup-frontend
-
-      - name: Setup Tauri dependencies (Ubuntu)
-        if: matrix.settings.os == 'ubuntu-latest'
-        uses: ./.github/actions/setup-tauri-deps
-
-      - name: Setup Rust
-        uses: ./.github/actions/setup-rust-tauri
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          components: ''
-
-      - name: Add Rust target
-        run: rustup target add ${{ matrix.settings.target }}
-
-      - name: Build sidecar binaries
-        uses: ./.github/actions/build-sidecar
+          name: app
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          target: ${{ matrix.settings.target }}
-          profile: release
-
-      # Shared with the "Bundle Linux" job in ci.yml, which bundles with the
-      # same version on every pull request.
-      - name: Set nightly version
-        if: github.ref == 'refs/heads/main'
-        uses: ./.github/actions/set-nightly-version
-
-      - name: Build and release (nightly)
-        if: github.ref == 'refs/heads/main'
-        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
+          subject-path: ${{ env.ARCHIVE }}
+      - name: Create the release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: nightly
-          releaseName: 'Nightly Build'
-          releaseBody: |
-            This is an automated nightly build from the main branch.
-
-            **Warning:** This build may be unstable and is intended for testing purposes only.
-
-            Commit: ${{ github.sha }}
-          releaseDraft: false
-          prerelease: true
-          args: --target ${{ matrix.settings.target }}
-
-      - name: Build and release (stable)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: 'Kogu ${{ github.ref_name }}'
-          generateReleaseNotes: true
-          releaseDraft: false
-          prerelease: false
-          args: --target ${{ matrix.settings.target }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cat >notes.md <<NOTES
+          For the installation steps, read the
+          [README]($GITHUB_SERVER_URL/$GH_REPO#install).
+          NOTES
+          options=(--target "$GITHUB_SHA" --title "Kogu $VERSION" --latest
+            --notes-file notes.md --generate-notes)
+          # Without this option, the notes can start at the nightly prerelease.
+          previous="$(gh release list --exclude-pre-releases --exclude-drafts \
+            --limit 1 --json tagName --jq '.[].tagName')"
+          if [[ -n "$previous" ]]; then
+            options+=(--notes-start-tag "$previous")
+          fi
+          gh release create "v$VERSION" "$ARCHIVE" "${options[@]}"

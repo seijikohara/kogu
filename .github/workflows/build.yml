@@ -1,0 +1,63 @@
+name: Build
+
+# Tests the commit and builds the app bundle. The nightly build and the release
+# use the same steps. The archive is an artifact with the name "app".
+on:
+  workflow_call:
+    inputs:
+      archive:
+        description: The file name of the archive
+        required: true
+        type: string
+      version:
+        description: The version that the app shows, such as 2026.12.28-1
+        required: true
+        type: string
+      build-number:
+        description: The value of CFBundleVersion
+        required: true
+        type: string
+      label:
+        description: The build in the dialog About Kogu
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  app:
+    name: Test and build the app
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The tests run in this job, because each macOS job can wait a long time
+      # for a runner.
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Build the app bundle
+        env:
+          KOGU_VERSION: ${{ inputs.version }}
+          KOGU_BUILD: ${{ inputs.label }}
+          BUILD_NUMBER: ${{ inputs.build-number }}
+        run: script/bundle
+      - name: Archive the app bundle
+        env:
+          ARCHIVE: ${{ inputs.archive }}
+        # ditto keeps the permissions and the signature of the bundle.
+        run: ditto -c -k --keepParent target/bundle/Kogu.app "$ARCHIVE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app
+          path: ${{ inputs.archive }}
+          if-no-files-found: error
+          retention-days: 7

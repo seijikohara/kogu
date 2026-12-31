@@ -1,0 +1,37 @@
+[package]
+name = "kogu_encode"
+description = "The tools of Kogu for encodings and escapes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+brotli = "9.1.6"
+chardetng = "1.0.0"
+data-encoding = "2.12.0"
+encoding_rs.workspace = true
+entities = "1.0.1"
+flate2 = "1.2.0"
+idna = "1.1.0"
+kogu_tool.workspace = true
+ruzstd = "0.9.1"
+serde.workspace = true
+serde_json.workspace = true
+# The CPU kernels for x86 and the command-line program are not necessary.
+structured-zstd = { version = "0.5.0", default-features = false, features = [
+    "hash",
+    "kernel-neon",
+    "std",
+] }
+unicode-script = "0.5.9"
+url = "2.5.9"
+
+[dev-dependencies]
+kogu_tool = { workspace = true, features = ["testing"] }
+tempfile.workspace = true

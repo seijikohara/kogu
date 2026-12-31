@@ -1,0 +1,24 @@
+[package]
+name = "kogu_numbers"
+description = "The tools of Kogu for numbers, dates, and identifiers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+getrandom = "0.4.4"
+jiff.workspace = true
+kogu_tool.workspace = true
+nodejs-semver = "8.0.1"
+num-bigint = "0.5.1"
+semver = "1.0.28"
+uuid = { version = "1.30.1", features = ["v1", "v4", "v5", "v7"] }
+
+[dev-dependencies]
+kogu_tool = { workspace = true, features = ["testing"] }
