@@ -1,6 +1,7 @@
 //! Operates the view of a result like a user.
 
 mod bytes;
+mod diff;
 mod facts;
 mod files;
 mod layout;

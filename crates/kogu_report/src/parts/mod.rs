@@ -4,6 +4,7 @@
 //! new module, and select the section in [`create`].
 
 mod bytes;
+mod diff;
 mod download;
 mod facts;
 mod files;
@@ -11,7 +12,6 @@ mod markdown;
 mod marks;
 mod meter;
 mod note;
-mod pending;
 mod picture;
 mod rows;
 mod table;
@@ -113,7 +113,7 @@ pub fn create(
         Part::Table(_) => section::<table::TableSection>,
         Part::Picture(_) => section::<picture::PictureSection>,
         Part::Marks(_) => section::<marks::MarksSection>,
-        Part::Diff(_) => section::<pending::Pending<Diff>>,
+        Part::Diff(_) => section::<diff::DiffSection>,
         Part::Tree(_) => section::<tree::TreeSection>,
         Part::Bytes(_) => section::<bytes::BytesSection>,
         Part::Markdown(_) => section::<markdown::MarkdownSection>,

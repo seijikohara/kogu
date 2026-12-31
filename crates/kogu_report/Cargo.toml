@@ -18,6 +18,7 @@ kogu_macos.workspace = true
 kogu_tool.workspace = true
 kogu_ui.workspace = true
 regex = "1.13"
+unicode-width = "0.2"
 
 [dev-dependencies]
 anyhow.workspace = true

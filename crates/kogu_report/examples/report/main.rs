@@ -10,6 +10,7 @@
 //! A second argument selects the scenes that contain it in their names, such as `table`.
 
 mod structures;
+mod texts;
 
 use std::{io::Cursor, path::Path, sync::Arc, time::Duration};
 
@@ -72,6 +73,18 @@ const SCENES: &[(&str, Scene, Size<Pixels>, Option<Act>)] = &[
         Some(structures::select_file),
     ),
     ("files-narrow", structures::files, NARROW, None),
+    ("marks", texts::marks, WIDE, Some(texts::point_at_mark)),
+    ("marks-narrow", texts::marks, NARROW, None),
+    ("diff", texts::diff, WIDE, None),
+    ("diff-changes", texts::diff, WIDE, Some(texts::show_changes)),
+    (
+        "diff-narrow",
+        texts::diff,
+        NARROW,
+        Some(texts::show_changes),
+    ),
+    ("markdown", texts::markdown, WIDE, None),
+    ("markdown-narrow", texts::markdown, NARROW, None),
 ];
 
 const PAYLOAD: &str = "{\n  \"sub\": \"lantern-21\",\n  \"name\": \"Paper lantern\",\n  \
