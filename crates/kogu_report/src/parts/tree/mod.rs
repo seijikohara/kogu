@@ -40,6 +40,10 @@ const DETAIL_SHARE: f32 = 0.5;
 /// The part of the color in the bar of a share. The text stays readable.
 const SHARE_OPACITY: f32 = 0.14;
 
+/// Shows the entries with the bars of their shares.
+///
+/// The component `Tree` opens and closes an entry with each click, so a selection for a copy
+/// moves the rows. The component also has no page keys, and needs a copy of all entries.
 pub struct TreeSection {
     tree: PartOf<Tree>,
     host: Host,

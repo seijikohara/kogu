@@ -5,6 +5,7 @@ pub mod dialogs;
 pub mod hex;
 pub mod page;
 pub mod palette;
+pub mod repeats;
 pub mod session;
 pub mod shell;
 pub mod sidebar;

@@ -8,8 +8,6 @@ use kogu_form::INPUTS_CONTEXT;
 
 /// The key context of the window.
 pub const WINDOW_CONTEXT: &str = "Kogu";
-/// The key context of the list of the tools in the sidebar.
-pub const LIST_CONTEXT: &str = "KoguTools";
 /// The key context of a value in the place of the text on the start page.
 pub const VALUE_CONTEXT: &str = "KoguValue";
 /// The key context of the hex editor.
@@ -93,10 +91,6 @@ actions!(
         SelectPrevious,
         /// Opens the selected row of the list.
         Confirm,
-        /// Shows the content of the selected section.
-        Expand,
-        /// Hides the content of the selected section.
-        Collapse,
         /// Writes the changes into the file.
         Save,
         /// Writes the content into another file.
@@ -162,14 +156,6 @@ pub fn init(cx: &mut App) {
     // The library uses the key for another command in a field.
     cx.bind_keys([KeyBinding::new("cmd-.", StopTool, Some("Kogu > Input"))]);
 
-    let list = Some(LIST_CONTEXT);
-    cx.bind_keys([
-        KeyBinding::new("down", SelectNext, list),
-        KeyBinding::new("up", SelectPrevious, list),
-        KeyBinding::new("enter", Confirm, list),
-        KeyBinding::new("right", Expand, list),
-        KeyBinding::new("left", Collapse, list),
-    ]);
     let value = Some(VALUE_CONTEXT);
     cx.bind_keys([
         KeyBinding::new("down", SelectNext, value),
@@ -181,6 +167,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", RemoveValue, value),
     ]);
     bind_hex_keys(cx);
+    crate::ui::repeats::init(cx);
     cx.set_menus(menus());
 }
 

@@ -8,6 +8,7 @@ mod tools;
 mod dialogs;
 mod earlier;
 mod find;
+mod held_keys;
 mod hex;
 mod hex_jobs;
 mod list;
@@ -25,7 +26,9 @@ use std::time::Duration;
 
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, TestAppContext, Window,
-    base::Root, component::WindowExt as _, test::TestWindowExt as _,
+    base::Root,
+    component::WindowExt as _,
+    test::{TestQueryExt as _, TestWindowExt as _},
 };
 use kogu::{
     actions,
@@ -104,12 +107,51 @@ impl<'a> Desk<'a> {
         self.act(|window, cx| window.press(key, cx));
     }
 
+    /// Types a text at the focus.
+    fn write(&mut self, text: &str) {
+        self.act(|window, cx| window.input(text, cx));
+    }
+
+    /// Presses Tab until the element with a label has the focus.
+    fn tab_to(&mut self, label: &str) {
+        for _ in 0..40 {
+            self.press("tab");
+            let has_focus = self.start(|window, _| {
+                let element = window.try_find_by_label(label);
+                element.is_some_and(|element| element.focused() == Some(true))
+            });
+            if has_focus {
+                return;
+            }
+        }
+        panic!("Tab does not reach {label}");
+    }
+
+    /// Presses Tab until the element with an ID has the focus.
+    fn tab_to_id(&mut self, id: &'static str) {
+        for _ in 0..40 {
+            self.press("tab");
+            if self.start(|window, _| window.find(id).focused()) == Some(true) {
+                return;
+            }
+        }
+        panic!("Tab does not reach {id}");
+    }
+
     fn click(&mut self, id: impl Into<ElementId>) {
         self.act(|window, cx| window.click(id, cx));
     }
 
     fn has(&mut self, id: impl Into<ElementId>) -> bool {
         self.start(|window, _| window.try_find(id).is_some())
+    }
+
+    /// Returns the text of the alert with an ID.
+    fn alert(&mut self, id: impl Into<ElementId>) -> Option<String> {
+        let id = id.into();
+        let texts = self.start(|window, _| gpui_kit::base::test_support::texts(window));
+        let text = texts.iter().find(|text| text.path().last() == Some(&id));
+        text.map(|text| text.text().to_owned())
     }
 
     fn has_dialog(&mut self) -> bool {

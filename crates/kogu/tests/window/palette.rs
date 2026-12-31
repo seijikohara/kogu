@@ -134,11 +134,7 @@ fn a_value_opens_in_the_tools_that_accept_it(cx: &mut TestAppContext) {
 fn the_list_explains_that_the_next_tool_shows_a_secret(cx: &mut TestAppContext) {
     const NOTE: &str = "The next tool shows the secret text.";
     let mut desk = Desk::new(cx);
-    let has_note = |desk: &mut Desk<'_>| {
-        // The label is the text for VoiceOver.
-        let note = desk.start(|window, _| window.try_find("secret-note"));
-        note.is_some_and(|note| note.label() == Some(NOTE))
-    };
+    let has_note = |desk: &mut Desk<'_>| desk.alert("secret-note").as_deref() == Some(NOTE);
     desk.press("cmd-k");
     assert!(!has_note(&mut desk));
     desk.press("escape");

@@ -11,6 +11,7 @@ use gpui_kit::{
         input::{Escape, Input as InputBox},
         progress::Progress,
         spinner::Spinner,
+        status_bar::StatusBar,
         v_flex,
     },
     div,
@@ -20,11 +21,11 @@ use gpui_kit::{
 use kogu_tool::{Tone, format};
 use kogu_ui::{
     assets::IconName,
-    elements::{caption, icon_button, quiet_icon},
+    elements::{alert, caption, icon_button, quiet_icon},
     theme::{BODY, CAPTION, tone_color},
 };
 
-use super::{HexView, Side, columns::Columns, search::Bar, segments::segments};
+use super::{HexView, Side, columns::Columns, radios::radios, search::Bar};
 use crate::actions::{
     BYTES_CONTEXT, Find, FindNext, FindPrevious, GoTo, HEX_CONTEXT, RedoBytes, Save, SaveAs,
     StopTool, UndoBytes, WINDOW_CONTEXT, dispatch,
@@ -168,7 +169,7 @@ impl HexView {
                     .min_w(px(120.))
                     .prefix(quiet_icon(IconName::Search, cx)),
             )
-            .child(segments(
+            .child(div().flex_none().px_1().child(radios(
                 "needle-format",
                 "Format of the search",
                 &[
@@ -177,8 +178,7 @@ impl HexView {
                 ],
                 self.search.side,
                 cx.listener(|this, side: &Side, _, cx| this.set_needle_side(*side, cx)),
-                cx,
-            ))
+            )))
             .child(
                 icon_button(
                     "find-case",
@@ -239,16 +239,8 @@ impl HexView {
             Bar::Find => self.render_find(cx),
             Bar::GoTo => self.render_go_to(cx),
         };
-        let problem = self.search.problem.clone().map(|problem| {
-            div()
-                .id("hex-bar-problem")
-                .test_support()
-                .role(Role::Alert)
-                .aria_label(problem.clone())
-                .text_size(CAPTION)
-                .text_color(tone_color(Tone::Bad, cx))
-                .child(problem)
-        });
+        let problem = self.search.problem.clone();
+        let problem = problem.map(|problem| alert("hex-bar-problem", Tone::Bad, problem));
         let bar = v_flex()
             .id("hex-bar")
             .test_support()
@@ -274,6 +266,8 @@ impl HexView {
     }
 
     /// Shows why the file and the view differ, and the possible next steps.
+    ///
+    /// The component `Alert` accepts only a text, and the buttons here are the next steps.
     fn render_trouble(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let trouble = self.trouble.as_ref()?;
         let problem = &trouble.problem;
@@ -349,75 +343,69 @@ impl HexView {
         };
         let is_problem = progress.is_none() && self.message.as_ref().is_some_and(|m| m.is_problem);
         let share = progress.as_ref().and_then(|(_, share)| *share);
-        h_flex()
+        let text = div()
+            .id("hex-status")
+            .test_support()
+            .role(Role::Status)
+            .aria_label(text.clone())
+            .flex_1()
+            .min_w_0()
+            .text_color(color)
+            .child(text);
+        let share = share.map(|share| {
+            Progress::new("hex-share")
+                .w(px(96.))
+                .value(share)
+                .color(cx.theme().muted_foreground)
+                .accessibility_label("Progress")
+        });
+        let stop = progress.is_some().then(|| {
+            Button::new("hex-stop")
+                .outline()
+                .xsmall()
+                .label("Stop")
+                .tooltip_with_action("Stop", &StopTool, Some(WINDOW_CONTEXT))
+                .on_click(dispatch(StopTool))
+        });
+        let typing = radios(
+            "typing",
+            "New bytes",
+            &[
+                ("typing-overwrite", "Overwrite", false),
+                ("typing-insert", "Insert", true),
+            ],
+            self.typing.inserts,
+            cx.listener(|this, inserts: &bool, _, cx| this.set_inserting(*inserts, cx)),
+        );
+        StatusBar::new()
             .flex_none()
             .min_h_9()
-            .gap_2()
             .px_4()
-            .py_1()
-            .border_t_1()
-            .border_color(theme.border)
             .text_size(CAPTION)
             .children(progress.as_ref().map(|_| Spinner::new().small()))
             .children(is_problem.then(|| {
                 let icon = Icon::new(IconName::CircleX).small().flex_none();
                 icon.text_color(tone_color(Tone::Bad, cx))
             }))
-            .child(
-                div()
-                    .id("hex-status")
-                    .test_support()
-                    .role(Role::Status)
-                    .aria_label(text.clone())
-                    .flex_1()
-                    .min_w_0()
-                    .text_color(color)
-                    .child(text),
-            )
-            .children(share.map(|share| {
-                Progress::new("hex-share")
-                    .w(px(96.))
-                    .value(share)
-                    .color(cx.theme().muted_foreground)
-                    .accessibility_label("Progress")
-            }))
-            .children(progress.is_some().then(|| {
-                Button::new("hex-stop")
-                    .outline()
-                    .xsmall()
-                    .label("Stop")
-                    .tooltip_with_action("Stop", &StopTool, Some(WINDOW_CONTEXT))
-                    .on_click(dispatch(StopTool))
-            }))
-            .child(segments(
-                "typing",
-                "New bytes",
-                &[
-                    ("typing-overwrite", "Overwrite", false),
-                    ("typing-insert", "Insert", true),
-                ],
-                self.typing.inserts,
-                cx.listener(|this, inserts: &bool, _, cx| this.set_inserting(*inserts, cx)),
-                cx,
-            ))
+            .child(text)
+            .children(share)
+            .children(stop)
+            .right(typing)
             .into_any_element()
     }
 
-    fn render_unreadable(&self, cx: &App) -> Option<AnyElement> {
+    fn render_unreadable(&self) -> Option<AnyElement> {
         let problem = self.visible.problem.as_ref()?;
         let text = format!("{} {}", problem.message, problem.hint);
-        let line = div()
-            .id("hex-unreadable")
-            .test_support()
-            .role(Role::Alert)
-            .aria_label(text.clone())
-            .absolute()
-            .inset_0()
-            .p_4()
-            .text_size(BODY)
-            .text_color(tone_color(Tone::Bad, cx))
-            .child(text);
-        Some(line.into_any_element())
+        let alert = alert("hex-unreadable", Tone::Bad, text);
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .p_4()
+                .child(alert)
+                .into_any_element(),
+        )
     }
 }
 
@@ -440,7 +428,7 @@ impl Render for HexView {
             .min_w_0()
             .min_h_0()
             .child(grid)
-            .children(self.render_unreadable(cx));
+            .children(self.render_unreadable());
         let panel = div()
             .id("hex-values")
             .test_support()

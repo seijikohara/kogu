@@ -39,7 +39,7 @@ oxideav-webp = { version = "0.4.2", default-features = false }
 # The crate `image` writes no palette, so an image with few colors would become larger.
 png = "0.18.1"
 qrcode = { version = "0.15.0", default-features = false }
-rqrr = { version = "0.11.0", default-features = false }
+rqrr = { version = "0.12.0", default-features = false }
 unicode-normalization = "0.1.26"
 # The images in an archive are already compressed.
 zip = { version = "9.10.1", default-features = false }

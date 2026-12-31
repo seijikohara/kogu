@@ -19,7 +19,7 @@ use gpui_kit::{
 use kogu_tool::{Field, Input, Kind, Problem, Tone, Value, format};
 use kogu_ui::{
     assets::IconName,
-    elements::{Placeholder, caption, code, quiet_icon},
+    elements::{alert, caption, code, empty, quiet_icon},
     theme::{BODY, tone_color},
 };
 
@@ -41,39 +41,9 @@ const FIELDS_SHARE: f32 = 0.5;
 const VALUE_CHARACTERS: usize = 120;
 
 /// Shows a problem and the next step.
-pub(super) fn problem_line(id: &'static str, problem: &Problem, cx: &App) -> AnyElement {
-    let hint = (!problem.hint.is_empty()).then(|| {
-        div()
-            .text_color(cx.theme().muted_foreground)
-            .child(problem.hint.clone())
-    });
-    h_flex()
-        .id(id)
-        .test_support()
-        .role(Role::Alert)
-        .aria_label(
-            format!("{} {}", problem.message, problem.hint)
-                .trim()
-                .to_owned(),
-        )
-        .items_start()
-        .gap_1p5()
-        .text_size(BODY)
-        .child(
-            Icon::new(IconName::CircleX)
-                .small()
-                .flex_none()
-                .mt_0p5()
-                .text_color(tone_color(Tone::Bad, cx)),
-        )
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .child(problem.message.clone())
-                .children(hint),
-        )
-        .into_any_element()
+pub(super) fn problem_line(id: &'static str, problem: &Problem) -> AnyElement {
+    let text = format!("{}\n{}", problem.message, problem.hint);
+    alert(id, Tone::Bad, text.trim_end().to_owned()).into_any_element()
 }
 
 /// Returns the value of a field for the time in which the user cannot change it, or
@@ -251,9 +221,7 @@ impl SessionView {
     fn render_events(&mut self, cx: &mut Context<Self>) -> AnyElement {
         if self.log.is_empty() && !self.is_locked() {
             let info = self.tool.info();
-            return Placeholder::new(icon_of(info), info.summary)
-                .render(cx)
-                .into_any_element();
+            return empty(icon_of(info), info.summary, None).into_any_element();
         }
         let is_wide = self.width.is_none_or(|width| width >= SIDE_WIDTH);
         let (list, detail) = (self.render_list(cx), self.render_detail(cx));
@@ -287,7 +255,7 @@ impl Render for SessionView {
             .as_ref()
             .filter(|problem| problem.place.is_none() || !self.form.read(cx).shows(problem))
             .map(|problem| {
-                let line = problem_line("session-problem", problem, cx);
+                let line = problem_line("session-problem", problem);
                 div().flex_none().px_4().pb_3().child(line)
             });
         let events = self.render_events(cx);
@@ -306,6 +274,7 @@ impl Render for SessionView {
                     }
                 });
             })
+            .child(div().track_focus(&self.marker))
             .child(self.render_fields(cx))
             .child(self.render_state(cx))
             .children(problem)

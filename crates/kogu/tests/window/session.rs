@@ -1,6 +1,6 @@
 //! The tools that stay active between two clicks.
 
-use gpui_kit::{ScrollDelta, point, px, test::TestQueryExt as _};
+use gpui_kit::{Focusable as _, ScrollDelta, point, px, test::TestQueryExt as _};
 use kogu::{
     ui::session::{BATCH, Phase, SLOW_STOP, SessionView, log::LIMIT},
     work::Held,
@@ -212,7 +212,8 @@ fn the_user_sends_texts(cx: &mut TestAppContext) {
     desk.click("send");
     assert_eq!(desk.draft(), "fail", "the text stays");
     assert!(
-        desk.label("send-problem")
+        desk.alert("send-problem")
+            .unwrap()
             .starts_with("The text did not reach")
     );
     desk.act(|window, cx| {
@@ -230,6 +231,82 @@ fn the_user_sends_texts(cx: &mut TestAppContext) {
     desk.press("up");
     desk.press("down");
     assert_eq!(desk.draft(), "");
+}
+
+#[gpui_kit::test]
+fn the_message_field_gets_the_focus_after_a_start_with_the_keyboard(cx: &mut TestAppContext) {
+    let (mut desk, _remote) = Desk::chat(cx);
+    desk.fill("url", "chat://example.com");
+    desk.tab_to("Connect");
+    desk.press("enter");
+    assert_eq!(desk.phase(), Phase::Active);
+    desk.type_text("hello");
+    assert_eq!(desk.draft(), "hello");
+}
+
+#[gpui_kit::test]
+fn an_earlier_key_on_a_button_does_not_affect_the_next_focus(cx: &mut TestAppContext) {
+    for (is_in_list, is_click) in [(true, false), (false, false), (false, true)] {
+        let (mut desk, _remote) = Desk::chat(cx);
+        let held = desk.cx.update(Held::install);
+        desk.fill("url", "chat://example.com");
+        if is_in_list {
+            desk.press("alt-cmd-f");
+            desk.press("enter");
+        } else {
+            desk.tab_to("Connect again");
+            desk.press("space");
+        }
+        // The next key or the click removes the fields.
+        if is_click {
+            desk.click("start-session");
+        } else {
+            desk.press("cmd-enter");
+        }
+        assert_eq!(desk.phase(), Phase::Starting(true));
+        let window = desk.cx.update(|cx| desk.shell.focus_handle(cx));
+        let focus = desk.start(|window, cx| window.focused(cx));
+        let has_moved = focus.is_some_and(|focus| focus != window);
+        assert!(has_moved, "{is_in_list} {is_click}");
+        assert!(held.run_next());
+        desk.cx.update(|cx| cx.remove_global::<Held>());
+    }
+}
+
+#[gpui_kit::test]
+fn a_held_run_key_starts_the_tool_and_sends_no_earlier_draft(cx: &mut TestAppContext) {
+    let (mut desk, remote) = Desk::connected(cx);
+    desk.type_text("draft");
+    desk.press("cmd-.");
+    desk.press_down("cmd-enter", false);
+    desk.repeat("cmd-enter");
+    assert_eq!(desk.phase(), Phase::Active);
+    assert_eq!(desk.draft(), "draft");
+    assert!(remote.sent().is_empty());
+    desk.press_down("cmd-enter", false);
+    desk.repeat("cmd-enter");
+    assert_eq!(remote.sent(), ["draft"]);
+}
+
+#[gpui_kit::test]
+fn a_late_start_leaves_the_focus_in_a_dialog_and_in_another_tool(cx: &mut TestAppContext) {
+    for is_dialog in [true, false] {
+        let (mut desk, _remote) = Desk::chat(cx);
+        let held = desk.cx.update(Held::install);
+        desk.fill("url", "chat://example.com");
+        desk.press("cmd-enter");
+        if is_dialog {
+            desk.act(|window, cx| window.dispatch_action(Box::new(kogu::actions::About), cx));
+        } else {
+            // The tool has no field for a text.
+            desk.open("copies");
+        }
+        let before = desk.start(|window, cx| window.focused(cx));
+        assert!(held.run_next());
+        desk.wait(DELAY);
+        assert_eq!(desk.start(|window, cx| window.focused(cx)), before);
+        desk.cx.update(|cx| cx.remove_global::<Held>());
+    }
 }
 
 #[gpui_kit::test]
@@ -287,8 +364,8 @@ fn a_failed_start_explains_the_next_step(cx: &mut TestAppContext) {
     assert!(desk.has("url-problem"), "the URL is empty");
     desk.fill("url", "closed");
     desk.press("cmd-enter");
-    let expected = "The server refuses the connection. Check the port of the URL.";
-    assert_eq!(desk.label("session-problem"), expected);
+    let expected = "The server refuses the connection.\nCheck the port of the URL.";
+    assert_eq!(desk.alert("session-problem").as_deref(), Some(expected));
     assert!(desk.has("start-session"));
     desk.fill("url", "wrong");
     desk.press("cmd-enter");
@@ -296,7 +373,8 @@ fn a_failed_start_explains_the_next_step(cx: &mut TestAppContext) {
     desk.fill("url", "panic");
     desk.press("cmd-enter");
     assert!(
-        desk.label("session-problem")
+        desk.alert("session-problem")
+            .unwrap()
             .starts_with("Chat failed because")
     );
     desk.press("shift-cmd-backspace");

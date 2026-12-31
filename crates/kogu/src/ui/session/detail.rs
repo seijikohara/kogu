@@ -9,7 +9,8 @@ use gpui_kit::{
 };
 use kogu_report::ReportView;
 use kogu_ui::{
-    elements::{caption, code},
+    assets::IconName,
+    elements::{caption, code, empty},
     theme::BODY,
 };
 
@@ -48,13 +49,8 @@ impl SessionView {
 
     pub(super) fn render_detail(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(event) = self.event() else {
-            let text = caption("Select an event to see its content", cx).text_size(BODY);
-            return h_flex()
-                .size_full()
-                .justify_center()
-                .p_4()
-                .child(text)
-                .into_any_element();
+            let title = "Select an event to see its content";
+            return empty(IconName::FileText, title, None).into_any_element();
         };
         let theme = cx.theme();
         let (icon, color) = direction_icon(event.direction, cx);

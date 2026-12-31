@@ -7,8 +7,7 @@ pub mod settings;
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
-    SharedString, Styled as _, Window,
+    App, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Window,
     component::{
         WindowExt as _,
         button::{Button, ButtonVariants as _},
@@ -67,27 +66,13 @@ pub fn confirm(
             .on_ok(|_, _, _| false)
             .footer(
                 DialogFooter::new()
-                    .child(take_focus(cancel, &cancel_focus))
-                    .child(take_focus(perform, &button_focus)),
+                    .child(cancel.track_focus(&cancel_focus))
+                    .child(perform.track_focus(&button_focus)),
             )
     });
     // The library would focus the first control.
     first.focus(window, cx);
     id
-}
-
-/// Lets a dialog give the first focus to a button.
-///
-/// The key that opened the dialog can still be down. Its release must not click the
-/// button.
-pub fn take_focus(button: Button, focus: &FocusHandle) -> Button {
-    button
-        .track_focus(focus)
-        .capture_key_down(|event, window, _| {
-            if event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                window.prevent_default();
-            }
-        })
 }
 
 /// A paragraph in a dialog.

@@ -35,6 +35,10 @@ const ROWS_ABOVE: usize = 3;
 /// The number of characters that the arrow keys move the text.
 const KEY_STEP: f32 = 8.;
 
+/// Shows both texts next to each other.
+///
+/// The component `diff` gives VoiceOver two separate texts for a changed row. Each row here
+/// tells both texts in one label.
 pub struct DiffSection {
     diff: PartOf<Diff>,
     content: Content,

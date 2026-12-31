@@ -169,6 +169,9 @@ impl Form {
         true
     }
 
+    /// Shows the files and the folders of a field.
+    ///
+    /// The component `List` consumes ⌘↩ while no row has the selection. The key runs the tool.
     pub(crate) fn render_paths(
         &self,
         field: &Field,

@@ -32,7 +32,7 @@ fn fields(_: &Input) -> Vec<Field> {
 }
 
 #[gpui_kit::test]
-fn the_arrow_keys_select_a_segment(cx: &mut TestAppContext) {
+fn the_arrow_keys_select_a_value(cx: &mut TestAppContext) {
     let mut desk = Desk::new(fields, cx);
     assert_eq!(desk.input().choice("size"), "medium");
     desk.focus("size");
@@ -44,6 +44,24 @@ fn the_arrow_keys_select_a_segment(cx: &mut TestAppContext) {
     desk.press("cmd-enter");
     assert_eq!(desk.events(), [FormEvent::Submit]);
     desk.click("size-large");
+    assert_eq!(desk.input().choice("size"), "large");
+}
+
+#[gpui_kit::test]
+fn a_short_choice_has_its_name_and_its_state(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(fields, cx);
+    let (name, states) = desk.act(|window, _| {
+        let state = |id: &'static str| window.find(id).selected();
+        let states = ["size-small", "size-medium", "size-large"].map(state);
+        let name = window.find("size-choice").label().map(str::to_owned);
+        (name, states)
+    });
+    assert_eq!(name.as_deref(), Some("Size"));
+    assert_eq!(states, [Some(false), Some(true), Some(false)]);
+
+    // Tab goes past the row in one step, and comes back to the selected value.
+    desk.focus("size");
+    desk.press("tab shift-tab right");
     assert_eq!(desk.input().choice("size"), "large");
 }
 

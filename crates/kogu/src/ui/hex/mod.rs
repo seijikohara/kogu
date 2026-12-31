@@ -8,10 +8,10 @@ mod edit;
 mod files;
 mod grid;
 mod job;
+mod radios;
 mod render;
 mod scroll;
 mod search;
-mod segments;
 mod values;
 
 use std::{

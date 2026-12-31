@@ -111,7 +111,7 @@ impl Form {
                 control.file_focus.focus(window, cx);
                 return;
             }
-            self.controls[index].focus(place, self.input.choice(field), window, cx);
+            self.controls[index].focus(place, window, cx);
         }
     }
 
