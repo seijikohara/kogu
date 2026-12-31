@@ -7,12 +7,12 @@ mod split;
 
 use kogu_tool::{
     Choice, Clip, Confidence, Control, Field, Group, Info, Input, Language, Problem, Recognition,
-    Report, Tool, format,
+    Report, Tone, Tool, format,
 };
 
 use crate::{
     list,
-    network::{Network, Span},
+    network::{Network, Span, has_empty_mask},
     purpose,
 };
 
@@ -171,6 +171,28 @@ fn entries<'a>(text: &'a str, control: &Control) -> Result<Vec<Entry<'a>>, Probl
         return Err(list::empty("network", "source"));
     }
     Ok(entries)
+}
+
+/// The sentence about a mask that can be a wildcard.
+const EMPTY_MASK: &str = "The mask 0.0.0.0 selects all addresses. In an access list of a router, \
+                          the same text is a wildcard that selects only one address.";
+
+/// Creates the report for one network. A mask with two meanings has a note.
+fn report_of_one(text: &str) -> Report {
+    if has_empty_mask(text.trim()) {
+        Report::new().note(Tone::Caution, EMPTY_MASK)
+    } else {
+        Report::new()
+    }
+}
+
+/// Creates the report for a list. The first mask with two meanings has a note.
+fn report_of_list(entries: &[Entry<'_>]) -> Report {
+    let entry = entries.iter().find(|entry| has_empty_mask(entry.text));
+    entry.map_or_else(Report::new, |entry| {
+        let text = format!("Line {}: {EMPTY_MASK}", format::number(entry.line as u64));
+        Report::new().note(Tone::Caution, text)
+    })
 }
 
 /// Reads the network in the field `source`, and returns it with the typed address.

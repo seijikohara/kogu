@@ -40,7 +40,7 @@ pub fn report(text: &str) -> Result<Report, Problem> {
     };
     facts.push(Fact::new("Addresses", size(bits)).note(power));
     facts.push(zone(network));
-    Ok(Report::new()
+    Ok(super::report_of_one(text)
         .facts("Network", facts)
         .facts("Purpose", purpose(network)))
 }

@@ -147,6 +147,18 @@ pub fn parse_with_address(text: &str) -> Result<(Network, IpAddr), Problem> {
     Ok((Network::new(address, length), address))
 }
 
+/// Returns whether a text has an address with the mask `0.0.0.0`. The mask selects all
+/// addresses, and a wildcard with the same text selects one address.
+pub fn has_empty_mask(text: &str) -> bool {
+    let Some((address, mask)) = text.split_once(['/', ' ', '\t']) else {
+        return false;
+    };
+    let mask = mask.trim_start_matches([' ', '\t', '/']);
+    let is_empty = |text: &str| text.parse() == Ok(std::net::Ipv4Addr::UNSPECIFIED);
+    // The network `0.0.0.0 0.0.0.0` is the usual form of a default route.
+    is_empty(mask) && !is_empty(address)
+}
+
 fn prefix(text: &str, family: Family) -> Result<u8, Problem> {
     let label = family.label();
     let highest = family.bits();

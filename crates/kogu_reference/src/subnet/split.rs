@@ -69,7 +69,7 @@ pub fn report(text: &str, length: i64, control: &Control) -> Result<Report, Prob
     } else {
         format!("{size} addresses")
     };
-    let mut report = Report::new().note(
+    let mut report = super::report_of_one(text).note(
         Tone::Plain,
         format!("{network} contains {count} {networks} with {each} each."),
     );

@@ -43,7 +43,8 @@ impl Networks {
 /// Returns a table with the networks that contain each address.
 pub fn report(source: &str, addresses: &str, control: &Control) -> Result<Report, Problem> {
     let mut networks = Networks::default();
-    for entry in entries(source, control)? {
+    let entries = entries(source, control)?;
+    for entry in &entries {
         for network in entry.span.networks() {
             if networks.networks.len() == NETWORK_LIMIT {
                 let limit = format::number(NETWORK_LIMIT as u64);
@@ -93,7 +94,7 @@ pub fn report(source: &str, addresses: &str, control: &Control) -> Result<Report
         _ if found == count => Tone::Good,
         _ => Tone::Plain,
     };
-    let mut report = Report::new().note(tone, text);
+    let mut report = super::report_of_list(&entries).note(tone, text);
     if count > rows.len() {
         let shown = format::number(rows.len() as u64);
         let text = format!("The table shows only the first {shown} addresses.");

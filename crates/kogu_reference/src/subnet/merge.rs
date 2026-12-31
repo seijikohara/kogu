@@ -31,7 +31,7 @@ pub fn report(text: &str, control: &Control) -> Result<Report, Problem> {
         content.push('\n');
         count += 1;
     }
-    let mut report = Report::new();
+    let mut report = super::report_of_list(&entries);
     if is_complete {
         let before = format::count(entries.len(), "entry").replace("entrys", "entries");
         let after = format::count(count, "network");

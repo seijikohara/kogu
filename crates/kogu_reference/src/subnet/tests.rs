@@ -303,3 +303,34 @@ fn other_values_are_unknown() {
     }
     assert_eq!(recognized(&"192.0.2.0/24\n".repeat(1_000_000)), None);
 }
+
+// The configuration guides of Cisco IOS use the wildcard 0.0.0.0 for one address.
+#[test]
+fn a_mask_without_ones_can_be_a_wildcard() {
+    let note = "The mask 0.0.0.0 selects all addresses. In an access list of a router, the same \
+                text is a wildcard that selects only one address.";
+    let report = read("192.0.2.10 0.0.0.0");
+    assert_eq!(report.fact("Network"), Some("0.0.0.0/0"));
+    assert_eq!(notes(&report), [note]);
+    assert_eq!(notes(&read(" 192.0.2.10/0.0.0.0 ")), [note]);
+    // The network of a default route has no other meaning.
+    for text in [
+        "0.0.0.0 0.0.0.0",
+        "0.0.0.0/0",
+        "192.0.2.10/0",
+        "192.0.2.10 0.0.0.255",
+        "192.0.2.10 255.255.255.0",
+        "192.0.2.10",
+    ] {
+        assert!(notes(&read(text)).is_empty(), "{text}");
+    }
+    let report = split("192.0.2.10 0.0.0.0", 8).unwrap();
+    assert!(notes(&report).contains(&note));
+    let list = "198.51.100.0/24\n192.0.2.10 0.0.0.0";
+    let line = format!("Line 2: {note}");
+    let report = run(Input::new(MERGE).with("source", list)).unwrap();
+    assert!(notes(&report).contains(&line.as_str()));
+    let input = Input::new(CONTAINS).with("source", list);
+    let report = run(input.with("addresses", "203.0.113.1")).unwrap();
+    assert!(notes(&report).contains(&line.as_str()));
+}
