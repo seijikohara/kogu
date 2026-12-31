@@ -24,7 +24,7 @@ static INFO: Info = Info {
     keywords: &[
         "md5", "sha1", "sha256", "sha512", "sha3", "blake3", "crc32", "hmac", "checksum", "shasum",
     ],
-    icon: "fingerprint",
+    icon: "fingerprint-pattern",
     contacts: None,
 };
 

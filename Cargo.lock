@@ -4925,6 +4925,7 @@ dependencies = [
  "serde_json_path",
  "tempfile",
  "toml_edit 0.25.22+spec-1.1.0",
+ "unicode-ident",
 ]
 
 [[package]]
@@ -5019,6 +5020,7 @@ dependencies = [
 name = "kogu_report"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "gpui-kit",
  "image",
  "kogu_macos",

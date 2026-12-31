@@ -6,7 +6,9 @@ mod clock;
 mod hash;
 mod jwt;
 mod keys;
+mod password_hash;
 mod pem;
+mod random;
 
 use kogu_tool::Tool;
 
@@ -18,6 +20,7 @@ pub fn tools() -> Vec<Box<dyn Tool>> {
         Box::new(jwt::Jwt),
         Box::new(certificate::Certificate),
         Box::new(hash::Hash),
+        Box::new(password_hash::PasswordHash),
     ]
 }
 

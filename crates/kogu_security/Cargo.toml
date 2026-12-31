@@ -12,7 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-argon2 = "0.6.0"
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
 bcrypt = { version = "0.19.3", default-features = false, features = ["alloc"] }
 # The feature `pure` excludes the C code of the crate.
 blake3 = { version = "1.8.9", default-features = false, features = ["pure", "std"] }
