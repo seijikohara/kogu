@@ -3,6 +3,7 @@
 mod address;
 mod ip_address;
 mod list;
+mod mac_address;
 mod network;
 mod purpose;
 mod subnet;
@@ -11,7 +12,11 @@ use kogu_tool::Tool;
 
 /// Returns the tools of the crate in the order of the sidebar.
 pub fn tools() -> Vec<Box<dyn Tool>> {
-    vec![Box::new(subnet::Subnet), Box::new(ip_address::IpAddress)]
+    vec![
+        Box::new(subnet::Subnet),
+        Box::new(ip_address::IpAddress),
+        Box::new(mac_address::MacAddress),
+    ]
 }
 
 #[cfg(test)]

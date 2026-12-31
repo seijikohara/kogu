@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Builds the table of network vendors from the public registries of the IEEE.
+
+Usage: script/vendor-table <folder>
+
+The folder contains the three registries of the IEEE:
+
+    oui.csv      MA-L, https://standards-oui.ieee.org/oui/oui.csv
+    mam.csv      MA-M, https://standards-oui.ieee.org/oui28/mam.csv
+    oui36.csv    MA-S, https://standards-oui.ieee.org/oui36/oui36.csv
+
+The script does not use the network. The server rejects requests that pretend to come
+from a web browser.
+
+The table has the following layout. All numbers are big-endian.
+
+    magic                 4 bytes, "VND1"
+    counts                4 x u32: MA-L, MA-M, MA-S, names
+    MA-L entries          3-byte prefix, u16 name index
+    MA-M entries          4-byte prefix (28 bits, the low 4 bits are zero), u16
+    MA-S entries          5-byte prefix (36 bits, the low 4 bits are zero), u16
+    ends of the names     u32 for each name, relative to the start of the names
+    names                 UTF-8
+
+The entries of each group are in ascending order, so a binary search finds them.
+"""
+
+import csv
+import re
+import struct
+import sys
+from pathlib import Path
+
+OUTPUT = Path(__file__).parent.parent / "crates/kogu_reference/data/vendors.bin"
+MAGIC = b"VND1"
+# The registry, the file, and the length of the prefix in hexadecimal digits.
+REGISTRIES = (("MA-L", "oui.csv", 6), ("MA-M", "mam.csv", 7), ("MA-S", "oui36.csv", 9))
+# The names of an owner that stays secret.
+UNNAMED = {"", "private", "ieee registration authority"}
+# The legal forms do not help a user to recognize a vendor.
+LEGAL_FORMS = re.compile(
+    r"[\s,.(]+(inc|incorporated|corp|corporation|co|company|ltd|limited|llc|l\.l\.c|gmbh"
+    r"|ag|kg|gmbh & co|s\.?a|s\.l|s\.l\.u|s\.?a\.?s|s\.?r\.?l|s\.?p\.?a|b\.?v|n\.?v|a/s|ab|oy|as|aps|plc"
+    r"|pty|pte|pvt|sdn|bhd|k\.?k|sp\. z o\.?o|s\.?r\.?o|a\.s)[.,)\s]*$",
+    re.IGNORECASE,
+)
+
+
+def short_name(name: str) -> str:
+    name = " ".join(name.split())
+    while (shorter := LEGAL_FORMS.sub("", name)) and shorter != name:
+        name = shorter
+    # Some companies write the name in capital letters only.
+    if len(name) > 4 and name.isupper() and " " in name:
+        name = name.title()
+    return name
+
+
+def read_registry(path: Path, registry: str, digits: int) -> dict[bytes, str]:
+    entries = {}
+    with path.open(encoding="utf-8", newline="") as file:
+        for row in csv.DictReader(file):
+            if row["Registry"] != registry or len(row["Assignment"]) != digits:
+                sys.exit(f"error: {path} contains an unexpected row: {row}")
+            name = short_name(row["Organization Name"])
+            if name.lower() in UNNAMED:
+                continue
+            prefix = row["Assignment"]
+            entries[bytes.fromhex(prefix + "0" * (len(prefix) % 2))] = name
+    if not entries:
+        sys.exit(f"error: {path} contains no entries")
+    return entries
+
+
+def main() -> None:
+    if len(sys.argv) != 2:
+        sys.exit("usage: script/vendor-table <folder>")
+    folder = Path(sys.argv[1])
+    groups = [
+        read_registry(folder / file, registry, digits) for registry, file, digits in REGISTRIES
+    ]
+    names = sorted({name for group in groups for name in group.values()})
+    indices = {name: index for index, name in enumerate(names)}
+
+    table = bytearray(MAGIC)
+    table += struct.pack(">4I", *(len(group) for group in groups), len(names))
+    for group in groups:
+        for prefix, name in sorted(group.items()):
+            table += prefix + struct.pack(">H", indices[name])
+    encoded = [name.encode() for name in names]
+    end = 0
+    for name in encoded:
+        end += len(name)
+        table += struct.pack(">I", end)
+    table += b"".join(encoded)
+    OUTPUT.write_bytes(table)
+    counts = ", ".join(
+        f"{registry} {len(group)}" for (registry, _, _), group in zip(REGISTRIES, groups)
+    )
+    print(f"{OUTPUT}: {len(table)} bytes, {counts}, {len(names)} names")
+
+
+if __name__ == "__main__":
+    main()
