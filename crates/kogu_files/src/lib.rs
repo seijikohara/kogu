@@ -7,6 +7,7 @@ mod folder_sizes;
 pub mod hex;
 mod inspector;
 mod kind;
+mod path;
 pub mod removal;
 mod walk;
 
@@ -20,6 +21,7 @@ pub fn tools() -> Vec<Box<dyn Tool>> {
         Box::new(archive::Archive),
         Box::new(folder_sizes::FolderSizes),
         Box::new(duplicates::Duplicates),
+        Box::new(path::PathTool::default()),
     ]
 }
 
