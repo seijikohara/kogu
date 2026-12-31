@@ -1,4 +1,33 @@
+<div align="center">
+
+<img src="docs/images/icon.png" alt="Icon of Kogu" width="112">
+
 # Kogu
+
+**Kogu recognizes a value that you paste, and passes each result to the next tool**
+
+[![CI](https://github.com/seijikohara/kogu/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/seijikohara/kogu/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/seijikohara/kogu?label=release)](https://github.com/seijikohara/kogu/releases/latest)
+[![License](https://img.shields.io/github/license/seijikohara/kogu)](LICENSE)
+
+[Install](#install) | [First steps](#first-steps) | [Tools](#tools) | [Privacy](#privacy) | [Limits](#limits) | [User guide](docs/guide.md) | [Contribute](CONTRIBUTING.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/start-dark.png">
+  <img src="docs/images/start-light.png" alt="The start page with a pasted URL. A list below the URL shows the tools for the value, and each tool describes what the value is.">
+</picture>
+
+</div>
+
+Kogu is an app with developer tools for Macs with Apple silicon.
+
+- **Tools for a value:** Paste a text or an image, or drop a file. Kogu lists the tools that know the value, and describes the value, such as "JSON Web Token, expired 3 days ago".
+- **Next tool:** The button **Use in…** passes a result to another tool. A folding ruler at the bottom of the window shows the way of the value, and returns you to each earlier tool with its values.
+- **Results during the input:** A tool that only calculates shows the result after each change. A tool that contacts a server, or that needs a long time, waits for a click.
+- **Search:** Press <kbd>⌘K</kbd> to find a tool or a command by its name. The search also recognizes a value that you type.
+- **Values from other apps:** The service **Open in Kogu** sends a selected text or a selected file from another app to Kogu.
+- **Hidden secrets:** Kogu hides created passwords and private keys until you show the value.
+- **Network access only after a click:** Five tools use the network, and each of the tools waits for your click. Kogu contains no account, no telemetry, and no search for updates.
 
 ## Install
 
@@ -90,6 +119,136 @@ gh attestation verify Kogu-arm64.zip --repo seijikohara/kogu
 - **Error:** If the command reports an error, delete the archive, and download the archive again.
 
 ## First steps
+
+| Goal | Action |
+| --- | --- |
+| Find the tools for a value | Press <kbd>⌘N</kbd>, and paste the value. |
+| Open a tool from the list | Select the tool with <kbd>↑</kbd> and <kbd>↓</kbd>, and press <kbd>⏎</kbd>. |
+| Start with the content of the clipboard | Press <kbd>⇧⌘V</kbd>. |
+| Start with a file | Drop the file on the start page. |
+| Start with a text in another app | Select the text, and open the menu of the app. Select **Services** > **Open in Kogu**. |
+| Find a tool by its name | Press <kbd>⌘K</kbd>. |
+| See what a tool does | Open the tool, and press <kbd>⌥⌘E</kbd> to load an example. |
+| Copy the first value of a result | Press <kbd>⇧⌘C</kbd>. |
+| Pass a result to another tool | Click **Use in…** next to the result, and select the tool. |
+| Return to an earlier tool | Click the name of the tool in the folding ruler. |
+| Add a tool to the favorites | Press <kbd>⌘D</kbd>. |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/trail-dark.png">
+  <img src="docs/images/trail-light.png" alt="The tool Table with three places. The folding ruler at the bottom shows that the value came from Base64 through Structured Data to Table.">
+</picture>
+
+The [user guide](docs/guide.md) explains all tools, all settings, and all keyboard shortcuts.
+
+## Tools
+
+| Group | Tools | Use |
+| --- | --- | --- |
+| [Data](docs/guide.md#data) | Structured Data, SQL, Table, Test Data | Format, query, compare, and convert JSON, YAML, XML, TOML, CSV, and SQL. Create rows of invented data. |
+| [Encode](docs/guide.md#encode) | Base64, URL, Escape, Compress, Text Encoding | Encode and decode a text or a file, and read a text in another character encoding. |
+| [Text](docs/guide.md#text) | Compare Texts, Regular Expression, Letter Case, Lists, Characters, Markdown, Placeholder Text | Compare, search, change, and create texts. Find invisible characters. |
+| [Security](docs/guide.md#security) | JSON Web Token, Certificate, Hash, Password Hash, Password, RSA, SSH Key, OpenPGP Key | Read and check tokens, certificates, and checksums. Create passwords and keys. |
+| [Numbers and time](docs/guide.md#numbers-and-time) | Date and Time, Cron, Number Base, Version, UUID | Convert and compare dates, numbers, and versions. Explain cron expressions, and create identifiers. |
+| [Network](docs/guide.md#network) | HTTP Request, WebSocket, Webhook Receiver, DNS, TLS Certificate, Subnet, IP Address, MAC Address, HTTP Status, MIME Type | Send and receive requests, and check servers. Calculate networks, and look up addresses and codes. |
+| [Files](docs/guide.md#files) | File Inspector, Hex Editor, Archive, Folder Sizes, Duplicate Files, File Watch, Disks, Path, Image, QR Code | Look into files, archives, and folders. Convert images, and create or read QR codes. |
+
+<table>
+  <tr>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/json-dark.png">
+        <img src="docs/images/json-light.png" alt="The tool Structured Data with an order in one line of JSON, and the formatted order as the result">
+      </picture>
+    </td>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/compare-dark.png">
+        <img src="docs/images/compare-light.png" alt="The tool Compare Texts with two versions of a settings file, and the differences as the result">
+      </picture>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/table-dark.png">
+        <img src="docs/images/table-light.png" alt="The tool Table with four invented people in CSV, and the same people in a table as the result">
+      </picture>
+    </td>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/token-dark.png">
+        <img src="docs/images/token-light.png" alt="The tool JSON Web Token with an invented token and its secret. The result shows the content of the token and the check of the signature.">
+      </picture>
+    </td>
+  </tr>
+</table>
+
+## Privacy
+
+Kogu recognizes a value on your Mac, without a network connection. Only five tools use the network:
+
+| Tool | Connection | Start |
+| --- | --- | --- |
+| HTTP Request | The server of the URL, and the servers of its redirects | **Send** |
+| WebSocket | The server of the URL, until you click **Disconnect** | **Connect** |
+| Webhook Receiver | None to a server. Other programs contact Kogu until you click **Stop**. | **Start** |
+| DNS | The selected name server | **Look up** |
+| TLS Certificate | The server that you enter. Kogu sends no request. | **Check** |
+
+- **Names of servers:** macOS looks up the address of a server with your name server.
+- **Certificates:** macOS checks the certificate of a server, and can contact the authority of the certificate.
+- **Links:** A link opens your browser.
+- **Values and results:** Kogu keeps the values and the results in the memory until you quit the app. The settings contain no value and no result.
+- **Settings:** The settings stay on your Mac. The settings contain the appearance, the text size, the state of the sidebar and of the long lines, the favorites, and the recent tools.
+
+Kogu treats a secret, such as a created password or a private key, differently from other results:
+
+- **Display:** Kogu shows the secret only after you click the eye next to the secret.
+- **Clipboard:** A copied secret has a mark, so a clipboard manager that knows the mark does not save the secret.
+- **Files:** Kogu saves a secret with permissions that let only your user account read the file.
+- **Next tool:** The next tool shows a secret that you pass with **Use in…**. Kogu warns you before you select the tool.
+
+> [!WARNING]
+> A server that you contact receives the values that you enter in the tool. Check the address before you send a password or a token.
+
+## Limits
+
+### Values and results
+
+- **One window:** Kogu has one window, and each tool keeps one set of values.
+- **Large files in a text field:** A field for a text loads a file of at most 10 MB, because the editor shows a longer text too slowly. Many tools read a larger file directly, and the guide lists the limit of each tool.
+- **Long lines:** If a line of a result is longer than 1 MB, Kogu shows only the first 1 MB of the result. **Copy** and **Save…** use the complete result.
+- **Colors:** A text of more than 1 MB has no colors, because the colors use much memory.
+- **Saved results:** If you replace a file with a saved result, the file loses its Finder tags and its other extended attributes. Kogu writes a complete new file before Kogu replaces the old file.
+
+### Data and security tools
+
+- **JSON:** Structured Data accepts comments and trailing commas, but no other extension of JSON5. For JSON Lines, use Table.
+- **JSONPath:** Kogu cannot interrupt a JSONPath query, because the library offers no way to stop. A query with several descents, such as `$..*..*..*`, can continue in the background after a click on **Stop**.
+- **Password hashes:** A bcrypt, scrypt, or Argon2 calculation continues in the background after a click on **Stop**, because the libraries offer no way to stop. The limits of the settings keep the time below 30 seconds on an Apple M2 Pro.
+- **Certificates:** The check of a chain does not compare the length of the chain with the path length in the certificates.
+- **RSA:** The encryption supports OAEP only with SHA-1 and SHA-256.
+- **UUID:** Kogu cannot create a UUID of version 3.
+
+### Network tools
+
+- **Direct connections:** Kogu contacts a server directly, and does not use a proxy.
+- **HTTP Request:** The tool sends no multipart form, stores no cookies, and keeps no history of the requests.
+- **Devices and Wi-Fi:** Kogu does not search for devices, measure Wi-Fi networks, or list network interfaces. [Vicinity](https://github.com/seijikohara/vicinity) from the same author performs the three tasks.
+
+### File tools
+
+- **Archives:** Kogu shows the content of an archive, but does not unpack the archive. [Valise](https://github.com/seijikohara/valise) from the same author unpacks archives.
+- **Images:** A conversion creates one format at a time. Kogu refuses an animation with more than 100,000,000 pixels in all its images, because all images are in the memory at once.
+- **Metadata of images:** If you turn off **Remove metadata**, the private data of the camera maker can stay in the file. The data can contain a small preview of the original image.
+- **QR codes:** The tool creates codes for a text, a URL, a Wi-Fi network, a contact, an e-mail, and a phone number. The tool offers colors, but no logo and no other shapes.
+- **Duplicate files:** Kogu compares the files again before the move to the Trash. If another program changes a file directly after the comparison, Kogu does not always find the change.
+
+### Scope
+
+- **Markdown:** The preview shows no images, and shows HTML as text, because the text can come from an unknown source.
+- **Language:** The app is available only in English.
 
 ## License
 
