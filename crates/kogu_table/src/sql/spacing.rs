@@ -1,6 +1,11 @@
 //! Decides where a space separates two tokens in a line.
 
-use super::{print::Printer, token::TokenKind};
+use super::{
+    dialect::Dialect,
+    lexer::postgres_operator_length,
+    print::Printer,
+    token::{Token, TokenKind},
+};
 
 /// The operators with a space on both sides, between two operands.
 const BINARY: [&str; 29] = [
@@ -62,6 +67,10 @@ pub(super) fn separates(printer: &Printer, index: usize) -> bool {
             .any(|operator| token.is_operator(text, operator))
     };
     let has_gap = !printer.gap(index).is_empty();
+    // "?#" is an operator in PostgreSQL, and a placeholder before a comment in MySQL.
+    if !has_gap && previous.text(text) == "?" && token.text(text).starts_with('#') {
+        return false;
+    }
     if previous.kind == TokenKind::Comment || token.kind == TokenKind::Comment {
         return true;
     }
@@ -81,6 +90,9 @@ pub(super) fn separates(printer: &Printer, index: usize) -> bool {
             || previous.is_any(text, &NOT_FUNCTIONS)
             || is_operator && is_binary(printer, before);
     }
+    if !has_gap && (ends_with_mark(printer, before) || joins(printer, before)) {
+        return false;
+    }
     match (previous.kind, token.kind) {
         (_, TokenKind::Operator) if is_binary(printer, index) => true,
         (TokenKind::Operator, _) if is_binary(printer, before) => true,
@@ -95,6 +107,29 @@ pub(super) fn separates(printer: &Printer, index: usize) -> bool {
     }
 }
 
+/// Reports whether the operator ends with a mark that is the start of a name for
+/// another server, as in `a<@b`.
+fn ends_with_mark(printer: &Printer, index: usize) -> bool {
+    let token = &printer.tokens[index];
+    printer.dialect == Dialect::Standard
+        && token.kind == TokenKind::Operator
+        && token.text(printer.text).ends_with(['@', '#'])
+}
+
+/// Reports whether PostgreSQL reads the token and the next one as one operator. The
+/// selected dialect does not always fit the text, so such tokens stay together.
+fn joins(printer: &Printer, index: usize) -> bool {
+    let token = &printer.tokens[index];
+    // SQL Server reads a bare "@" as a name, and MySQL reads "?" as a placeholder.
+    let is_mark = |token: &Token| {
+        token.kind == TokenKind::Operator || token.text(printer.text).trim_matches('@').is_empty()
+    };
+    let next = printer.tokens.get(index + 1);
+    (is_mark(token) || token.text(printer.text) == "?")
+        && next.is_some_and(|next| is_mark(next) && next.range.start == token.range.end)
+        && postgres_operator_length(&printer.text[token.range.start..]) > token.range.len()
+}
+
 /// Reports whether the token is an operator between two operands.
 fn is_binary(printer: &Printer, index: usize) -> bool {
     let token = &printer.tokens[index];
@@ -104,6 +139,9 @@ fn is_binary(printer: &Printer, index: usize) -> bool {
     let Some(before) = index.checked_sub(1).filter(|_| is_known) else {
         return false;
     };
+    if joins(printer, before) || joins(printer, index) {
+        return false;
+    }
     let previous = &printer.tokens[before];
     let ends_operand = match previous.kind {
         TokenKind::Operator => {

@@ -277,6 +277,10 @@ fn a_repetitive_text_ends() {
         "with a as (",
         "[",
         "/*",
+        "#",
+        "@",
+        "=@",
+        "?",
     ] {
         let text = format!("select {}", part.repeat(REPEATS));
         for dialect in ALL {
@@ -295,7 +299,9 @@ fn a_canceled_run_ends() {
 }
 
 /// Statements with constructs that a formatter can break.
-const SAMPLES: [&str; 14] = [
+const SAMPLES: [&str; 16] = [
+    "SELECT a<@b, c^@d, e#>>'{f}', g ?# h\n, i ?| j, k||-l, m!=-1, =`n  o`, p=? ##q, r##s, t#-u",
+    "SELECT a=# b\n, c=@@d, e<?, ?||f, h=#i, j# k, @>l, @?m, *`n`, ~@o, |/p, 1#>-2, q###",
     "SELECT a FROM t WHERE b = 'x' -- end\n AND c = 1 /* d\n e */ OR f",
     "SELECT CASE a WHEN 1 THEN (SELECT 1 FROM b) END, ((1 + 2) * -3) FROM (SELECT * FROM (SELECT 1) x) y;;",
     "INSERT INTO t SELECT * FROM u UNION ALL SELECT 1; DELETE t FROM t JOIN u USING (a)",
@@ -332,5 +338,63 @@ fn the_formatter_keeps_the_tokens_of_each_text_and_prefix() {
                 }
             }
         }
+    }
+}
+
+/// PostgreSQL reads `< @` as two operators. The operators are in its documentation,
+/// sections 9.7 and 9.16.
+#[test]
+fn the_common_form_keeps_the_operators_of_postgres() {
+    for (text, expected) in [
+        ("tags <@ array['a']", "tags <@ array['a']"),
+        ("name ~* 'x'", "name ~* 'x'"),
+        ("name !~* 'x'", "name !~* 'x'"),
+        ("j ?| '{b}'", "j ?| '{b}'"),
+        ("a <<= b", "a <<= b"),
+        ("a#>>'{b}'", "a#>>'{b}'"),
+        ("a #>> '{b}'", "a #>> '{b}'"),
+        ("a #- '{b}'", "a #- '{b}'"),
+        ("a <-> b < 1", "a <-> b < 1"),
+        ("a @@ b", "a @@ b"),
+        ("a=-1", "a = -1"),
+        ("a||-b", "a||-b"),
+        ("f(b=>1)", "f(b => 1)"),
+    ] {
+        let text = format!("select {text}, count(*), t.* from t");
+        let expected = format!("SELECT {expected}, count(*), t.*\nFROM t");
+        check(Standard, &text, &expected);
+    }
+}
+
+/// `<@b` is an operator with a name in PostgreSQL, and a comparison with a variable in
+/// SQL Server. Both servers read the text without a space.
+#[test]
+fn an_ambiguous_mark_stays_next_to_its_name() {
+    check(Standard, "select a<@end", "SELECT a <@end");
+    check(Standard, "select a^@b", "SELECT a^@b");
+    check(Standard, "select a <@ b", "SELECT a <@ b");
+    check(Standard, "select a=@end", "SELECT a = @end");
+    // MySQL reads "#" as the start of a comment, and PostgreSQL reads "?#".
+    check(Standard, "select a ?# b\nfrom t", "SELECT a ?# b\nFROM t");
+}
+
+/// The user can select a dialect that does not fit. The operators keep their form.
+#[test]
+fn no_dialect_divides_the_operators_of_the_text() {
+    const OPERATORS: [&str; 15] = [
+        "?|", "?&", "<@", "@>", "~*", "!~", "!~*", "<<=", "&&", "@@", "=>", "<->", "|/", "||-",
+        "=~",
+    ];
+    for dialect in ALL {
+        for operator in OPERATORS {
+            for text in [
+                format!("select a {operator} b"),
+                format!("select \"a\"{operator}(b)"),
+            ] {
+                let result = print(dialect, &text, &STYLE);
+                assert!(result.contains(operator), "{dialect:?}\n{text}\n{result}");
+            }
+        }
+        check(dialect, "select a=-1", "SELECT a = -1");
     }
 }

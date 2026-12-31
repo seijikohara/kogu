@@ -15,6 +15,10 @@ const LONG_OPERATORS: [&str; 25] = [
     "<=>", "->>", "->", "::", ":=", "..", "<=", ">=", "<>", "!=", "==", "!<", "!>", "||", "&&",
     "<<", ">>", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=",
 ];
+/// The operators with one character that a name or a value can follow directly.
+const SHORT_OPERATORS: &str = "+-*/<>=~!%&|^";
+/// The operators of PostgreSQL that look like a common operator before a variable.
+const AMBIGUOUS_OPERATORS: [&str; 2] = ["<@", "^@"];
 /// The characters of an operator in PostgreSQL.
 const POSTGRES_OPERATOR: &str = "+-*/<>=~!@#%^&|`?";
 /// The longest operator in PostgreSQL, in bytes.
@@ -339,6 +343,13 @@ impl<'a> Lexer<'a> {
             (b'@', Standard | MySql | SqlServer | Sqlite) => 1,
             _ => return None,
         };
+        // "?" is a placeholder, and "?|" is an operator of jsonb.
+        if self.dialect == Dialect::Standard
+            && self.peek(0) == b'?'
+            && self.common_operator_length() > 1
+        {
+            return None;
+        }
         let name = &self.rest()[marks..];
         let length = match (self.peek(0), self.dialect) {
             (b'?', Standard | MySql) => 0,
@@ -386,13 +397,22 @@ impl<'a> Lexer<'a> {
         // "END//" is a word and a delimiter.
         let length = rest
             .char_indices()
-            .find(|(index, c)| !self.continues_word(*c) || self.starts_delimiter(start + index))
+            .find(|(index, c)| {
+                !self.continues_word(*c)
+                    || self.starts_delimiter(start + index)
+                    || self.starts_hash_operator(start + index)
+            })
             .map_or(rest.len(), |(index, _)| index);
         if length == 0 {
             return None;
         }
         self.position += length;
-        let is_qualified = start > 0 && self.text.as_bytes()[start - 1] == b'.';
+        let is_qualified = match self.text[..start].bytes().last() {
+            Some(b'.') => true,
+            // The word can be the name of a variable, as in "a<@end".
+            Some(b'@' | b'#') => self.dialect == Dialect::Standard,
+            _ => false,
+        };
         let is_qualifier = self.peek(0) == b'.' && !self.dialect.is_reserved(&rest[..length]);
         if !is_qualified && !is_qualifier && self.dialect.is_keyword(&rest[..length]) {
             Some(TokenKind::Keyword)
@@ -403,16 +423,72 @@ impl<'a> Lexer<'a> {
 
     fn scan_operator(&mut self) -> TokenKind {
         let rest = self.rest();
-        let long = LONG_OPERATORS
-            .iter()
-            .find(|operator| rest.starts_with(**operator))
-            .map_or(1, |operator| operator.len());
-        self.position += match (self.dialect, rest.chars().next()) {
-            (Dialect::Postgres, _) => postgres_operator_length(rest).max(long),
+        let length = match self.dialect {
+            Dialect::Postgres => postgres_operator_length(rest),
+            Dialect::Standard => self.common_operator_length(),
+            _ => 0,
+        };
+        self.position += if length > 0 {
+            length
+        } else {
+            let long = LONG_OPERATORS
+                .iter()
+                .find(|operator| rest.starts_with(**operator));
             // The text may contain a character that no dialect uses.
-            (_, first) => long.max(first.map_or(0, char::len_utf8)),
+            let first = rest.chars().next().map_or(0, char::len_utf8);
+            long.map_or(first, |operator| operator.len())
         };
         TokenKind::Operator
+    }
+
+    /// Returns the length of an operator with the rules of PostgreSQL, or 0. The
+    /// operator ends before a mark of another server.
+    fn common_operator_length(&self) -> usize {
+        let length = postgres_operator_length(self.rest());
+        let end = (1..length).find(|index| self.ends_common_operator(*index));
+        end.unwrap_or(length)
+    }
+
+    /// Reports whether a name, a value, a comment, or a delimiter starts inside the
+    /// characters of an operator. The operator starts at the position.
+    fn ends_common_operator(&self, index: usize) -> bool {
+        let (operator, after) = self.rest().split_at(index);
+        let is_common = LONG_OPERATORS.contains(&operator)
+            || operator.len() == 1 && SHORT_OPERATORS.contains(operator);
+        let next = self.peek(index + 1);
+        let is_ambiguous = || {
+            let mut operators = AMBIGUOUS_OPERATORS.iter();
+            next != b'@' && operators.any(|known| known.strip_suffix('@') == Some(operator))
+        };
+        match self.peek(index) {
+            b'`' => true,
+            // MySQL reads "=# text" as an operator and a comment.
+            b'#' => next <= b' ' && !operator.ends_with('#'),
+            b'?' => is_common,
+            b'@' if is_common => {
+                let name = after.trim_start_matches('@');
+                name.starts_with(|c| self.continues_word(c)) && !is_ambiguous()
+            }
+            _ => self.starts_delimiter(self.position + index),
+        }
+    }
+
+    /// Reports whether the marks at the position are an operator of PostgreSQL such as
+    /// `#>>` or `##`, and not a part of a name such as `#temporary`.
+    fn starts_hash_operator(&self, position: usize) -> bool {
+        let (before, rest) = self.text.split_at(position);
+        // The first mark in a row decides for all of them.
+        let is_first = position == self.position || !before.ends_with('#');
+        if self.dialect != Dialect::Standard || !rest.starts_with('#') || !is_first {
+            return false;
+        }
+        let marks = rest.bytes().take(LONGEST_OPERATOR);
+        let marks = marks.take_while(|byte| *byte == b'#').count();
+        match rest[marks..].chars().next() {
+            Some(next) if POSTGRES_OPERATOR.contains(next) => true,
+            Some(next) if self.continues_word(next) => false,
+            _ => marks > 1,
+        }
     }
 
     fn continues_word(&self, c: char) -> bool {
@@ -475,7 +551,7 @@ fn dollar_tag(text: &str) -> Option<&str> {
 }
 
 /// Returns the length of an operator with the rules of PostgreSQL, or 0.
-fn postgres_operator_length(text: &str) -> usize {
+pub(super) fn postgres_operator_length(text: &str) -> usize {
     // The characters of an operator are ASCII, so each length is a valid position.
     let characters = text.bytes().take(LONGEST_OPERATOR);
     let length = characters.take_while(|byte| POSTGRES_OPERATOR.as_bytes().contains(byte));

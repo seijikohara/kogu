@@ -215,3 +215,46 @@ fn a_token_without_an_end_is_known() {
     assert_eq!(unfinished(Standard, "SELECT 'a'"), None);
     assert_eq!(unfinished(Standard, ""), None);
 }
+
+/// The operators are in the documentation of PostgreSQL, sections 9.3 to 9.21, and in
+/// the documentation of `ltree` and `pg_trgm`.
+const POSTGRES_OPERATORS: [&str; 34] = [
+    "<@", "@>", "~*", "!~", "!~*", "~~", "!~~*", "?|", "?&", "@?", "@@", "<<=", ">>=", "&&", "&<",
+    "&>", "<<|", "|>>", "-|-", "<->", "<#>", "#>", "#>>", "#-", "##", "|/", "||/", "^@", "~=",
+    "?-|", "?||", "<%", "<<->", "->>",
+];
+
+#[test]
+fn the_common_form_reads_an_operator_as_postgres() {
+    for operator in POSTGRES_OPERATORS {
+        let text = format!("a {operator} 'b'");
+        assert_eq!(lex(Standard, &text)[1], (Operator, operator), "{text}");
+    }
+    assert_eq!(lex(Standard, "a#>>'{b}'")[1], (Operator, "#>>"));
+    assert_eq!(lex(Standard, "a=-1")[1], (Operator, "="));
+    assert_eq!(lex(Standard, "a||-b")[1], (Operator, "||-"));
+    assert_eq!(lex(Standard, "a*--b")[2], (Comment, "--b"));
+    assert_eq!(lex(Standard, "a+/*b*/c")[2], (Comment, "/*b*/"));
+    assert_eq!(lex(Standard, "count(*)").len(), 4);
+    assert_eq!(lex(Standard, "a.*, b")[2], (Operator, "*"));
+}
+
+/// The marks of the other servers end an operator, because a name or a value starts.
+#[test]
+fn the_common_form_keeps_the_marks_of_the_other_servers() {
+    for (text, part) in [
+        ("a=`b  c`", (QuotedIdentifier, "`b  c`")),
+        ("a=?", (Parameter, "?")),
+        ("a<>?", (Parameter, "?")),
+        ("a=@b", (Parameter, "@b")),
+        ("a>=@@b", (Parameter, "@@b")),
+        ("a=# b  c", (Comment, "# b  c")),
+    ] {
+        assert_eq!(lex(Standard, text)[2], part, "{text}");
+    }
+    assert_eq!(lex(Standard, "FROM #a")[1], (Identifier, "#a"));
+    assert_eq!(lex(Standard, "FROM ##a")[1], (Identifier, "##a"));
+    is_one(Standard, "serial#", Identifier);
+    let tokens = lex(Standard, "DELIMITER //\nSELECT *//");
+    assert_eq!(tokens[2..], [(Operator, "*"), (Separator, "//")]);
+}
