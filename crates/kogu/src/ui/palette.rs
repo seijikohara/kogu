@@ -1,6 +1,6 @@
 //! The list that finds a tool, runs a command, or opens a value in a tool.
 
-use std::sync::Arc;
+use std::{iter, sync::Arc};
 
 use gpui_kit::{
     Action, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
@@ -316,7 +316,7 @@ impl Row {
         let more = [detail.as_str(), keys.as_deref().unwrap_or_default()]
             .into_iter()
             .filter(|text| !text.is_empty() && !label.contains(text));
-        let texts: Vec<_> = group.into_iter().chain([label]).chain(more).collect();
+        let texts: Vec<_> = iter::once(label).chain(more).chain(group).collect();
         CommandItem::new()
             .label(texts.join(", "))
             .child(move |_, cx| {

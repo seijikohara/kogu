@@ -70,10 +70,10 @@ fn voiceover_reads_the_rows_of_the_command_list(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
     desk.open("letters");
     desk.search("load example");
-    desk.expect_spoken(&["Commands, Load example, ⌥⌘E"]);
+    desk.expect_spoken(&["Load example, ⌥⌘E, Commands"]);
     desk.press("escape");
     desk.search("dice");
-    desk.expect_spoken(&["Tools, Dice, Throw dice"]);
+    desk.expect_spoken(&["Dice, Throw dice, Tools"]);
 }
 
 #[gpui_kit::test]

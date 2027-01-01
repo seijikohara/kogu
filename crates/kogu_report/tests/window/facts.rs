@@ -54,6 +54,12 @@ fn the_keyboard_reaches_the_controls_of_a_row(cx: &mut TestAppContext) {
 fn a_secret_stays_hidden_until_the_user_asks_for_it(cx: &mut TestAppContext) {
     let mut desk = Desk::with(token(), cx);
     assert!(!desk.has_text(SECRET));
+    // VoiceOver reads a word instead of the bullets.
+    let value = desk.act(|window, _| {
+        let value = window.within(("fact", 2_usize)).find("hidden");
+        value.value().map(ToOwned::to_owned)
+    });
+    assert_eq!(value.as_deref(), Some("Hidden"));
     desk.click(("fact", 2), "copy");
     assert_eq!(desk.clipboard(), (SECRET.to_owned(), true));
     // The message contains only the name.
