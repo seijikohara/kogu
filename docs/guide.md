@@ -814,5 +814,6 @@ macOS stores the data of Kogu in the preferences with the name `io.github.seijik
 | Window | The size, the position, and the state of the sidebar |
 
 - **Values:** Kogu does not store a value or a result. Kogu loses the values of all tools when you quit the app.
-- **Files:** Kogu writes a file only when you save a result or a change in the Hex Editor.
+- **Lock file:** The file `io.github.seijikohara.kogu.lock` in the temporary folder of your account (`$TMPDIR`) contains the process ID of the running app. Kogu locks the file, and therefore runs only once.
+- **Other files:** Kogu writes other files only when you save a result or a change in the Hex Editor.
 - **Logs:** The logs of Kogu do not contain your values.

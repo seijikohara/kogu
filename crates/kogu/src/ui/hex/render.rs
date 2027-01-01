@@ -16,7 +16,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px, relative,
+    px, relative, text,
 };
 use kogu_tool::{Tone, format};
 use kogu_ui::{
@@ -104,7 +104,7 @@ impl HexView {
                     .min_w_0()
                     .truncate()
                     .text_size(BODY)
-                    .children(name),
+                    .children(name.map(|name| text!(name))),
             )
             .child(caption(state, cx).flex_none().px_1())
             .child(div().flex_1())

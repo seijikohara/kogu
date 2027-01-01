@@ -9,7 +9,7 @@ use gpui_kit::{
     base::{TestSupportExt as _, TestTextExt as _},
     checkerboard,
     component::ActiveTheme as _,
-    div, img, px,
+    div, img, px, text,
 };
 use kogu_tool::{Clipping, Picture, format};
 use kogu_ui::theme::BODY;
@@ -181,7 +181,7 @@ impl Render for PictureSection {
         let text = div()
             .text_size(BODY)
             .text_color(cx.theme().muted_foreground)
-            .child(message)
+            .child(text!(message))
             .test_text(message);
         div().px_4().py_2().child(text)
     }

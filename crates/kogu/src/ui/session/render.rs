@@ -121,6 +121,7 @@ impl SessionView {
             .filter_map(|field| {
                 let text = value_text(&field, &self.input)?;
                 let row = h_flex()
+                    .id(field.id)
                     .min_w_0()
                     .max_w_full()
                     .gap_1p5()

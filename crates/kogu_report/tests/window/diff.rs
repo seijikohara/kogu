@@ -195,6 +195,23 @@ fn a_long_line_continues_or_moves_sideways(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn voiceover_reads_each_part_of_a_long_line(cx: &mut TestAppContext) {
+    let start = "0123456789".repeat(90);
+    let row = DiffRow {
+        left: line(1, &format!("{start}red"), None),
+        right: line(1, &format!("{start}blue"), None),
+        is_equal: false,
+    };
+    let mut desk = Desk::with(report(vec![row, equal(2)]), cx);
+    let first = first_place(&mut desk);
+    assert!(first.starts_with("1: 0123456789"), "{first}");
+    assert!(first.contains(", changed to 1: 0123456789"), "{first}");
+    let elements = desk.elements();
+    let mut labels = elements.iter().filter_map(|element| element.label());
+    assert!(labels.any(|label| label.contains("red, changed to ") && label.ends_with("blue")));
+}
+
+#[gpui_kit::test]
 fn a_huge_comparison_does_not_block_the_window(cx: &mut TestAppContext) {
     let row = |number: usize| {
         if number.is_multiple_of(50) {

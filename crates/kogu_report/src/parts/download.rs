@@ -8,7 +8,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         h_flex, v_flex,
     },
-    div,
+    div, text,
 };
 use kogu_tool::{Download, format};
 use kogu_ui::{
@@ -63,7 +63,7 @@ impl Render for DownloadSection {
                             .text_size(BODY)
                             .font_semibold()
                             .truncate()
-                            .child(download.file_name.clone())
+                            .child(text!(download.file_name.clone()))
                             .test_text(download.file_name.clone()),
                     )
                     .child(caption(detail.clone(), cx).test_text(detail)),
@@ -75,7 +75,7 @@ impl Render for DownloadSection {
                     .flex_none()
                     .icon(Icon::new(IconName::Download))
                     .label("Save…")
-                    .accessibility_label(format!("Save {}…", download.file_name))
+                    .accessibility_label(format!("Save…, {}", download.file_name))
                     .on_click(cx.listener(|this, _, window, cx| {
                         let content = this.download.content.clone();
                         save(&this.download.file_name, false, move || content, window, cx);

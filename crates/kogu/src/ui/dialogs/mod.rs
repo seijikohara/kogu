@@ -13,7 +13,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         dialog::{DialogEntrance, DialogFooter, DialogId},
     },
-    div, px, relative,
+    div, px, relative, text,
 };
 use kogu_ui::theme::BODY;
 
@@ -84,6 +84,6 @@ impl RenderOnce for Explanation {
         div()
             .text_size(BODY)
             .line_height(relative(1.5))
-            .child(self.0)
+            .child(text!(self.0))
     }
 }

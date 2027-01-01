@@ -2,7 +2,7 @@
 
 use gpui_kit::{
     AnyElement, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Window,
+    Role, StatefulInteractiveElement as _, Styled as _, Window,
     component::{
         ActiveTheme as _, Sizable as _, h_flex, input::NumberInput, select::Select, switch::Switch,
         tooltip::Tooltip, v_flex,
@@ -109,10 +109,13 @@ impl Form {
         let help = field.help;
         let label = div()
             .id(part(id, "label"))
+            .role(Role::Label)
+            .aria_value(field.label)
             .text_color(cx.theme().muted_foreground)
             .child(field.label)
             .when(!help.is_empty(), |this| {
-                this.tooltip(move |window, cx| Tooltip::new(help).build(window, cx))
+                this.aria_description(help)
+                    .tooltip(move |window, cx| Tooltip::new(help).build(window, cx))
             });
         let row = h_flex().flex_none().gap_2().child(label).child(option);
         Some(row.into_any_element())

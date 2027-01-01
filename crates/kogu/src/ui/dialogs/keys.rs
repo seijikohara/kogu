@@ -1,17 +1,17 @@
 //! The list of the keys.
 
 use gpui_kit::{
-    Action, AnyElement, App, InteractiveElement as _, IntoElement, KeyContext, Keystroke,
-    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, Window,
+    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window,
     base::TestSupportExt as _,
     component::{StyledExt as _, WindowExt as _, dialog::DialogEntrance, h_flex, kbd::Kbd, v_flex},
     div, rems,
 };
-use kogu_ui::{elements::caption, theme::BODY};
+use kogu_ui::{elements::button_caption, theme::BODY};
 
 use super::dialog_width;
 use crate::{
-    actions::{BYTES_CONTEXT, WINDOW_CONTEXT},
+    actions::{BYTES_CONTEXT, WINDOW_CONTEXT, key_text},
     ui::commands::{COMMANDS, Section},
 };
 
@@ -82,18 +82,23 @@ pub fn open(window: &mut Window, cx: &mut App) {
 }
 
 fn commands(section: Section, window: &Window, cx: &App) -> AnyElement {
+    // Some keys work only in the bytes of the hex editor.
+    let contexts = format!("{WINDOW_CONTEXT} {BYTES_CONTEXT}");
     let rows = COMMANDS
         .iter()
         .filter(|command| command.section == section)
         .filter_map(|command| {
             let action = (command.action)();
-            Some(row(command.label, key_text(action.as_ref(), window)?))
+            Some(row(
+                command.label,
+                key_text(action.as_ref(), &contexts, window)?,
+            ))
         });
     list(section.title(), rows.collect(), cx)
 }
 
 fn lists(cx: &App) -> AnyElement {
-    let rows = LIST_KEYS.map(|(label, keys)| row(label, keys.to_owned()));
+    let rows = LIST_KEYS.map(|(label, keys)| row(label, keys.into()));
     list("Lists and fields", rows.into(), cx)
 }
 
@@ -103,31 +108,16 @@ fn list(title: &'static str, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
         .role(Role::List)
         .aria_label(title)
         .gap_1p5()
-        .child(caption(title, cx).font_medium())
+        .child(button_caption(title, cx).font_medium())
         .children(rows)
         .into_any_element()
-}
-
-/// Returns the keys of a command, such as `⇧⌘V`.
-fn key_text(action: &dyn Action, window: &Window) -> Option<String> {
-    // Some keys work only in the bytes of the hex editor.
-    let context = KeyContext::parse(&format!("{WINDOW_CONTEXT} {BYTES_CONTEXT}")).ok()?;
-    let binding = window.highest_precedence_binding_for_action_in_context(action, context)?;
-    let keys = binding.keystrokes().iter().map(|key| {
-        Kbd::format(&Keystroke {
-            modifiers: *key.modifiers(),
-            key: key.key().into(),
-            key_char: None,
-        })
-    });
-    Some(keys.collect::<Vec<_>>().join(" "))
 }
 
 /// Shows a command and its keys.
 ///
 /// The component `DescriptionList` has no roles, so VoiceOver would not connect the keys to the
 /// command.
-fn row(label: &'static str, keys: String) -> AnyElement {
+fn row(label: &'static str, keys: SharedString) -> AnyElement {
     h_flex()
         .id(label)
         .test_support()

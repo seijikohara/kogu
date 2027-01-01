@@ -1,8 +1,10 @@
 //! Small elements that all parts of the window share.
 
+use std::panic::Location;
+
 use gpui_kit::{
-    App, ClipboardItem, Div, ElementId, InteractiveElement, IntoElement, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled, Window,
+    App, ClipboardItem, Div, ElementId, InteractiveElement, Interactivity, IntoElement,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement, Styled, Text, Window,
     base::{TestSupportExt as _, TestTextExt as _},
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
@@ -10,18 +12,19 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
         h_flex,
-        notification::{Notification, NotificationType},
+        notification::NotificationType,
         radio::{Radio, RadioGroup},
         spinner::Spinner,
     },
     div,
     prelude::FluentBuilder as _,
-    px, relative,
+    px, relative, text,
 };
 use kogu_tool::Tone;
 
 use crate::{
     assets::IconName,
+    notices::notification,
     theme::{BODY, CAPTION, TITLE},
 };
 
@@ -31,18 +34,68 @@ const EXPLANATION_WIDTH: f32 = 440.;
 const LINE: f32 = 1.5;
 
 /// Shows text in the font for code.
+///
+/// The place of the call identifies the text for VoiceOver. A call that runs several times
+/// needs a parent with a different ID each time.
+#[track_caller]
 pub fn code(text: impl Into<SharedString>, cx: &App) -> Div {
+    let id = ElementId::CodeLocation(*Location::caller());
     div()
         .font_family(cx.theme().mono_font_family.clone())
-        .child(text.into())
+        .child(Text::new(id, text.into()))
 }
 
 /// Shows secondary information.
+///
+/// The place of the call identifies the text for VoiceOver. A call that runs several times
+/// needs a parent with a different ID each time.
+#[track_caller]
 pub fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
+    let id = ElementId::CodeLocation(*Location::caller());
+    let text = text.into();
+    // VoiceOver would stop at an element without a text.
+    let text = if text.is_empty() {
+        Text::new_inaccessible(text)
+    } else {
+        Text::new(id, text)
+    };
+    caption_style(cx).child(text)
+}
+
+/// Creates a [`caption`] inside an element with a name, such as a button or a row.
+///
+/// VoiceOver reads only the name and the description of such an element. The caller adds the
+/// text to one of them.
+pub fn button_caption(text: impl Into<SharedString>, cx: &App) -> Div {
+    caption_style(cx).child(text.into())
+}
+
+fn caption_style(cx: &App) -> Div {
     div()
         .text_size(CAPTION)
         .text_color(cx.theme().muted_foreground)
-        .child(text.into())
+}
+
+/// Gives a button a description for VoiceOver.
+pub trait Described {
+    /// Sets the text that VoiceOver reads after the name.
+    fn accessibility_description(self, description: impl Into<SharedString>) -> Self;
+}
+
+impl Described for Button {
+    fn accessibility_description(mut self, description: impl Into<SharedString>) -> Self {
+        // The button of the library has no such method. Its tooltip also sets the
+        // description, but the tooltip is visible.
+        struct Node<'a>(&'a mut Button);
+        impl InteractiveElement for Node<'_> {
+            fn interactivity(&mut self) -> &mut Interactivity {
+                self.0.interactivity()
+            }
+        }
+        impl StatefulInteractiveElement for Node<'_> {}
+        Node(&mut self).aria_description(description);
+        self
+    }
 }
 
 /// Shows an icon in the color of secondary information.
@@ -66,9 +119,13 @@ pub fn empty(
         EmptyHeader::new()
             .max_w(px(EXPLANATION_WIDTH))
             .media(media)
-            .title(EmptyTitle::new().text_size(TITLE).child(title.into()))
+            .title(
+                EmptyTitle::new()
+                    .text_size(TITLE)
+                    .child(text!(title.into())),
+            )
             .when_some(explanation, |this, text| {
-                this.description(EmptyDescription::new().text_size(BODY).child(text))
+                this.description(EmptyDescription::new().text_size(BODY).child(text!(text)))
             }),
     )
 }
@@ -125,7 +182,7 @@ pub fn reading(text: impl Into<SharedString>, cx: &App) -> Div {
         .text_size(BODY)
         .text_color(cx.theme().muted_foreground)
         .child(Spinner::new().small())
-        .child(text.into())
+        .child(text!(text.into()))
 }
 
 /// Shows the title and the commands of a page or of a part of it.
@@ -142,6 +199,7 @@ pub fn header(title: impl Into<SharedString>, cx: &App) -> Div {
             div()
                 .id(title.clone())
                 .role(Role::Heading)
+                .aria_label(title.clone())
                 .text_size(BODY)
                 .font_semibold()
                 .child(title),
@@ -197,10 +255,9 @@ pub fn copy(text: impl Into<String>, name: &str, window: &mut Window, cx: &mut A
     struct Copied;
     cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
     window.push_notification(
-        Notification::new()
+        notification(None, Some(format!("Copied {name}").into()))
             .id::<Copied>()
-            .with_type(NotificationType::Success)
-            .message(format!("Copied {name}")),
+            .with_type(NotificationType::Success),
         cx,
     );
 }

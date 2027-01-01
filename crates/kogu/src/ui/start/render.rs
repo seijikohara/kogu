@@ -25,7 +25,7 @@ use gpui_kit::{
 use kogu_tool::{Clipping, format};
 use kogu_ui::{
     assets::IconName,
-    elements::{caption, code, empty, icon_button, quiet_icon},
+    elements::{Described as _, button_caption, caption, code, empty, icon_button, quiet_icon},
     theme::{BODY, ruler_color},
 };
 
@@ -33,7 +33,7 @@ use super::{Row, Section, Start, from_item};
 use crate::{
     actions::{
         Confirm, FillFromClipboard, RemoveValue, SelectNext, SelectPrevious, VALUE_CONTEXT,
-        WINDOW_CONTEXT, dispatch,
+        WINDOW_CONTEXT, dispatch, key_text,
     },
     catalog::icon_of,
 };
@@ -179,11 +179,10 @@ impl Start {
                     .min_w_0()
                     .gap_0p5()
                     .child(div().text_size(BODY).font_semibold().child(title))
-                    .children(
-                        lines
-                            .into_iter()
-                            .map(|line| code(line, cx).text_size(BODY).w_full().truncate()),
-                    )
+                    .children(lines.into_iter().enumerate().map(|(index, line)| {
+                        let line = code(line, cx).text_size(BODY).w_full().truncate();
+                        line.id(("line", index))
+                    }))
                     .when(hidden > 0, |this| {
                         this.child(caption(format!("{hidden} more"), cx))
                     }),
@@ -197,6 +196,7 @@ impl Start {
 
     fn render_commands(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let has_text = self.held.is_none() && self.editor.read(cx).text().len() > 0;
+        let keys = key_text(&FillFromClipboard, WINDOW_CONTEXT, window);
         h_flex()
             .flex_wrap()
             .gap_2()
@@ -206,11 +206,10 @@ impl Start {
                     .small()
                     .icon(IconName::ClipboardPaste)
                     .label("Fill from the clipboard")
-                    .children(Kbd::binding_for_action(
-                        &FillFromClipboard,
-                        Some(WINDOW_CONTEXT),
-                        window,
-                    ))
+                    .when_some(keys, |this, keys| {
+                        this.accessibility_description(keys.clone())
+                            .child(Kbd::label(keys))
+                    })
                     .on_click(dispatch(FillFromClipboard)),
             )
             .when(has_text, |this| {
@@ -276,7 +275,7 @@ impl Start {
                     .children(
                         row.detail
                             .clone()
-                            .map(|detail| caption(detail, cx).truncate()),
+                            .map(|detail| button_caption(detail, cx).truncate()),
                     ),
             )
             .children(
@@ -399,9 +398,10 @@ impl Render for Start {
 }
 
 fn heading(title: &'static str, cx: &App) -> impl IntoElement + use<> {
-    caption(title, cx)
+    button_caption(title, cx)
         .id(title)
         .role(Role::Heading)
+        .aria_label(title)
         .flex_none()
         .px_3()
         .pb_1()

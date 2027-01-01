@@ -77,6 +77,21 @@ fn only_the_first_level_of_a_large_tree_is_open(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn voiceover_reads_whether_an_entry_is_open(cx: &mut TestAppContext) {
+    let mut desk = Desk::with(folder("4 MB"), cx);
+    let state = |desk: &mut Desk, number: usize| {
+        let row = desk.act(|window, _| window.find(("node", number)));
+        row.description().map(ToOwned::to_owned)
+    };
+    assert_eq!(state(&mut desk, 0).as_deref(), Some("Expanded"));
+    assert_eq!(state(&mut desk, 1).as_deref(), Some("Collapsed"));
+    desk.click(TREE, ("node", 1_usize));
+    desk.press("right");
+    assert_eq!(state(&mut desk, 1).as_deref(), Some("Expanded"));
+    assert_eq!(state(&mut desk, 2), None, "a file contains no entries");
+}
+
+#[gpui_kit::test]
 fn the_keyboard_moves_and_opens(cx: &mut TestAppContext) {
     let mut desk = Desk::with(folder("4 MB"), cx);
     desk.click(TREE, ("node", 0_usize));

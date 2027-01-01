@@ -1,7 +1,8 @@
 //! The texts that a field with one line offers.
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, ParentElement as _, Styled as _, Task, Window,
+    App, AppContext as _, Context, Entity, ParentElement as _, SharedString, Styled as _, Task,
+    Window,
     component::{
         ActiveTheme as _, IndexPath,
         input::InputState,
@@ -69,6 +70,10 @@ impl ListDelegate for Suggestions {
 
     fn items_count(&self, _: usize, _: &App) -> usize {
         self.found.len()
+    }
+
+    fn item_accessibility_label(&self, index: IndexPath, _: &App) -> Option<SharedString> {
+        self.found.get(index.row).map(|text| (*text).into())
     }
 
     fn render_item(

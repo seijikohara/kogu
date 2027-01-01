@@ -14,7 +14,7 @@ use gpui_kit::{
     },
     div, font,
     prelude::FluentBuilder as _,
-    px,
+    px, text,
 };
 use kogu_tool::{Cell, Table, Tone};
 use kogu_ui::{
@@ -313,7 +313,7 @@ impl TableDelegate for Delegate {
             .py_2()
             .text_size(BODY)
             .text_color(cx.theme().muted_foreground)
-            .child(message)
+            .child(text!(message))
             .test_text(message)
     }
 }

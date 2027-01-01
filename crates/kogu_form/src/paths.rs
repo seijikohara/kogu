@@ -15,7 +15,7 @@ use gpui_kit::{
 use kogu_tool::{Field, Value, Wants, format};
 use kogu_ui::{
     assets::IconName,
-    elements::{caption, icon_button, quiet_icon},
+    elements::{button_caption, caption, icon_button, quiet_icon},
     theme::BODY,
 };
 
@@ -66,18 +66,26 @@ struct Entry {
     folder: String,
     /// The size, or the reason why the app has none.
     size: String,
+    /// The name for VoiceOver.
     label: String,
 }
 
 impl Entry {
     fn of_path(path: &Path, facts: &Facts) -> Self {
         let folder = path.parent().unwrap_or_else(|| Path::new(""));
+        let size = facts.text();
+        let path_text = path.display();
+        let label = if size.is_empty() {
+            path_text.to_string()
+        } else {
+            format!("{path_text}, {size}")
+        };
         Self {
             icon: facts.icon(),
             name: format::file_name(path),
             folder: folder.display().to_string(),
-            size: facts.text(),
-            label: path.display().to_string(),
+            size,
+            label,
         }
     }
 
@@ -335,8 +343,8 @@ impl Form {
             }))
             .child(quiet_icon(icon, cx).flex_none())
             .child(div().flex_none().max_w_1_2().truncate().child(name))
-            .child(caption(folder, cx).flex_1().min_w_0().truncate())
-            .child(caption(size, cx).flex_none())
+            .child(button_caption(folder, cx).flex_1().min_w_0().truncate())
+            .child(button_caption(size, cx).flex_none())
             .child(remove);
         Some(row.into_any_element())
     }

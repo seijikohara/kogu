@@ -3,9 +3,8 @@
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Render, SharedString, Styled as _, Window,
-    base::{TestSupportExt as _, TestTextExt as _},
+    base::TestSupportExt as _,
     component::{
-        ActiveTheme as _,
         button::Button,
         input::{Copy, EditorState, Search},
         v_flex,
@@ -17,7 +16,7 @@ use kogu_tool::{Language, Text};
 use kogu_ui::{assets::IconName, elements::icon_button, theme::BODY};
 
 use super::{
-    facts::HIDDEN,
+    facts::hidden,
     find::Find,
     viewer::{self, Shown},
 };
@@ -310,9 +309,7 @@ impl Render for TextSection {
                 .px_4()
                 .py_2()
                 .text_size(BODY)
-                .text_color(cx.theme().muted_foreground)
-                .child(HIDDEN)
-                .test_text(HIDDEN)
+                .child(hidden(cx))
                 .into_any_element(),
         };
         v_flex()
