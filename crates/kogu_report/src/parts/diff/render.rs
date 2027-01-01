@@ -10,12 +10,12 @@ use gpui_kit::{
     component::{ActiveTheme as _, Icon, Sizable as _, h_flex, scroll::Scrollbar, v_flex},
     container_query, div, font,
     prelude::FluentBuilder as _,
-    px, uniform_list,
+    px, text, uniform_list,
 };
-use kogu_tool::{DiffLine, DiffRow, Tone, format};
+use kogu_tool::{DiffLine, Tone, format};
 use kogu_ui::{
     assets::IconName,
-    elements::caption,
+    elements::{button_caption, caption},
     theme::{BODY, ruler_color, tone_color},
 };
 
@@ -42,8 +42,6 @@ const MARK_WIDTH: Pixels = px(3.);
 const LONG_LINE: usize = 1_000;
 /// The number of long lines that the section keeps. More lines are rarely in the window.
 const LONG_LINES_LIMIT: usize = 200;
-/// The number of characters of a line for VoiceOver.
-const SPOKEN_CHARACTERS: usize = 200;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Side {
@@ -106,6 +104,14 @@ impl DiffSection {
         lines.entry((row, side)).or_insert_with(create).clone()
     }
 
+    fn shown_line<'a>(&self, row: usize, side: Side, text: &'a str) -> Rc<Shown<'a>> {
+        if text.len() > LONG_LINE {
+            self.long_line(row, side, text)
+        } else {
+            Rc::new(self.shown(text))
+        }
+    }
+
     /// Selects the characters of a line that a place shows.
     fn piece(&self, shown: &Shown, part: usize, width: Pixels) -> Option<Piece> {
         if let Some(Some(_)) = self.layout {
@@ -149,11 +155,7 @@ impl DiffSection {
             return cell.bg(theme.muted);
         };
         let is_changed = !row.is_equal;
-        let shown = if content.text.len() > LONG_LINE {
-            self.long_line(number, side, &content.text)
-        } else {
-            Rc::new(self.shown(&content.text))
-        };
+        let shown = self.shown_line(number, side, &content.text);
         let number = (part == 0).then(|| SharedString::from(content.number.to_string()));
         let sign = (part == 0 && is_changed).then_some(sign);
         let digits = self.character * self.digits() as f32;
@@ -227,12 +229,51 @@ impl DiffSection {
         )
     }
 
+    /// Describes the characters that a place shows for VoiceOver.
+    fn describe(&self, number: usize, part: usize, width: Pixels) -> SharedString {
+        let row = &self.diff.rows[number];
+        let describe = |side: Side, line: &DiffLine| {
+            let shown = self.shown_line(number, side, &line.text);
+            let range = self
+                .piece(&shown, part, width)
+                .map_or(0..0, |piece| piece.range);
+            let text = &shown.line.text[range];
+            match part {
+                0 => Some(format!("{}: {text}", line.number)),
+                // The other side can have more parts.
+                _ => (!text.is_empty()).then(|| text.to_owned()),
+            }
+        };
+        let left = row.left.as_ref();
+        let right = row.right.as_ref();
+        let texts = (
+            left.and_then(|line| describe(Side::Left, line)),
+            right.and_then(|line| describe(Side::Right, line)),
+        );
+        let text = match (texts, left.zip(right)) {
+            ((Some(left), Some(right)), _) if left == right && (row.is_equal || part > 0) => left,
+            ((Some(_), Some(right)), Some((line, other)))
+                if row.is_equal && line.text == other.text =>
+            {
+                format!("{} and {right}", line.number)
+            }
+            // The comparison ignored the difference.
+            ((Some(left), Some(right)), _) if row.is_equal => format!("{left}, equal to {right}"),
+            ((Some(left), Some(right)), _) => format!("{left}, changed to {right}"),
+            ((Some(text), None) | (None, Some(text)), _) if row.is_equal || part > 0 => text,
+            ((Some(left), None), _) => format!("Removed {left}"),
+            ((None, Some(right)), _) => format!("Added {right}"),
+            ((None, None), _) => String::new(),
+        };
+        text.into()
+    }
+
     fn render_place(&self, index: usize, width: Pixels, cx: &Context<Self>) -> Option<AnyElement> {
         let (row, part) = match self.places.get(index)? {
             Place::Row { row, part } => (*row, *part),
             Place::Fold(rows) => return Some(Self::render_fold(index, rows, cx)),
         };
-        let content = self.diff.rows.get(row)?;
+        self.diff.rows.get(row)?;
         let is_current = self.current.is_some() && self.content.change_at(row) == self.current;
         let cells = [Side::Left, Side::Right].map(|side| {
             let id = match side {
@@ -246,7 +287,7 @@ impl DiffSection {
             .id(("place", index))
             .test_support()
             .role(Role::ListItem)
-            .aria_label(describe(content))
+            .aria_label(self.describe(row, part, width))
             .relative()
             .w_full()
             .h(LINE_HEIGHT * scale(cx))
@@ -288,7 +329,7 @@ impl DiffSection {
                     .text_color(theme.muted_foreground),
             )
             .child(
-                caption(text.clone(), cx)
+                button_caption(text.clone(), cx)
                     .font_family(theme.font_family.clone())
                     .test_text(text),
             )
@@ -297,18 +338,18 @@ impl DiffSection {
 
     fn render_titles(&self, cx: &App) -> impl IntoElement + use<> {
         let theme = cx.theme();
-        let title = |title: &str| {
+        let title = |id: &'static str, title: &str| {
             let title = SharedString::from(title.to_owned());
             let text = caption(title.clone(), cx).truncate().test_text(title);
-            div().flex_1().min_w_0().px_4().child(text)
+            div().id(id).flex_1().min_w_0().px_4().child(text)
         };
         h_flex()
             .flex_none()
             .h(TITLES_HEIGHT * scale(cx))
             .border_b_1()
             .border_color(theme.border)
-            .child(title(&self.diff.left))
-            .child(title(&self.diff.right))
+            .child(title("left-title", &self.diff.left))
+            .child(title("right-title", &self.diff.right))
     }
 
     /// Creates the rows for the size of the window.
@@ -356,24 +397,6 @@ impl DiffSection {
     }
 }
 
-/// Describes a row for VoiceOver.
-fn describe(row: &DiffRow) -> SharedString {
-    let line = |line: &DiffLine| {
-        let end = line.text.char_indices().nth(SPOKEN_CHARACTERS);
-        let text = &line.text[..end.map_or(line.text.len(), |(end, _)| end)];
-        format!("{}: {}", line.number, Line::new(text).text)
-    };
-    let text = match (&row.left, &row.right) {
-        (Some(left), _) if row.is_equal => line(left),
-        (None, Some(right)) if row.is_equal => line(right),
-        (Some(left), Some(right)) => format!("{}, changed to {}", line(left), line(right)),
-        (Some(left), None) => format!("Removed {}", line(left)),
-        (None, Some(right)) => format!("Added {}", line(right)),
-        (None, None) => String::new(),
-    };
-    text.into()
-}
-
 impl Render for DiffSection {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.diff.rows.is_empty() {
@@ -383,7 +406,7 @@ impl Render for DiffSection {
                 .py_1()
                 .text_size(BODY)
                 .text_color(cx.theme().muted_foreground)
-                .child(message)
+                .child(text!(message))
                 .test_text(message)
                 .into_any_element();
         }

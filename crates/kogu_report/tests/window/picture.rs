@@ -77,7 +77,7 @@ fn a_file_without_a_picture_has_an_explanation(cx: &mut TestAppContext) {
     let mut desk = Desk::with(report(Arc::from(*b"no picture")), cx);
     assert!(desk.has_text("Kogu cannot show the file as a picture."));
     assert!(!desk.has_label("Copy Code"));
-    assert!(desk.has_label("Save Code…"));
+    assert!(desk.has_label("Save…, Code"));
     let content = png(300, 300);
     desk.show(report(content[..content.len() / 2].into()));
     assert!(desk.has_text("Kogu cannot show the file as a picture."));

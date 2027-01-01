@@ -13,11 +13,13 @@ impl Desk<'_> {
         self.act(|window, cx| window.input(text, cx));
     }
 
-    /// Returns whether the list shows a row with a name.
+    /// Returns whether the list shows a row with a name. VoiceOver also reads other texts.
     pub fn lists(&mut self, name: &str) -> bool {
         self.start(|window, _| {
             let rows = window.find_all_by_role(Role::ListBoxOption);
-            rows.iter().any(|row| row.label() == Some(name))
+            rows.iter()
+                .filter_map(|row| row.label())
+                .any(|label| label.split(", ").any(|text| text == name))
         })
     }
 

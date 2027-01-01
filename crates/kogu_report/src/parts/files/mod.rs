@@ -19,12 +19,12 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px, uniform_list,
+    px, text, uniform_list,
 };
 use kogu_tool::{Files, Tone, format};
 use kogu_ui::{
     assets::IconName,
-    elements::{caption, strip},
+    elements::{Described as _, button_caption, strip},
     theme::{BODY, tone_color},
 };
 
@@ -263,12 +263,12 @@ impl FilesSection {
                 div()
                     .min_w_0()
                     .truncate()
-                    .child(summary.clone())
+                    .child(text!(summary.clone()))
                     .test_text(summary),
             )
             .child(div().flex_1())
             .when(count > 0, |this| {
-                let button = text_button("select-none", "Select none", "Select no file");
+                let button = text_button("select-none", "Select none", "Select none");
                 this.child(button.on_click(cx.listener(|this, _, _, cx| {
                     this.list.select_none();
                     cx.notify();
@@ -276,7 +276,9 @@ impl FilesSection {
             })
             .when(self.list.has_other_suggestion(&self.files), |this| {
                 let explanation = "Select the files that the tool suggests";
-                let button = text_button("select-suggested", "Select suggested", explanation);
+                let label = "Select suggested";
+                let button = text_button("select-suggested", label, label)
+                    .accessibility_description(explanation);
                 this.child(button.on_click(cx.listener(|this, _, _, cx| {
                     this.list.select_suggested(&this.files);
                     cx.notify();
@@ -333,13 +335,21 @@ impl FilesSection {
                     .child(title.clone())
                     .test_text(title),
             )
-            .child(caption(detail.clone(), cx).flex_none().test_text(detail))
+            .child(
+                button_caption(detail.clone(), cx)
+                    .flex_none()
+                    .test_text(detail),
+            )
             .child(div().flex_1())
             .when(is_complete, |this| {
                 let icon = Icon::new(IconName::TriangleAlert).small();
                 this.child(icon.text_color(caution))
             })
-            .child(caption(state.clone(), cx).flex_none().test_text(state));
+            .child(
+                button_caption(state.clone(), cx)
+                    .flex_none()
+                    .test_text(state),
+            );
         Some(row.into_any_element())
     }
 
@@ -417,7 +427,7 @@ impl FilesSection {
                     .test_text(folder),
             )
             .child(
-                caption(detail.clone(), cx)
+                button_caption(detail.clone(), cx)
                     .flex_none()
                     .max_w(gpui_kit::relative(0.4))
                     .truncate()
@@ -437,7 +447,7 @@ impl Render for FilesSection {
                 .py_1()
                 .text_size(BODY)
                 .text_color(cx.theme().muted_foreground)
-                .child(message)
+                .child(text!(message))
                 .test_text(message)
                 .into_any_element();
         }

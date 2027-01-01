@@ -9,9 +9,9 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         h_flex, v_flex,
     },
-    div, rems,
+    div, rems, text,
 };
-use kogu_ui::{elements::caption, theme::BODY};
+use kogu_ui::{elements::button_caption, theme::BODY};
 
 use crate::form::part;
 
@@ -55,6 +55,7 @@ pub(crate) fn heading(label: &'static str) -> Div {
         div()
             .id(label)
             .role(Role::Heading)
+            .aria_label(label)
             .flex_none()
             .pr_1()
             .text_size(BODY)
@@ -65,14 +66,14 @@ pub(crate) fn heading(label: &'static str) -> Div {
 
 /// Shows the title of a small field.
 pub(crate) fn title(label: &'static str) -> Div {
-    div().text_size(BODY).font_semibold().child(label)
+    div().text_size(BODY).font_semibold().child(text!(label))
 }
 
 /// Shows how much a field contains, at the right end of its title.
 pub(crate) fn extent(id: &str, text: String, cx: &App) -> Div {
     let text = SharedString::from(text);
     div().flex_1().min_w_0().flex().justify_end().child(
-        caption(text.clone(), cx)
+        button_caption(text.clone(), cx)
             .id(part(id, "info"))
             .test_support()
             .role(Role::Label)

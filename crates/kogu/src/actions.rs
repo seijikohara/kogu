@@ -1,8 +1,9 @@
 //! Commands, key bindings, and menus.
 
 use gpui_kit::{
-    Action, App, ClickEvent, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, Window, actions,
-    component::input,
+    Action, App, ClickEvent, KeyBinding, KeyContext, Keystroke, Menu, MenuItem, OsAction,
+    SharedString, SystemMenuType, Window, actions,
+    component::{input, kbd::Kbd},
 };
 use kogu_form::INPUTS_CONTEXT;
 
@@ -197,6 +198,20 @@ fn bind_hex_keys(cx: &mut App) {
         KeyBinding::new("cmd-v", input::Paste, bytes),
         KeyBinding::new("cmd-a", input::SelectAll, bytes),
     ]);
+}
+
+/// Returns the keys of a command, such as `⇧⌘V`, in some contexts, such as `Kogu KoguBytes`.
+pub fn key_text(action: &dyn Action, contexts: &str, window: &Window) -> Option<SharedString> {
+    let contexts = KeyContext::parse(contexts).ok()?;
+    let binding = window.highest_precedence_binding_for_action_in_context(action, contexts)?;
+    let keys = binding.keystrokes().iter().map(|key| {
+        Kbd::format(&Keystroke {
+            modifiers: *key.modifiers(),
+            key: key.key().into(),
+            key_char: None,
+        })
+    });
+    Some(keys.collect::<Vec<_>>().join(" ").into())
 }
 
 /// Returns a click handler that runs `action`. Buttons, menus, and keys therefore share

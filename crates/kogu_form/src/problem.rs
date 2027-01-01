@@ -11,7 +11,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         h_flex, v_flex,
     },
-    div,
+    div, text,
 };
 use kogu_tool::{Field, Input, Problem, Tone, place};
 use kogu_ui::{
@@ -162,13 +162,13 @@ impl Form {
                         h_flex()
                             .flex_wrap()
                             .gap_x_2()
-                            .child(div().min_w_0().child(mark.message.clone()))
+                            .child(div().min_w_0().child(text!(mark.message.clone())))
                             .children(place),
                     )
                     .children(has_hint.then(|| {
                         div()
                             .text_color(cx.theme().muted_foreground)
-                            .child(mark.hint.clone())
+                            .child(text!(mark.hint.clone()))
                     })),
             );
         Some(row.into_any_element())

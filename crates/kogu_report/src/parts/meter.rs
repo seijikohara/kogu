@@ -56,7 +56,8 @@ impl Render for MeterSection {
             .id("meter")
             .test_support()
             .role(Role::Meter)
-            .aria_label(meter.title.clone())
+            // VoiceOver does not read the value of every role, so the name contains the value.
+            .aria_label(format!("{}: {}", meter.title, meter.value))
             .aria_value(meter.value.clone())
             .aria_min_numeric_value(0.)
             .aria_max_numeric_value(1.)

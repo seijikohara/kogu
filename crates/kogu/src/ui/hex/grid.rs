@@ -17,7 +17,7 @@ use gpui_kit::{
     },
     div, font, point,
     prelude::FluentBuilder as _,
-    px, size,
+    px, size, text,
 };
 use kogu_tool::{Problem, Tone};
 use kogu_ui::theme::{BODY, tone_color};
@@ -349,7 +349,7 @@ impl HexView {
                         .size_full()
                         .whitespace_nowrap()
                         .bg(theme.background)
-                        .child(text.clone());
+                        .child(text!(text.clone()));
                     content.id("hex-digit").test_support().aria_label(text)
                 }))
                 .line_height(area.size.height - px(4.))
@@ -366,7 +366,7 @@ impl HexView {
                 .line_height(area.size.height)
                 .bg(theme.background)
                 .underline()
-                .child(self.typing.composed.clone());
+                .child(text!(self.typing.composed.clone()));
             marks.push(composed.into_any_element());
         }
         marks

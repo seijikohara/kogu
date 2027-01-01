@@ -21,7 +21,7 @@ use kogu_ui::{
 };
 
 use crate::{
-    actions::{copy_text, text_button},
+    actions::{copy_text, use_button},
     parts::text_width,
     section::{Content as _, Header, Host, PartOf, Section},
 };
@@ -156,12 +156,7 @@ impl FactsSection {
                 ),
             )
             .child(
-                text_button(
-                    "use",
-                    "Use in…",
-                    format!("Use {} in another tool…", fact.name),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                use_button(&fact.name).on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(fact) = this.facts.facts.get(index) {
                         this.host.use_text(fact.value.as_str(), fact.is_secret, cx);
                     }

@@ -17,7 +17,7 @@ use gpui_kit::{
     },
     deferred, div, point,
     prelude::FluentBuilder as _,
-    px,
+    px, text,
 };
 use kogu_tool::Marks;
 use kogu_ui::{
@@ -309,7 +309,7 @@ impl MarksSection {
             .bg(theme.popover)
             .text_color(theme.popover_foreground)
             .text_size(CAPTION)
-            .child(label.clone())
+            .child(text!(label.clone()))
             .test_text(label);
         let place = anchored()
             .position(hovered.position + point(px(0.), LABEL_DISTANCE))
@@ -321,6 +321,7 @@ impl MarksSection {
     fn render_legend(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
         let entry = |(color, label): &(usize, SharedString)| {
             h_flex()
+                .id(("color", *color))
                 .flex_none()
                 .gap_1p5()
                 .child(
@@ -336,7 +337,8 @@ impl MarksSection {
         let has_focus = self.editor.focus_handle(cx).is_focused(window);
         let cursor = has_focus.then(|| marks_at(&self.marks, self.editor.read(cx).cursor()));
         let cursor = self.labels(&cursor.unwrap_or_default());
-        let note = |text: SharedString| caption(text.clone(), cx).test_text(text);
+        let note =
+            |id: &'static str, text: SharedString| caption(text.clone(), cx).id(id).test_text(text);
         h_flex()
             .flex_none()
             .flex_wrap()
@@ -349,13 +351,14 @@ impl MarksSection {
             .border_color(cx.theme().border)
             .children(self.legend.iter().take(LEGEND_LIMIT).map(entry))
             .when(rest > 0, |this| {
-                this.child(note(format!("{rest} more").into()))
+                this.child(note("rest", format!("{rest} more").into()))
             })
             .when(self.marks.marks.is_empty(), |this| {
-                this.child(note("No marked parts".into()))
+                this.child(note("no-marks", "No marked parts".into()))
             })
             .when(!cursor.is_empty(), |this| {
-                this.child(note(format!("At the cursor: {cursor}").into()).ml_auto())
+                let text = format!("At the cursor: {cursor}");
+                this.child(note("cursor", text.into()).ml_auto())
             })
     }
 }

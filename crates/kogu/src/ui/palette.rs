@@ -18,7 +18,7 @@ use gpui_kit::{
 use kogu_tool::{Clipping, Confidence, Input, Tone, Tool};
 use kogu_ui::{
     assets::IconName,
-    elements::{caption, quiet_icon, strip},
+    elements::{button_caption, caption, quiet_icon, strip},
     theme::BODY,
 };
 
@@ -28,7 +28,7 @@ use super::{
     dialogs::dialog_width,
 };
 use crate::{
-    actions::WINDOW_CONTEXT,
+    actions::{WINDOW_CONTEXT, key_text},
     catalog::{Catalog, Found, Recognizer, Terms, icon_of, search},
 };
 
@@ -60,7 +60,7 @@ struct Row {
     icon: IconName,
     name: &'static str,
     detail: SharedString,
-    /// The name for VoiceOver.
+    /// The purpose of the row for VoiceOver.
     label: SharedString,
     act: Act,
 }
@@ -301,16 +301,24 @@ impl Row {
         }
     }
 
-    fn render(&self, window: &Window) -> CommandItem {
+    /// Draws the row. The first row of a group receives the title of the group.
+    ///
+    /// VoiceOver reads only the label of a row, and the title of a group has no node. So the
+    /// label contains all texts, and the first row also names the group.
+    fn render(&self, group: Option<&'static str>, window: &Window) -> CommandItem {
         let (icon, name, detail) = (self.icon, self.name, self.detail.clone());
         let keys = match &self.act {
-            Act::Run(action) => {
-                Kbd::binding_for_action(action().as_ref(), Some(WINDOW_CONTEXT), window)
-            }
+            Act::Run(action) => key_text(action().as_ref(), WINDOW_CONTEXT, window),
             _ => None,
         };
+        let label = self.label.as_str();
+        let group = group.filter(|title| !label.starts_with(title));
+        let more = [detail.as_str(), keys.as_deref().unwrap_or_default()]
+            .into_iter()
+            .filter(|text| !text.is_empty() && !label.contains(text));
+        let texts: Vec<_> = group.into_iter().chain([label]).chain(more).collect();
         CommandItem::new()
-            .label(self.label.clone())
+            .label(texts.join(", "))
             .child(move |_, cx| {
                 h_flex()
                     .w_full()
@@ -319,8 +327,13 @@ impl Row {
                     .text_size(BODY)
                     .child(quiet_icon(icon, cx))
                     .child(div().flex_none().child(name))
-                    .child(caption(detail.clone(), cx).flex_1().min_w_0().truncate())
-                    .children(keys.clone())
+                    .child(
+                        button_caption(detail.clone(), cx)
+                            .flex_1()
+                            .min_w_0()
+                            .truncate(),
+                    )
+                    .children(keys.clone().map(Kbd::label))
             })
     }
 }
@@ -332,7 +345,9 @@ impl Render for Palette {
             .groups
             .iter()
             .map(|group| {
-                let rows = group.rows.iter().map(|row| row.render(window));
+                let rows = group.rows.iter().enumerate().map(|(position, row)| {
+                    row.render((position == 0).then_some(group.title), window)
+                });
                 CommandGroup::new().label(group.title).items(rows)
             })
             .collect();
