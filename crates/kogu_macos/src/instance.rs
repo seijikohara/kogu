@@ -12,7 +12,7 @@
 
 use std::{
     fs::{File, TryLockError},
-    io, mem,
+    io, iter, mem,
     os::unix::fs::FileExt as _,
     path::{Path, PathBuf},
     process::{self, Command},
@@ -27,6 +27,9 @@ use objc2_foundation::{NSBundle, NSComparisonResult, NSDate, NSString, NSTempora
 /// The longest time between the lock of another process and its entry in the list of
 /// the running apps.
 const START_LIMIT: Duration = Duration::from_secs(10);
+/// The longest time between the last window of an app that quits and the end of its
+/// process. GPUI waits up to 200 ms for the last tasks.
+const QUIT_LIMIT: Duration = Duration::from_millis(500);
 const CHECK_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Shows the window of an instance that started before this process.
@@ -42,11 +45,14 @@ pub fn show_earlier_instance() -> bool {
         return false;
     };
     let find = |id| find_instance(&identifier, |app| app.processIdentifier() == id);
-    let earlier = find_running(
-        || find_earlier_instance(&identifier),
-        || lock_or_find(open_lock(&lock_file(&identifier))?, START_LIMIT, find),
-    );
-    let Some(earlier) = earlier else {
+    let search = || {
+        find_running(
+            || find_earlier_instance(&identifier),
+            || lock_or_find(open_lock(&lock_file(&identifier))?, START_LIMIT, find),
+        )
+    };
+    let runs = |app: &Retained<NSRunningApplication>| find(app.processIdentifier()).is_some();
+    let Some(earlier) = find_staying(search, QUIT_LIMIT, runs) else {
         return false;
     };
     // To open a running app moves its window to the front and restores it from
@@ -67,7 +73,29 @@ pub fn show_earlier_instance() -> bool {
     true
 }
 
-/// Finds the instance that stays instead of this process.
+/// Finds an instance that does not quit at the moment.
+///
+/// An app that quits has no window, but stays in the list of macOS until the end of its
+/// process. If the instance of `search` ends within the limit, this process searches
+/// again, and can take its place.
+fn find_staying<T>(
+    search: impl Fn() -> Option<T>,
+    limit: Duration,
+    runs: impl Fn(&T) -> bool,
+) -> Option<T> {
+    iter::from_fn(search).find(|app| {
+        let start = Instant::now();
+        while runs(app) {
+            if start.elapsed() >= limit {
+                return true;
+            }
+            thread::sleep(CHECK_INTERVAL);
+        }
+        false
+    })
+}
+
+/// Finds the instance that runs already.
 ///
 /// `find` searches the list of macOS. `lock` also finds an instance that macOS does not
 /// list yet.
@@ -219,6 +247,37 @@ mod tests {
         assert!(is_earlier(Some(&date), None));
         assert!(is_earlier(None, Some(&date)));
         assert!(is_earlier(None, None));
+    }
+
+    #[test]
+    fn a_process_takes_the_place_of_an_app_that_quits() {
+        let instances = Cell::new(vec!["quits"]);
+        let search = || {
+            let mut rest = instances.take();
+            let app = rest.pop();
+            instances.set(rest);
+            app
+        };
+        let checks = Cell::new(0);
+        let runs = |_: &_| {
+            checks.set(checks.get() + 1);
+            checks.get() < 3
+        };
+        assert_eq!(find_staying(search, QUIT_LIMIT, runs), None);
+        assert_eq!(checks.get(), 3);
+    }
+
+    #[test]
+    fn an_instance_that_runs_until_the_limit_stays() {
+        let limit = Duration::from_millis(1);
+        assert_eq!(find_staying(|| Some("runs"), limit, |_| true), Some("runs"));
+        // Another process took the place of the app that quits.
+        let searches = Cell::new(0);
+        let search = || {
+            searches.set(searches.get() + 1);
+            Some(searches.get())
+        };
+        assert_eq!(find_staying(search, limit, |id| *id == 2), Some(2));
     }
 
     #[test]
