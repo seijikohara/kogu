@@ -13,9 +13,9 @@
 use std::{
     fs::{File, TryLockError},
     io, iter, mem,
-    os::unix::fs::FileExt as _,
+    os::unix::{fs::FileExt as _, process::CommandExt as _},
     path::{Path, PathBuf},
-    process::{self, Command},
+    process::{self, Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -56,21 +56,32 @@ pub fn show_earlier_instance() -> bool {
         return false;
     };
     // To open a running app moves its window to the front and restores it from
-    // the Dock. `NSWorkspace` would open this process instead of the earlier one
-    // if both use the same bundle. The command opens the bundle after this
-    // process ends.
+    // the Dock. If both processes use the same bundle, macOS can select this process
+    // instead of the earlier one, so the command waits for the end of this process.
     let shown = earlier
         .bundleURL()
         .and_then(|url| url.path())
-        .map(|bundle| {
-            Command::new("/usr/bin/open")
-                .arg(bundle.to_string())
-                .spawn()
-        });
-    if let Some(Err(error)) = shown {
-        log::warn!("Cannot show the window of the running app: {error}");
+        .map(|bundle| after_input("/usr/bin/open").arg(bundle.to_string()).spawn());
+    match shown {
+        // The input of the command ends together with this process.
+        Some(Ok(command)) => mem::forget(command),
+        Some(Err(error)) => log::warn!("Cannot show the window of the running app: {error}"),
+        None => {}
     }
     true
+}
+
+/// Returns a command that runs the program after the end of its input.
+///
+/// macOS needs a moment to remove an ended process from its list. macOS can also end the
+/// processes in the group of an app that quits, so the command has a group of its own.
+fn after_input(program: &str) -> Command {
+    let mut command = Command::new("/bin/sh");
+    command
+        .args(["-c", "read -r _; sleep 0.1; exec \"$@\"", "sh", program])
+        .stdin(Stdio::piped())
+        .process_group(0);
+    command
 }
 
 /// Finds an instance that does not quit at the moment.
@@ -183,7 +194,7 @@ fn lock_or_find<T>(
         match lock.try_lock() {
             Ok(()) => {
                 if let Err(error) = write_id(&lock) {
-                    // Another process then finds the app in the list after the limit.
+                    // Another process then waits until the limit, and searches the list again.
                     log::error!("Cannot write the process ID of the app: {error}");
                 }
                 // The lock ends when the file closes. macOS closes the file at the end
@@ -231,6 +242,19 @@ mod tests {
     #[test]
     fn an_executable_outside_a_bundle_has_no_earlier_instance() {
         assert!(!show_earlier_instance());
+    }
+
+    #[test]
+    fn a_command_waits_for_the_end_of_its_input() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("file");
+        let mut command = after_input("/usr/bin/touch").arg(&file).spawn().unwrap();
+        thread::sleep(Duration::from_millis(300));
+        assert!(command.try_wait().unwrap().is_none());
+        assert!(!file.exists());
+        // The function closes the input first.
+        assert!(command.wait().unwrap().success());
+        assert!(file.exists());
     }
 
     #[test]
