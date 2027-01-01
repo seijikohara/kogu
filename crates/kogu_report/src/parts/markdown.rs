@@ -22,7 +22,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px,
+    px, text,
 };
 use kogu_tool::format;
 use kogu_ui::{elements::reading, theme::BODY};
@@ -217,7 +217,7 @@ impl MarkdownSection {
             .link_tooltip(|url, window, cx| {
                 let url = url.clone();
                 let text = move |_: &mut Window, _: &mut App| {
-                    let text = div().max_w(TARGET_WIDTH).child(url.clone());
+                    let text = div().max_w(TARGET_WIDTH).child(text!(url.clone()));
                     text.test_text(url.clone())
                 };
                 Tooltip::element(text).build(window, cx)

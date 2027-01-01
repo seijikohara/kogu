@@ -25,8 +25,10 @@ impl Desk<'_> {
         let rows = items.iter().map(|item| {
             let label = item.label().unwrap().to_owned();
             let is_title = item.expanded().is_some();
-            if is_title {
-                section.clone_from(&label);
+            // VoiceOver on macOS reads the state only as a part of the name.
+            if let Some(is_open) = item.expanded() {
+                let state = if is_open { ", expanded" } else { ", collapsed" };
+                section = label.strip_suffix(state).unwrap().to_owned();
             }
             Row {
                 section: section.clone(),

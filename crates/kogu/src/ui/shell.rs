@@ -44,7 +44,7 @@ use crate::{
 const DROP_GROUP: &str = "window";
 const SIDEBAR_WIDTH: f32 = 232.;
 const SIDEBAR_WIDTHS: (f32, f32) = (170., 400.);
-const APP_NAME: &str = "Kogu";
+pub(super) const APP_NAME: &str = "Kogu";
 /// The longest time that a closed window waits for the end of a save. A longer wait would
 /// keep the app open if the volume does not answer. The temporary file can then stay.
 pub const SAVE_STOP_LIMIT: Duration = Duration::from_secs(5);

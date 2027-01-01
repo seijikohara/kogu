@@ -12,10 +12,14 @@ use gpui_kit::{
     },
     div, img, px,
 };
-use kogu_ui::{assets::APP_ICON, elements::caption, theme::TITLE};
+use kogu_ui::{
+    assets::APP_ICON,
+    elements::{button_caption, caption},
+    theme::TITLE,
+};
 
 use super::dialog_width;
-use crate::actions::WEBSITE;
+use crate::{actions::WEBSITE, ui::shell::APP_NAME};
 
 /// The version of the app. `script/bundle` passes the version of a published build to
 /// the compiler.
@@ -71,12 +75,13 @@ pub fn open(window: &mut Window, cx: &mut App) {
                                 div()
                                     .id("name")
                                     .role(Role::Heading)
+                                    .aria_label(APP_NAME)
                                     .text_size(TITLE)
                                     .font_semibold()
-                                    .child("Kogu"),
+                                    .child(APP_NAME),
                             )
                             .child(
-                                caption(version.clone(), cx)
+                                button_caption(version.clone(), cx)
                                     .id("version")
                                     .test_support()
                                     .role(Role::Label)

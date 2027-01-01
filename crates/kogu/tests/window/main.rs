@@ -21,6 +21,7 @@ mod session;
 mod start;
 mod trail;
 mod trash;
+mod voiceover;
 
 use std::time::Duration;
 

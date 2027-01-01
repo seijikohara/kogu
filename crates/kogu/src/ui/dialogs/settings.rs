@@ -1,19 +1,24 @@
 //! The settings.
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window,
+    App, AppContext as _, Axis, Context, Entity, Focusable as _, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window,
     component::{
-        ActiveTheme as _, Disableable as _, Icon, Sizable as _, WindowExt as _,
+        ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
         button::Button,
         dialog::DialogEntrance,
         h_flex,
+        label::Label,
         setting::{
-            SettingField, SettingGroup, SettingItem, SettingPage, Settings as Pages, SettingsState,
+            RenderOptions, SettingGroup, SettingItem, SettingPage, Settings as Pages, SettingsState,
         },
+        switch::Switch,
+        v_flex,
     },
-    div, px,
+    div,
+    prelude::FluentBuilder as _,
+    px, text,
 };
 use kogu_ui::{
     assets::IconName,
@@ -38,6 +43,9 @@ const APPEARANCES: [(Appearance, &str); 3] = [
     (Appearance::Light, "Light"),
     (Appearance::Dark, "Dark"),
 ];
+
+/// The title of the setting for long lines. VoiceOver finds the switch by the title.
+const WRAP: &str = "Wrap long lines";
 
 struct SettingsView {
     pages: Entity<SettingsState>,
@@ -93,25 +101,30 @@ impl Render for SettingsView {
 fn appearance_page() -> SettingPage {
     page("Appearance", IconName::SunMoon).group(
         SettingGroup::new()
-            .item(
-                SettingItem::new("Colors", SettingField::render(|_, _, cx| colors(cx)))
-                    .description("The colors of the window.")
-                    .keywords(["appearance", "theme", "light", "dark"]),
-            )
-            .item(
-                SettingItem::new("Text size", SettingField::render(|_, _, cx| text_size(cx)))
-                    .description("The size of all texts, in points.")
-                    .keywords(["font", "zoom"]),
-            ),
+            .item(setting(
+                "Colors",
+                "The colors of the window.",
+                &["appearance", "theme", "light", "dark"],
+                |_, cx| colors(cx),
+            ))
+            .item(setting(
+                "Text size",
+                "The size of all texts, in points.",
+                &["font", "zoom"],
+                |_, cx| text_size(cx),
+            )),
     )
 }
 
 fn tools_page() -> SettingPage {
-    let wrap = SettingField::switch(
-        |cx| Settings::get(cx).wraps_lines,
-        |is_on, cx| Settings::update(cx, |values| values.wraps_lines = is_on),
-    );
-    let clear = SettingField::render(|_, _, cx| {
+    let wrap = |options: &RenderOptions, cx: &App| {
+        Switch::new("check")
+            .accessibility_label(WRAP)
+            .checked(Settings::get(cx).wraps_lines)
+            .with_size(options.size())
+            .on_change(|is_on, _, cx| Settings::update(cx, |values| values.wraps_lines = *is_on))
+    };
+    let clear = |_: &RenderOptions, cx: &App| {
         let clear = Button::new("clear-recent")
             .outline()
             .small()
@@ -121,18 +134,18 @@ fn tools_page() -> SettingPage {
             .on_click(|_, _, cx| Settings::update(cx, |values| values.recent.clear()));
         // A narrow page would stretch the button.
         h_flex().child(clear)
-    });
+    };
     page("Tools", IconName::List).group(
         SettingGroup::new()
             .item(
-                SettingItem::new("Wrap long lines", wrap)
-                    .id("wrap-lines")
-                    .description("A long line continues in the next row."),
+                setting(WRAP, "A long line continues in the next row.", &[], wrap).id("wrap-lines"),
             )
-            .item(
-                SettingItem::new("Recent tools", clear)
-                    .description("The start page shows the last tools."),
-            ),
+            .item(setting(
+                "Recent tools",
+                "The start page shows the last tools.",
+                &[],
+                clear,
+            )),
     )
 }
 
@@ -141,6 +154,54 @@ fn page(title: &'static str, icon: IconName) -> SettingPage {
     SettingPage::new(title)
         .icon(Icon::new(icon))
         .resettable(false)
+}
+
+/// Returns a setting with a control on the right, or below the texts in a narrow dialog.
+///
+/// VoiceOver does not read the description of [`SettingItem::new`]. The function shows the
+/// same layout with a node for each text.
+fn setting<E: IntoElement>(
+    title: &'static str,
+    explanation: &'static str,
+    keywords: &[&'static str],
+    control: impl Fn(&RenderOptions, &App) -> E + 'static,
+) -> SettingItem {
+    // The search of the settings knows the texts of the item only as keywords.
+    let words = [title, explanation]
+        .into_iter()
+        .chain(keywords.iter().copied());
+    SettingItem::render(move |options, _, cx| {
+        let is_narrow = options.layout() == Axis::Vertical;
+        let texts = v_flex()
+            .map(|this| {
+                if is_narrow {
+                    this.w_full()
+                } else {
+                    this.flex_1().max_w_3_5()
+                }
+            })
+            .child(Label::new(title).text_sm())
+            .child(
+                div()
+                    .size_full()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(text!(explanation)),
+            );
+        div()
+            .w_full()
+            .map(|this| {
+                if is_narrow {
+                    this.v_flex()
+                } else {
+                    this.h_flex().justify_between()
+                }
+            })
+            .gap_3()
+            .child(texts)
+            .child(div().id("field").child(control(options, cx)))
+    })
+    .keywords(words)
 }
 
 fn colors(cx: &App) -> impl IntoElement + use<> {

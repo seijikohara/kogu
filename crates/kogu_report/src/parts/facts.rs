@@ -3,8 +3,8 @@
 use std::collections::HashSet;
 
 use gpui_kit::{
-    AnyElement, Context, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Render, Role, StatefulInteractiveElement as _, Styled as _, Window,
+    AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Render, Role, StatefulInteractiveElement as _, Styled as _, Window,
     base::{TestSupportExt as _, TestTextExt as _},
     component::{
         ActiveTheme as _, Icon, Sizable as _, button::Button, h_flex, label::Label, v_flex,
@@ -21,13 +21,13 @@ use kogu_ui::{
 };
 
 use crate::{
-    actions::{copy_text, text_button},
+    actions::{copy_text, use_button},
     parts::text_width,
     section::{Content as _, Header, Host, PartOf, Section},
 };
 
 /// The text in place of a secret. Its length does not depend on the secret.
-pub const HIDDEN: &str = "••••••••••••";
+const HIDDEN: &str = "••••••••••••";
 /// The widest column of names, as a part of the width of the view.
 const NAME_SHARE: f32 = 0.35;
 const LINE_HEIGHT: f32 = 1.5;
@@ -103,11 +103,7 @@ impl FactsSection {
     fn render_value(&self, fact: &Fact, cx: &Context<Self>) -> AnyElement {
         let is_hidden = fact.is_secret && !self.revealed.contains(&fact.name);
         if is_hidden {
-            return div()
-                .text_color(cx.theme().muted_foreground)
-                .child(HIDDEN)
-                .test_text(HIDDEN)
-                .into_any_element();
+            return hidden(cx).into_any_element();
         }
         Label::new(fact.value.clone())
             .id("value")
@@ -156,12 +152,7 @@ impl FactsSection {
                 ),
             )
             .child(
-                text_button(
-                    "use",
-                    "Use in…",
-                    format!("Use {} in another tool…", fact.name),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                use_button(&fact.name).on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(fact) = this.facts.facts.get(index) {
                         this.host.use_text(fact.value.as_str(), fact.is_secret, cx);
                     }
@@ -235,6 +226,18 @@ impl FactsSection {
             )
             .child(self.render_actions(index, fact, window, cx))
     }
+}
+
+/// Shows bullets in place of a secret. VoiceOver reads a word instead of the bullets.
+pub(super) fn hidden(cx: &App) -> impl IntoElement + use<> {
+    div()
+        .id("hidden")
+        .test_support()
+        .role(Role::Label)
+        .aria_value("Hidden")
+        .text_color(cx.theme().muted_foreground)
+        .child(HIDDEN)
+        .test_text(HIDDEN)
 }
 
 impl Render for FactsSection {

@@ -41,7 +41,7 @@ fn a_meter_has_a_value(cx: &mut TestAppContext) {
     };
     let mut desk = Desk::with(meter(0.75), cx);
     let value = |desk: &mut Desk<'_>| {
-        let element = desk.act(|window, _| window.find_by_label("Strength"));
+        let element = desk.act(|window, _| window.find_by_label("Strength: 92 bits"));
         (
             element.value().map(ToOwned::to_owned),
             element.numeric_value(),

@@ -30,12 +30,12 @@ use gpui_kit::{
 use kogu_tool::{Group, Tone, Tool};
 use kogu_ui::{
     assets::IconName,
-    elements::{caption, quiet_icon},
+    elements::{Described as _, button_caption, quiet_icon},
     theme::{BODY, CAPTION, tone_color},
 };
 
 use crate::{
-    actions::{FindTool, WINDOW_CONTEXT, dispatch},
+    actions::{FindTool, WINDOW_CONTEXT, dispatch, key_text},
     catalog::{Catalog, icon_of},
     settings::Settings,
 };
@@ -212,9 +212,13 @@ impl Sidebar {
             .map(|tool| self.render_tool(section, tool, wants_reveal, cx))
             .collect();
         let quiet = cx.theme().muted_foreground;
+        let is_open = !self.closed.borrow().contains(&section);
+        // VoiceOver on macOS does not receive the state from the component.
+        let state = if is_open { "expanded" } else { "collapsed" };
         SidebarMenuItem::new(label)
             .id(label)
-            .default_open(!self.closed.borrow().contains(&section))
+            .accessibility_label(format!("{label}, {state}"))
+            .default_open(is_open)
             .click_to_toggle(true)
             .text_size(CAPTION)
             .text_color(quiet)
@@ -348,6 +352,8 @@ fn activity_mark(tool: &'static str, activity: Activity, cx: &App) -> impl IntoE
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sections = self.sections(cx);
+        let this = cx.weak_entity();
+        let (closed, named) = (self.closed.clone(), self.closed.borrow().clone());
         let wants_reveal = std::mem::take(&mut self.wants_reveal);
         if std::mem::take(&mut self.wants_focus) {
             cx.defer_in(window, Self::focus);
@@ -362,6 +368,8 @@ impl Render for Sidebar {
             sections: sections.into_iter().map(|(section, _)| section).collect(),
             closed: self.closed.clone(),
         };
+        let find = "Find a tool";
+        let keys = key_text(&FindTool, WINDOW_CONTEXT, window);
         v_flex()
             .size_full()
             .bg(cx.theme().sidebar)
@@ -371,18 +379,15 @@ impl Render for Sidebar {
                         .outline()
                         .small()
                         .w_full()
-                        .accessibility_label("Find a tool")
+                        .accessibility_label(find)
+                        .when_some(keys.clone(), Button::accessibility_description)
                         .child(
                             h_flex()
                                 .w_full()
                                 .gap_2()
                                 .child(quiet_icon(IconName::Search, cx))
-                                .child(caption("Find a tool", cx).text_size(BODY).flex_1())
-                                .children(Kbd::binding_for_action(
-                                    &FindTool,
-                                    Some(WINDOW_CONTEXT),
-                                    window,
-                                )),
+                                .child(button_caption(find, cx).text_size(BODY).flex_1())
+                                .children(keys.map(Kbd::label)),
                         )
                         .on_click(dispatch(FindTool)),
                 ),
@@ -397,5 +402,15 @@ impl Render for Sidebar {
                     .border_0()
                     .child(SidebarGroup::new("Tools").child(tools)),
             )
+            // Only the drawing shows which sections the user closed. The names of the sections
+            // then need another drawing.
+            .on_prepaint(move |_, window, cx| {
+                if *closed.borrow() != named {
+                    // The window can be closed.
+                    let _ = this.update(cx, |_, cx| {
+                        cx.on_next_frame(window, |_, _, cx| cx.notify());
+                    });
+                }
+            })
     }
 }

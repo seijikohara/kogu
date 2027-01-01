@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use gpui_kit::{ClipboardItem, Image, ImageFormat, Role, test::TestQueryExt as _};
+use gpui_kit::{ClipboardItem, Image, ImageFormat};
 use kogu_tool::{Part, Trigger};
 
 use super::*;
@@ -84,11 +84,7 @@ fn an_image_of_a_result_goes_to_another_tool(cx: &mut TestAppContext) {
     for (id, name) in PICTURE_TOOLS {
         let picture = desk.create_code();
         desk.act(|window, cx| window.within(("section", 0_usize)).click("use", cx));
-        let has_tool = desk.start(|window, _| {
-            let rows = window.find_all_by_role(Role::ListBoxOption);
-            rows.iter().any(|row| row.label() == Some(name))
-        });
-        assert!(has_tool, "the list has no {name}");
+        assert!(desk.lists(name), "the list has no {name}");
         desk.act(|window, cx| window.input(name, cx));
         desk.press("enter");
         desk.shows_the_picture(id, &picture);

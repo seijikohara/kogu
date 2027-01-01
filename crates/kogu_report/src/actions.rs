@@ -11,7 +11,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         notification::{Notification, NotificationType},
     },
-    div,
+    div, text,
 };
 use kogu_tool::format;
 use kogu_ui::{assets::IconName, elements::icon_button, notices, theme::BODY};
@@ -94,7 +94,7 @@ fn confirm_copy(name: &str, window: &mut Window, cx: &mut App) {
             .timeout(Some(COPY_MESSAGE_TIME))
             .content(move |_, _, _| {
                 // The tests read the message, and confirm that it contains no secret.
-                let text = div().text_size(BODY).child(message.clone());
+                let text = div().text_size(BODY).child(text!(message.clone()));
                 text.test_text(message.clone()).into_any_element()
             }),
         cx,
@@ -156,12 +156,12 @@ pub fn copy_button(name: &str) -> Button {
 
 /// Returns the button that saves a part.
 pub fn save_button(name: &str) -> Button {
-    text_button("save", "Save…", format!("Save {name}…"))
+    text_button_for("save", "Save…", name)
 }
 
 /// Returns the button that uses a part in another tool.
 pub fn use_button(name: &str) -> Button {
-    text_button("use", "Use in…", format!("Use {name} in another tool…"))
+    text_button_for("use", "Use in…", name)
 }
 
 /// Returns the buttons for a file or a folder.
@@ -188,14 +188,17 @@ pub fn path_buttons(path: &Path) -> [Button; 2] {
     ]
 }
 
-pub fn text_button(
-    id: &'static str,
-    label: &'static str,
-    explanation: impl Into<SharedString>,
-) -> Button {
+/// Returns a button for a part with a name.
+fn text_button_for(id: &'static str, label: &'static str, name: &str) -> Button {
+    text_button(id, label, format!("{label}, {name}"))
+}
+
+/// Returns a button with a text. VoiceOver reads the name instead of the label, so the name
+/// must contain the label.
+pub fn text_button(id: &'static str, label: &'static str, name: impl Into<SharedString>) -> Button {
     Button::new(id)
         .ghost()
         .small()
         .label(label)
-        .accessibility_label(explanation)
+        .accessibility_label(name)
 }

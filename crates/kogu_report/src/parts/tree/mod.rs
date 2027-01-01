@@ -12,7 +12,7 @@ use gpui_kit::{
     component::{ActiveTheme as _, Icon, Sizable as _, button::Button, h_flex, input::Copy},
     div,
     prelude::FluentBuilder as _,
-    px, relative, uniform_list,
+    px, relative, text, uniform_list,
 };
 use kogu_tool::{Tree, TreeNode, format};
 use kogu_ui::{
@@ -292,7 +292,13 @@ impl TreeSection {
             .aria_level(depth + 1)
             .aria_selected(is_selected)
             .when(self.nodes.has_children(number), |this| {
-                this.aria_expanded(self.nodes.is_open(number))
+                let is_open = self.nodes.is_open(number);
+                // macOS has no attribute for the state, so the description names it.
+                this.aria_expanded(is_open).aria_description(if is_open {
+                    "Expanded"
+                } else {
+                    "Collapsed"
+                })
             })
             .when(is_selected, |this| {
                 this.aria_active_descendant().bg(theme.list_active)
@@ -359,7 +365,7 @@ impl Render for TreeSection {
                 .py_1()
                 .text_size(BODY)
                 .text_color(cx.theme().muted_foreground)
-                .child(message)
+                .child(text!(message))
                 .test_text(message)
                 .into_any_element();
         }

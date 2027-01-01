@@ -17,7 +17,7 @@ use gpui_kit::{
     },
     div, font,
     prelude::FluentBuilder as _,
-    px, rems, uniform_list,
+    px, rems, text, uniform_list,
 };
 use kogu_tool::{Bytes, format};
 use kogu_ui::theme::BODY;
@@ -101,11 +101,11 @@ impl Section for BytesSection {
 
     fn header(&self, _: &mut Window, cx: &mut Context<Self>) -> Header {
         let name = text_name(&self.bytes.title);
-        let copy_hex = text_button("copy-hex", "Copy hex", format!("Copy {name} as numbers"));
+        let copy_hex = text_button("copy-hex", "Copy hex", format!("Copy hex of {name}"));
         let copy_hex = copy_hex.on_click(cx.listener(|this, _, window, cx| {
             this.copy(Side::Hex, window, cx);
         }));
-        let copy_text = text_button("copy-text", "Copy text", format!("Copy {name} as text"));
+        let copy_text = text_button("copy-text", "Copy text", format!("Copy text of {name}"));
         let copy_text = copy_text.on_click(cx.listener(|this, _, window, cx| {
             this.copy(Side::Text, window, cx);
         }));
@@ -386,7 +386,7 @@ impl Render for BytesSection {
                 .py_1()
                 .text_size(BODY)
                 .text_color(theme.muted_foreground)
-                .child(message)
+                .child(text!(message))
                 .test_text(message)
                 .into_any_element();
         }

@@ -102,12 +102,12 @@ impl HexView {
 
     pub(super) fn render_values(&self, cx: &mut Context<Self>) -> AnyElement {
         let is_empty = self.selected().is_empty();
-        let button = |id, label, name: &'static str, side| {
+        let button = |id, label: &'static str, side| {
             Button::new(id)
                 .outline()
                 .small()
                 .label(label)
-                .accessibility_label(name)
+                .accessibility_label(format!("{label}, the selection"))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.use_selection(side, window, cx);
                 }))
@@ -142,23 +142,10 @@ impl HexView {
                     .px_4()
                     .py_3()
                     .child(
-                        button(
-                            "use-text",
-                            "Use text in…",
-                            "Use the selected text in another tool",
-                            Side::Text,
-                        )
-                        .disabled(!self.can_be_text()),
+                        button("use-text", "Use text in…", Side::Text)
+                            .disabled(!self.can_be_text()),
                     )
-                    .child(
-                        button(
-                            "use-hex",
-                            "Use hex in…",
-                            "Use the selected numbers in another tool",
-                            Side::Hex,
-                        )
-                        .disabled(is_empty),
-                    ),
+                    .child(button("use-hex", "Use hex in…", Side::Hex).disabled(is_empty)),
             )
             .into_any_element()
     }

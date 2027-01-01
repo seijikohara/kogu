@@ -22,7 +22,7 @@ use gpui_kit::{
 use kogu_tool::{Direction, Tone, format};
 use kogu_ui::{
     assets::IconName,
-    elements::{caption, copy, empty, quiet_icon},
+    elements::{button_caption, caption, copy, empty, quiet_icon},
     theme::{BODY, CAPTION, tone_color},
 };
 
@@ -211,7 +211,7 @@ impl SessionView {
                             .ghost()
                             .small()
                             .label("Clear")
-                            .accessibility_label("Remove all events from the list")
+                            .accessibility_label("Clear the list of the events")
                             .disabled(self.log.is_empty())
                             .on_click(cx.listener(|this, _, window, cx| this.clear(window, cx))),
                     )
@@ -220,7 +220,7 @@ impl SessionView {
                             .ghost()
                             .small()
                             .label("Copy all")
-                            .accessibility_label("Copy the times and the titles of the events")
+                            .accessibility_label("Copy all times and titles of the events")
                             .disabled(is_empty)
                             .on_click(cx.listener(|this, _, window, cx| this.copy_all(window, cx))),
                     ),
@@ -331,7 +331,7 @@ impl SessionView {
                 this.select(Some(number), window, cx);
             }))
             .child(
-                caption(time, cx)
+                button_caption(time, cx)
                     .flex_none()
                     .font_family(theme.mono_font_family.clone()),
             )
